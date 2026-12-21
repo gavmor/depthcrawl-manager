@@ -3,8 +3,10 @@
 Desktop tool for TTRPG GMs, built on the
 [cljn-cosmo](https://github.com/gavmor/cljn-cosmo) kit. The engine
 is setting-agnostic; a setting is a pluggable pure-data dataset.
-First dataset: Dune (Arrakis, Ix, Kaitain, Salusa Secundus) —
-table entries are **placeholders** pending real content.
+First dataset: Dune (Arrakis, Ix, Kaitain, Salusa Secundus,
+plus Abstract Imperium). The four planetary worlds' tables are
+fully populated (768 entries); Abstract Imperium table text and
+archetype/faction entries are still **placeholders**.
 
 ![Depthcrawl studio](docs/depthcrawl-gm.png)
 
@@ -15,14 +17,18 @@ src/depthcrawl/schema.jank        dataset contract + validation
 src/depthcrawl/engine.jank        pure (step dataset state event)
 src/depthcrawl/kernel.jank    accumulating validation + LCG d20
                                   + result-bind + graph primitives (ADR-005)
-src/depthcrawl/character.jank     character creation + 2d20 resolution (ADR-001/002)
-                                  + drive economy, modifiers, extended tests (ADR-003/004)
+src/depthcrawl/character.jank     facade/router over character/{creation,resolution,
+                                  pools,drives} (ADR-001/002/003/006)
 src/depthcrawl/conflict.jank      conflict zones + asset movement (ADR-004/005)
 src/depthcrawl/gen.jank           State[RNG,A] generator combinators
 src/depthcrawl/loader.jank       EDN dataset loader (read-eval off)
-datasets/dune.edn                 pure data, placeholder tables
+src/depthcrawl/scenarios.jank     single-source scenario catalog (tests + CLI checks)
+datasets/dune.edn                 pure data; planetary tables populated,
+                                  Abstract Imperium tables placeholder
 src/cli/core.jank                 headless validate / simulate / party / checks
 src/studio/core.jank              ImGui shell, hydrates from dataset
+src/studio/projections.jank       pure CQRS view-models, cached in the atom
+src/studio/components.jank        shared card rendering
 ```
 
 Dependencies point downward and acyclically (ADR-005):
@@ -59,7 +65,8 @@ Progress X/Y with +1 Discovery / -1 and a reached badge.
 
 Iteration 1 locked: depth cap 6, Entrance resets depth+progress
 (pending-confirm guard when progress > 0), Two Factions Engage
-(events 20, placeholder) auto-rolls two encounters inline.
+(two entries per world: Arrakis events 11/21, others 10/21)
+auto-rolls two encounters inline.
 `depthcrawl-cli.com` with no args runs the scenario checks.
 
 ## Epic 6: Abstract Imperium & Domain-Pivot
@@ -215,4 +222,13 @@ Character core is segregated into `character/creation`,
 `character/resolution`, `character/pools`, `character/drives` behind
 the `character.jank` facade/router. Scenario checks are single-sourced
 in `depthcrawl.scenarios`, run by both tests and CLI `checks`.
-Studio card rendering lives in `studio/components.jank`.
+Studio card rendering lives in `studio/components.jank`;
+`studio/projections.jank` holds pure CQRS view-models (resource
+bar, character sheet, skill roller, conflict, depthcrawl),
+cached in the atom and recomputed only on a valid `step`, with
+aggregate invariants (Momentum 0..6, Threat >= 0, drive ratings
+a permutation of 8-4) asserted in the scenario runner. Pane
+rendering still reads state directly in places — slice-rendering
+from projections is partial. The scenario catalog currently
+holds 5 scenarios; migrating the remaining duplicated CLI/test
+assertions is outstanding.
