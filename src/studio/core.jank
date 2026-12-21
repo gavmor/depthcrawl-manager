@@ -1,0 +1,150 @@
+(ns studio.core
+  "Depthcrawl Manager studio. Imperative shell: holds the atom,
+   hydrates every label/world/title from the active dataset, and
+   sends events to the pure engine. No setting names hardcoded."
+  (:require [depthcrawl.engine :as engine]
+            [depthcrawl.datasets.dune :as dune])
+  (:include "plot_bridge.hpp")
+  (:refer-global :rename {ui.set_light_style set-light-style!
+                          ui.viewport_width viewport-w
+                          ui.viewport_height viewport-h
+                          ui.begin_root begin-root
+                          ui.end_root end-root
+                          ui.begin_pane begin-pane
+                          ui.end_pane end-pane
+                          ui.set_cursor set-cursor
+                          ui.set_next_item_width set-item-width
+                          ui.text text
+                          ui.text_colored text-colored
+                          ui.button button
+                          ui.same_line same-line
+                          ui.separator separator
+                          ui.progress progress-bar
+                          ui.input_text input-text
+                          ui.combo_search combo-search
+                          ui.begin_table_ex begin-table
+                          ui.table_setup_column setup-column
+                          ui.table_headers_row headers-row
+                          ui.table_next_row table-next-row
+                          ui.table_next_column table-next-column
+                          ui.end_table end-table}))
+
+(defonce app-state
+  (atom {:dataset dune/dataset
+         :session (engine/initial-state dune/dataset)
+         :seed 42 :seed-text "42" :frames 0}))
+
+(def rail-bg [0.949 0.957 0.969])
+(def white [1.0 1.0 1.0])
+(def ink [0.12 0.14 0.18])
+(def teal [0.024 0.588 0.412])
+
+(defn- dispatch! [event]
+  (swap! app-state
+         (fn [{:keys [dataset session] :as app}]
+           (assoc app :session (engine/step dataset session event)))))
+
+(defn- world-label [dataset world]
+  (get-in dataset [:worlds world :label]))
+
+(defn draw-frame! []
+  (when (= 0 (:frames @app-state)) (set-light-style!))
+  (swap! app-state update :frames inc)
+  (let [{:keys [dataset session seed seed-text]} @app-state
+        labels (:ui/labels dataset)
+        vw (viewport-w) vh (viewport-h)
+        inner-w (- vw 16.0) inner-h (- vh 16.0)
+        rail-w 320.0
+        right-w (- inner-w rail-w 8.0)
+        last-entry (last (:log session))]
+    (when (begin-root "Depthcrawl Manager")
+      ;; header
+      (begin-pane "header" inner-w 52.0 false
+                  (nth rail-bg 0) (nth rail-bg 1) (nth rail-bg 2))
+      (text-colored (nth ink 0) (nth ink 1) (nth ink 2)
+                    (str "Depthcrawl Manager -- " (:setting/title dataset)
+                         "   " (:world labels) ": "
+                         (world-label dataset (:world session))
+                         "   " (:depth labels) " " (:depth session)
+                         "   " (:progress labels) " " (:progress session)
+                         (when (:last-roll session)
+                           (str "   last roll " (:last-roll session)))))
+      (end-pane)
+      ;; left rail: controls
+      (set-cursor 8.0 68.0)
+      (begin-pane "rail" rail-w (- inner-h 60.0) false
+                  (nth rail-bg 0) (nth rail-bg 1) (nth rail-bg 2))
+      (text (:world labels))
+      (set-item-width 260.0)
+      (let [options (apply str (interpose ","
+                                          (map #(world-label dataset %)
+                                               (sort (keys (:worlds dataset))))))
+            chosen (combo-search "##world"
+                                 (world-label dataset (:world session))
+                                 options)]
+        (doseq [world (sort (keys (:worlds dataset)))]
+          (when (and (= chosen (world-label dataset world))
+                     (not= world (:world session)))
+            (dispatch! {:type :select-world :world world}))))
+      (separator)
+      (text "Seed (deterministic)")
+      (set-item-width 160.0)
+      (let [entered (input-text "##seed" seed-text)]
+        (when (not= entered seed-text)
+          (swap! app-state assoc :seed-text entered)
+          (try (swap! app-state assoc
+                      :seed (long (cpp/std.stod entered)))
+               (catch cpp/std.exception _ nil))))
+      (when (button (:roll labels))
+        (let [[roll next-seed] (engine/rng-next seed
+                                                (get-in dataset
+                                                        [:rules :die-sides]))]
+          (swap! app-state assoc :seed next-seed
+                 :seed-text (str next-seed))
+          (dispatch! {:type :roll :value roll})))
+      (same-line)
+      (when (button "Advance") (dispatch! {:type :advance-progress}))
+      (same-line)
+      (when (button "Reset") (dispatch! {:type :reset}))
+      (separator)
+      (text (str (:progress labels) " " (:progress session)))
+      ;; provisional: progress bar fills over 10 advances
+      (progress-bar (min 1.0 (/ (double (:progress session)) 10.0))
+                    (str (:progress session) " / 10 (provisional)"))
+      (separator)
+      (if last-entry
+        (do (text-colored (nth teal 0) (nth teal 1) (nth teal 2)
+                          (str "Roll " (:roll last-entry)
+                               " -> key " (:key last-entry)))
+            (text (str "Location: " (:location last-entry)))
+            (text (str "Detail: " (:detail last-entry)))
+            (text (str "Encounter: " (:encounter last-entry))))
+        (text "No rolls yet."))
+      (end-pane)
+      ;; right: log table
+      (set-cursor (+ 16.0 rail-w) 68.0)
+      (begin-pane "log" right-w (- inner-h 60.0) false
+                  (nth white 0) (nth white 1) (nth white 2))
+      (text "Session log")
+      (when (begin-table "log" 6 (- inner-h 110.0))
+        (setup-column (:world labels) 140.0)
+        (setup-column (:depth labels) 70.0)
+        (setup-column "Roll" 60.0)
+        (setup-column "Location" 0.0)
+        (setup-column "Detail" 0.0)
+        (setup-column "Encounter" 0.0)
+        (headers-row)
+        (doseq [entry (:log session)]
+          (table-next-row)
+          (table-next-column) (text (world-label dataset (:world entry)))
+          (table-next-column) (text (str (:depth entry)))
+          (table-next-column) (text (str (:roll entry)))
+          (table-next-column) (text (:location entry))
+          (table-next-column) (text (:detail entry))
+          (table-next-column) (text (:encounter entry)))
+        (end-table))
+      (end-pane))
+    (end-root)))
+
+(defn -main [& args]
+  (println "studio.core loaded; GUI entry is kit gui_main"))

@@ -1,0 +1,27 @@
+(ns depthcrawl.datasets.dune
+  "Dune setting dataset: pure data, no logic. Table entries are
+   PLACEHOLDERS pending real content -- structure is complete
+   (every world, keys 2..52) so validation and the GUI hydrate,
+   but no entry text is canon or final.")
+
+(defn- placeholder-table [world-label kind]
+  (into {} (map (fn [k]
+                  [k (str world-label " " (name kind) " " k " (placeholder)")])
+                (range 2 53))))
+
+(defn- world [label]
+  {:label label
+   :tables {:locations (placeholder-table label :locations)
+            :details (placeholder-table label :details)
+            :encounters (placeholder-table label :encounters)}})
+
+(def dataset
+  {:setting/id :dune
+   :setting/title "Dune: Adventures in the Imperium"
+   :ui/labels {:world "World" :depth "Depth"
+               :progress "Progress" :roll "Roll d20"}
+   :rules {:die-sides 20 :table-range [2 52]}
+   :worlds {:arrakis (world "Arrakis")
+            :ix (world "Ix")
+            :kaitain (world "Kaitain")
+            :salusa-secundus (world "Salusa Secundus")}})

@@ -1,0 +1,48 @@
+(ns depthcrawl.core-test
+  (:require [depthcrawl.schema :as schema]
+            [depthcrawl.engine :as engine]
+            [depthcrawl.datasets.dune :as dune]))
+
+(defn check [label expected actual]
+  (println (if (= expected actual) "ok  " "FAIL") label
+           (when (not= expected actual)
+             (str "expected " (pr-str expected) " got " (pr-str actual))))
+  (= expected actual))
+
+(defn -main [& args]
+  (let [dataset dune/dataset
+        s0 (engine/initial-state dataset)
+        s1 (engine/step dataset s0 {:type :roll :value 10})
+        s2 (engine/step dataset s1 {:type :advance-progress})
+        bad (schema/validate-dataset
+             (update-in dataset [:worlds :arrakis :tables :locations]
+                        dissoc 2 3))
+        results
+        [(check "dune dataset valid" true
+                (:valid? (schema/validate-dataset dataset)))
+         (check "four worlds" 4 (count (:worlds dataset)))
+         (check "validation accumulates" true (< 1 (count (:errors bad))))
+         (check "initial depth" 1 (:depth s0))
+         (check "roll logged" 1 (count (:log s1)))
+         (check "last roll" 10 (:last-roll s1))
+         (check "table key roll+depth" 11 (:key (last (:log s1))))
+         (check "placeholder entry" true
+                (boolean (re-find #"placeholder"
+                                  (:location (last (:log s1))))))
+         (check "advance progress" 1 (:progress s2))
+         (check "advance depth" 2 (:depth s2))
+         (check "select world" :ix
+                (:world (engine/step dataset s0
+                                     {:type :select-world :world :ix})))
+         (check "select unknown world ignored" (:world s0)
+                (:world (engine/step dataset s0
+                                     {:type :select-world :world :nope})))
+         (check "reset" s0 (engine/step dataset s2 {:type :reset}))
+         (check "key clamps high" 52 (engine/table-key 20 99))
+         (check "rng deterministic" (engine/rng-next 42 20)
+                (engine/rng-next 42 20))
+         (check "rng in range" true
+                (let [[r _] (engine/rng-next 7 20)] (<= 1 r 20)))]]
+    (println (if (every? true? results) "ALL PASS" "FAILURES"))
+    (when-not (every? true? results)
+      (throw (ex-info "test failures" {})))))

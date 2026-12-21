@@ -1,0 +1,45 @@
+(ns cli.core
+  (:require [depthcrawl.schema :as schema]
+            [depthcrawl.engine :as engine]
+            [depthcrawl.datasets.dune :as dune]))
+
+(defn- usage []
+  (println "usage:")
+  (println "  depthcrawl validate")
+  (println "  depthcrawl simulate [seed] [turns] [world]"))
+
+(defn -main [& args]
+  (let [[cmd a b c] args
+        dataset dune/dataset]
+    (case cmd
+      "validate"
+      (let [{:keys [valid? errors]} (schema/validate-dataset dataset)]
+        (println (:setting/id dataset) (:setting/title dataset)
+                 (if valid? "valid" (str "INVALID: " (pr-str errors))))
+        (println "worlds" (pr-str (sort (keys (:worlds dataset))))))
+
+      "simulate"
+      (let [seed (if a (long (cpp/std.stod a)) 42)
+            turns (if b (long (cpp/std.stod b)) 5)
+            world (if c (keyword c) :arrakis)
+            die (get-in dataset [:rules :die-sides])]
+        (loop [i 0 seed seed
+               state (engine/step dataset (engine/initial-state dataset)
+                                  {:type :select-world :world world})]
+          (if (>= i turns)
+            (println "final" (pr-str (dissoc state :log))
+                     "log-entries" (count (:log state)))
+            (let [[roll seed] (engine/rng-next seed die)
+                  state (engine/step dataset state {:type :roll :value roll})
+                  entry (last (:log state))]
+              (println (str "turn " (inc i) " world " (:world entry)
+                            " depth " (:depth entry) " roll " roll
+                            " key " (:key entry)))
+              (println (str "  location: " (:location entry)))
+              (println (str "  detail: " (:detail entry)))
+              (println (str "  encounter: " (:encounter entry)))
+              (recur (inc i) seed
+                     (engine/step dataset state
+                                  {:type :advance-progress}))))))
+
+      (usage))))

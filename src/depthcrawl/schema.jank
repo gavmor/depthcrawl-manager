@@ -1,0 +1,47 @@
+(ns depthcrawl.schema
+  "Dataset contract. A setting dataset is pure data:
+   {:setting/id kw :setting/title string
+    :ui/labels {:world s :depth s :progress s :roll s}
+    :rules {:die-sides 20 :table-range [2 52]}
+    :worlds {kw {:label string
+                  :tables {:locations {2 s ... 52 s}
+                           :details {...} :encounters {...}}}}}
+   Validation accumulates every error; it never fail-fasts.")
+
+(def table-kinds [:locations :details :encounters])
+(def table-keys (vec (range 2 53)))
+
+(defn- check [errors ok? msg] (if ok? errors (conj errors msg)))
+
+(defn validate-dataset [dataset]
+  (let [errors []
+        errors (check errors (keyword? (:setting/id dataset))
+                      ":setting/id must be a keyword")
+        errors (check errors (string? (:setting/title dataset))
+                      ":setting/title must be a string")
+        errors (reduce (fn [e k]
+                         (check e (string? (get-in dataset [:ui/labels k]))
+                                (str ":ui/labels " k " must be a string")))
+                       errors [:world :depth :progress :roll])
+        errors (check errors (pos? (long (or (get-in dataset [:rules :die-sides]) 0)))
+                      ":rules :die-sides must be positive")
+        errors (check errors (= [2 52] (get-in dataset [:rules :table-range]))
+                      ":rules :table-range must be [2 52]")
+        errors (check errors (seq (:worlds dataset))
+                      ":worlds must be non-empty")
+        errors (reduce
+                (fn [e [world-id world]]
+                  (let [e (check e (string? (:label world))
+                                 (str world-id " :label must be a string"))]
+                    (reduce
+                     (fn [e kind]
+                       (let [table (get-in world [:tables kind])]
+                         (reduce (fn [e k]
+                                   (check e (string? (get table k))
+                                          (str world-id " " kind " missing/string key " k)))
+                                 (check e (map? table)
+                                        (str world-id " " kind " table must be a map"))
+                                 table-keys)))
+                     e table-kinds)))
+                errors (:worlds dataset))]
+    {:valid? (empty? errors) :errors errors}))
