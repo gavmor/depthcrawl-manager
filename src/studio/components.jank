@@ -20,7 +20,8 @@
                           ui.checkbox checkbox
                           ui.toggle toggle
                           ui.selectable selectable
-                          ui.button_width button-width}))
+                          ui.button_width button-width
+                          ui.dummy dummy}))
 
 (def ink [0.12 0.14 0.18])
 (def teal [0.024 0.588 0.412])
@@ -164,6 +165,7 @@
 (defn card! [label r right-w]
   (when r
     (let [entry (:entry r)]
+      (dummy 1.0 14.0)
       (ink! (str label " -- " (:title entry)))
       (muted! (str "roll: 2d20 " (pr-str (:dice r)) " = " (:raw r)
                    " + depth-bonus " (:depth-bonus r)

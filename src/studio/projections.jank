@@ -355,6 +355,16 @@
      :lead-held? (boolean (:active-lead session))
      :pinned-count (count (:pinned-cards session))
      :view view
+     :tabs [{:id :depthcrawl :label "DEPTHCRAWL"
+             :active? (= :depthcrawl view)}
+            {:id :character :label "CHARACTERS"
+             :active? (= :character view)}]
+     :utilities {:quiet? true
+                 :world-label (world-label dataset
+                                           (:world session))
+                 :depth (:depth session)
+                 :progress (:progress session)
+                 :target target}
      :header-line
      (str "Depthcrawl Manager -- " (:setting/title dataset)
           "   " (:world labels) ": "
@@ -420,6 +430,39 @@
       :dataset-files (or (:dataset-files ui) [])
       :seed-text (:seed-text ui)
       :pivot-skill (or (:pivot-skill ui) :understand)
+      :rail {:world-selector {:current (:world session)
+                              :options (mapv (fn [w]
+                                               {:id w :label (world-label dataset w)})
+                                             (sort (keys (:worlds dataset))))}
+             :seeking {:preset (get-in session [:seeking :preset])
+                       :progress (:progress session)
+                       :target target
+                       :reached? (boolean (and session (engine/seeking-reached? session)))}
+             :in-delve? (boolean (:current-node-id session))
+             :reset-action {:label "Reset"
+                            :confirm? (boolean (:pending-confirm session))}
+             :action-groups [{:label "Move" :actions [:entrance :go-deeper :go-around]}
+                             {:label "Wait / lost" :actions [:stay :getting-lost]}]
+             :visited-nodes (mapv (fn [id]
+                                    (let [n (get (:nodes session) id)]
+                                      {:id id :depth (:depth n)
+                                       :current? (= id (:current-node-id session))
+                                       :unconnected? (boolean (:unconnected? n))
+                                       :clickable? (not= id (:current-node-id session))}))
+                                  (sort (keys (:nodes session))))}
+      :cards (let [node (get (:nodes session)
+                             (:current-node-id session))
+                   turn (:last-turn session)]
+               (when node
+                 [{:kind :locations :roll (:location node)}
+                  {:kind :details :roll (:detail node)}
+                  {:kind :events :roll (:event node)
+                   :nested-encounters
+                   (mapv (fn [fu] {:kind :encounters :roll fu})
+                         (get-in node [:event :follow-ups]))}
+                  (when (:encounter-triggered? turn)
+                    {:kind :encounters :roll (:encounter turn)
+                     :triggered? true})]))
       :macro {:current-hub cur
               :current-hub-label (get-in hubs [cur :label])
               :can-enter-delve? (boolean (get-in hubs [cur :world-id]))

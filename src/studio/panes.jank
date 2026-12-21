@@ -700,14 +700,16 @@
     (components/pane!
      "header" nil nil inner-w 52.0 false components/rail-bg
      (fn []
-       (components/row!
-        #(components/tab! "DEPTHCRAWL"
-                          (= :depthcrawl (:view slice)) emit!
-                          {:cmd :view :view :depthcrawl})
-        #(components/tab! "CHARACTERS"
-                          (= :character (:view slice)) emit!
-                          {:cmd :view :view :character})
-        #(components/muted! (:header-line slice)))))))
+       (apply components/row!
+              (concat (map (fn [tab]
+                             (fn [] (components/tab!
+                                     (:label tab) (:active? tab)
+                                     emit!
+                                     {:cmd :view
+                                      :view (:id tab)})))
+                           (:tabs slice))
+                      [#(components/muted!
+                         (:header-line slice))]))))))
 
 (defn- draw-abstract! [slice emit!]
   (let [{:keys [btn]} (controls emit!)
