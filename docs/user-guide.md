@@ -1,0 +1,368 @@
+# Depthcrawl Manager — User Guide
+
+Desktop tool for tabletop GMs: a depthcrawl / pointcrawl generator,
+encounter builder, character creation and advancement, 2d20 skill
+tests, and conflict resolution — in one offline binary. The engine
+is setting-agnostic; settings are pluggable EDN datasets. The
+bundled dataset is Dune (Arrakis, Ix, Kaitain, Salusa Secundus, plus
+Abstract Imperium). Planetary tables are fully populated (768
+entries); Abstract Imperium table text and archetype/faction
+entries are placeholders.
+
+![Depthcrawl studio](depthcrawl-gm.png)
+
+## Install
+
+Download from the
+[latest release](https://github.com/gavmor/depthcrawl-manager/releases):
+
+- `depthcrawl-gm.com` — the GUI (about 23 MB)
+- `depthcrawl-cli.com` — headless validator/simulator (about 19 MB)
+- `dune.edn` — the setting dataset
+- `SHA256SUMS` — checksums
+
+Each `.com` is a Cosmopolitan APE: the same file runs on Linux,
+macOS, and Windows (x86_64 and aarch64). No installer, no runtime
+dependencies.
+
+**Keep the dataset beside the binary.** The app loads
+`datasets/dune.edn` relative to the working directory, so arrange:
+
+```
+depthcrawl-gm.com
+depthcrawl-cli.com
+datasets/
+  dune.edn
+```
+
+Run from that directory:
+
+```sh
+chmod +x depthcrawl-gm.com depthcrawl-cli.com   # Linux/macOS, once
+./depthcrawl-gm.com
+```
+
+On Windows, rename to `depthcrawl-gm.exe` if your shell insists, or
+run `depthcrawl-gm.com` from a terminal.
+
+Environment variables:
+
+| Variable | Effect |
+|---|---|
+| `DEPTHCRAWL_DATASETS` | Directory scanned for `.edn` datasets (default `datasets`) |
+| `DEPTHCRAWL_VIEW=character` | Open in Characters mode instead of Depthcrawl |
+| `KIT_WINDOW_W` / `KIT_WINDOW_H` | Initial window size in pixels |
+
+## The screen
+
+Two modes, switched in the header: **Depthcrawl** and
+**Characters**. The header also holds the dataset switcher
+(autocomplete over `.edn` files found in the datasets directory,
+with Rescan), world selector, and light/dark toggle. Light mode is
+the default.
+
+Every generated result is a card with three zones: header (table,
+title, roll math), a distinct **read-aloud** pane (safe to read to
+players verbatim), and muted **GM notes** (mechanics/lore — don't
+read aloud).
+
+## Depthcrawl loop
+
+Pick a world, set a Seeking preset, and delve.
+
+**Seeking / Progress.** Presets: Quick (3–4) target 3, Standard
+(5–6) target 5, Deep (7–8) target 7. Progress is shown as X/Y;
+**+1 Discovery** / **−1** adjust it; a badge appears when the
+target is reached. Staying never awards Progress automatically.
+
+**Actions:**
+
+| Action | Depth | Generates node? | Encounter check |
+|---|---|---|---|
+| Entrance | resets to 0, Progress 0 | yes | 1–6 |
+| Go deeper | +1 (cap 6) | yes | 1–6 |
+| Go around | unchanged | yes | 1–6 |
+| Stay | unchanged | no | 1–3 |
+| Go back (click a visited node) | that node's depth | no | 1–3 |
+| Getting Lost | +0–3 by 1d20 (cap 6), Progress −1 | yes, unconnected | — |
+
+Entrance asks for confirmation first if Progress > 0, so a misclick
+can't wipe a delve. Getting Lost displacement: roll 1–5 → +0,
+6–10 → +1, 11–15 → +2, 16–20 → +3. The new node is tagged
+unconnected in the visited list.
+
+**Rolls.** Generating actions roll Location, Detail, and Event,
+each 2d20. Locations/Details/Encounters add Depth × 2, clamped to
+table keys 2–52; Events are flat 2d20, keys 2–40. The Encounter
+Check is 1d20: an Encounter card appears only when the roll is at
+or under the threshold (6 generating, 3 staying/returning).
+
+**Two Factions Engage.** That event (two entries per world:
+Arrakis events 11/21, others 10/21) automatically rolls two
+Encounters at the current Depth modifier and shows them inline,
+and populates the Encounter Builder.
+
+Dice in the studio come from a deterministic seed input, so a
+session is reproducible; the engine itself takes explicit dice.
+
+## Encounter Builder
+
+When Two Factions Engage fires (or you load an encounter manually),
+the builder holds two encounter slots. You can swap a slot (by
+index or re-roll), adjust squad size / traits / GM notes with the
+builder controls, and **Pin scene card** so the combined encounter
+stays visible in the header during the scene. Unpin when done.
+
+## Macro pointcrawl
+
+Macro mode is the inter-planetary wrapper: four planet hubs plus
+the Guild Heighliner Transit Lounge. Routes between hubs are
+official or confidential, with layover dots; each dot rolls 1d20
+for a complication on 1–4. Three hidden routes stay masked until
+discovered, then become selectable. The Simple Side Route bypass
+uses a 1–6 encounter check and a Move/Communicate/Understand
+prompt; failure burns +1 interval and repeats.
+
+Enter a Delve from any hub at Depth 0. Pointmaps are preserved per
+world and per entrance: returning to a planet restores its map;
+entering from a new entrance starts a fresh pointmap, optionally
+linked to existing nodes. Pointmaps are never pruned.
+
+## Abstract Imperium & Domain Pivot
+
+Select **Abstract Imperium** in the world switcher for
+non-geographical delves (intrigue, institutions). Same tables and
+scaling (Nodes/Details/Encounters 2–52 at Depth × 2, Events flat),
+but each node is framed through a **domain lens** — Social,
+Political, Economic, Cultural, Scientific, Psychological — without
+shifting table rows. Table text is placeholder; replace it in
+`dune.edn` (see Dataset authoring).
+
+- **Targeted Pivot**: requires an active lead (Gain lead button).
+  Depth unchanged, no skill check, generates a node in the target
+  domain. The lead is consumed.
+- **Blind Pivot**: 1d20 picks the domain (Social 1–3, Political
+  4–7, Economic 8–11, Cultural 12–15, Scientific 16–17,
+  Psychological 18–20), then a Difficulty 2
+  Understand/Communicate/Move check: success keeps Depth, failure
+  Depth +1 (cap 6). Rolling your current domain lets you reroll
+  once or accept a rival sub-network.
+- **Lead-gated Progress**: arriving by pivot grants no Progress;
+  uncovering a new lead grants +1 (**New Lead (+1 Progress)**).
+- Go Around stays mapped-route bypass; it never pivots.
+
+## Characters
+
+**Characters** mode: party roster, creation, skill tests, pools,
+conflict, advancement. Save/load the roster as `party.edn`
+(EDN, read with `*read-eval*` off).
+
+### Planned Creation
+
+A complete, play-ready character before session one:
+
+- Optional single faction template (derived bonus trait, mandatory
+  talent enforced; clear before choosing another).
+- Archetype sets Primary Skill 6, Secondary 5, others 4, with two
+  editable Focuses and one editable Talent.
+- 5 bonus Skill points, cap 8, total 28.
+- 4 Focuses covering Primary/Secondary (or archetype defaults).
+- 3 non-duplicate Talents (parameterized Talents may repeat with
+  different parameters; e.g. Collaboration binds to a Skill 6+).
+- Drives ranked uniquely 8/7/6/5/4 (swap to re-rank), statements
+  required on 6–8.
+- 3 Assets, at least 1 tangible. Reputation trait, Ambition linked
+  to the 8 Drive.
+- Finalize → play-ready, Determination 1, Advancement Points 0.
+
+Validation errors accumulate and are shown per field; finalize
+only succeeds when all pass.
+
+### Creation in Play
+
+A lean starting sheet that fills in during play: Concept, optional
+faction (mandatory talents up front), Archetype with Primary 7 /
+Secondary 6 and other Skills blank, 2 Focuses, 1+ Talents, one
+Drive at 8 with statement, 1 Asset (may be intangible). Filled
+slots lock (GM edit mode unlocks); blank Skill fills must keep
+total 28 reachable. Advancement stays locked until the sheet
+auto-promotes to complete when Planned rules pass.
+
+### Randomize Agent
+
+Constructively generates a rules-legal Planned character
+(mandatory faction talent first, distinct talents, +5 Skill points
+in +1 steps capped at 8, primary Focus first, shuffled Drive
+permutation, tangible Asset first). Names/concepts/statements are
+placeholder text to edit.
+
+Archetype/faction entries in the dataset are structural
+placeholders (20 archetypes, 5 factions); talent names/parameter
+types follow the design record.
+
+## Skill tests, Momentum, Threat
+
+2d20 vs Skill + Drive target number, against Difficulty 0–5.
+Focus widens the critical range to the Skill rating (otherwise
+crit on 1). Complication level 1–5 widens the complication range
+(natural 20 at level 1, down to 16+ at level 5). An ally can add
+one assistance die (select from roster; ally successes count only
+if the lead scored at least 1; ally complications are attributed
+to both).
+
+- Surplus successes bank into group **Momentum** (cap 6).
+  Difficulty 0 banks every success.
+- **Bonus dice** are bought before rolling at escalating cost
+  1/2/3, paid from Momentum or added to **Threat**. Maximum 5 dice.
+- GM pool controls adjust Momentum (0–6) and Threat (floor 0).
+- **Succeed at a Cost**: a failed Difficulty 1–5 test becomes a
+  bare pass — no Momentum generated, +1 complication on the lead.
+- Trait/asset modifiers (enable, reduce/increase difficulty) shift
+  effective Difficulty, clamped 0–5. An impossible action without
+  an enabling modifier is blocked before dice or pools move.
+- **Extended Tests** accumulate progress toward a requirement;
+  complete at ≥ requirement.
+
+## Determination and Drives
+
+Determination 0–3. Spends require Determination ≥ 1, an active
+Drive, and an aligned non-empty statement:
+
+- **Automatic 1** — prepend literal 1s to the next test.
+- **Re-roll** — redraw selected dice; Momentum adjusts by the net
+  surplus delta.
+- **Declaration** — add/edit/remove a declared trait.
+- **Extra Action** — in a conflict.
+
+When an action contradicts a Drive statement: **Refuse** (pick a
+different Drive), **Comply** (+1 Determination capped, +1
+complication), or **Challenge** (+1 capped, Drive crossed out,
+test proceeds). A crossed-out Drive is locked for tests and
+spends. Recovery: New Statement at the same rating, or Changing
+Priorities (atomic rating swap with the Drive below, preserving
+the 8–4 permutation and the statement boundary at 6).
+
+## Conflict
+
+Five domains — Dueling, Skirmish, Warfare, Espionage, Intrigue —
+over one zone-adjacency graph. Assets sit in zones; combatants
+have side, tier (Minor/Notable/Major/PC), Skill, and a defeat
+track.
+
+- **Move asset**: Difficulty 2 test; 1 zone, or 2 zones for
+  +2 Momentum charged only on success. Illegal paths are refused
+  before dice or Momentum move. **Subtly** makes Keep the
+  Initiative free; **Boldly** unlocks shifting an opposing asset
+  1 zone. Failure: asset stays, Keep the Initiative forfeited,
+  enemy shift pending.
+- **Attack** (opposed Contest): each defensive Asset in the
+  target's zone adds +1 Difficulty, and its Quality adds to the
+  defeat-track requirement (Skill + defensive Quality; unrated
+  Quality is 0). Minor NPCs are defeated immediately on a win.
+  Notable/Major/PC targets take 2 + attacking Asset Quality
+  points, +1 more for 2 Momentum. Full track → pending defeat.
+- **Target asset** directly: Difficulty 2 if unwielded, Contest if
+  wielded; removed on success.
+- **Keep the Initiative**: 2 Momentum (2 Threat for enemies) for
+  an extra action at +1 Difficulty or passing to an ally — never
+  twice before the opposing side acts. Enemy/PC turn buttons clear
+  the lock.
+- **Resist Defeat**: once per scene, 1 + attacking Asset Quality
+  paid in Momentum or Threat, plus a Complication; back to active.
+- **Lasting Defeat**: victor spends 2 Momentum; defeated character
+  gains a lasting Trait.
+
+The studio conflict pane seeds a demo conflict (hero/minor/notable
+plus a defensive asset); there is no zone editor yet — zones come
+from seeding a conflict from the current crawl location.
+
+## Advancement
+
+Only creation-complete characters earn/spend Advancement Points
+(AP). Earn: Pain +1, Failure +1 (Difficulty 3+), Peril +1 (GM
+spends 4+ Threat at once), Ambition minor +1 / major +3,
+Impressing the Group +1 once per session (New session resets).
+
+Spend: Skill `10 + prior advances` (max 8, once per Skill),
+Focus `1 × focus count` (Skill 6+), Talent `3 × talent count`,
+permanent Asset 3, Asset Quality `2 × new Quality`. Retraining
+costs half rounded up plus a sacrifice (Skill point above 4,
+Focus, or Talent; Assets not retrainable; sacrificed Skill keeps
+its once-per-Skill slot, raised Skill consumes its own). Drives
+can never be bought with AP. Retraining is command-driven; the
+studio pane covers earn/spend.
+
+## CLI
+
+```sh
+./depthcrawl-cli.com validate [dataset.edn]   # default datasets/dune.edn
+./depthcrawl-cli.com simulate [seed] [turns] [world]
+./depthcrawl-cli.com party [party.edn]        # validate a saved roster
+./depthcrawl-cli.com checks                   # scenario + law checks (default)
+```
+
+`simulate` defaults: seed 42, 3 turns, arrakis; it cycles
+Entrance → Go deeper → Go around → Stay → Go deeper → Getting
+Lost, printing each turn's rolls, read-aloud, and notes. Same seed
+= same output. `checks` runs the full scenario catalog, generator
+property test (100 seeds), and algebraic law checks; exit output
+ends with the pass summary. Unknown commands print usage.
+
+## Dataset authoring
+
+A dataset is one EDN map. Copy `datasets/dune.edn` and edit, or
+write your own and drop it in the datasets directory — the studio
+switcher finds it (Rescan), and `validate` checks it:
+
+```edn
+{:setting/id    :my-setting
+ :setting/title "My Setting"
+ :ui/labels     {:world "World" :depth "Depth"
+                 :progress "Progress" :seeking "Seeking Value"}
+ :rules         {:max-depth 6 :die-sides 20}
+ :table-specs   {:locations  {:label "Locations"  :min 2 :max 52 :depth-mult 2}
+                 :details    {:label "Details"    :min 2 :max 52 :depth-mult 2}
+                 :encounters {:label "Encounters" :min 2 :max 52 :depth-mult 2}
+                 :events     {:label "Events"     :min 2 :max 40 :depth-mult 0}}
+ :world-order   [:my-world]
+ :worlds
+ {:my-world
+  {:label "My World"
+   :tables
+   {:locations  {2 {:title "..." :read-aloud "..." :notes "..."} ;; … through 52
+                 }
+    :details    {2 {:title "..." :read-aloud "..." :notes "..."}}
+    :encounters {2 {:title "..." :read-aloud "..." :notes "..."}}
+    :events     {2 {:title "..." :read-aloud "..." :notes "..."}}}}}} ;; … through 40
+```
+
+Rules the validator enforces: every world has all four tables with
+every key in range; every entry has non-empty `:title`,
+`:read-aloud`, `:notes`. Abstract worlds (`:abstract? true`) also
+require `:domain-tag` per entry and declare `:domains` with
+`:roll-range` bands. An entry may declare
+`:follow-up {:table :encounters :count 2}` to auto-roll follow-ups
+inline (that's how Two Factions Engage works — any entry can).
+Seeking presets, macro hubs/routes, and `:character` data
+(skills, drives, archetypes, factions, talents) are likewise data
+in the same file; follow `dune.edn` as the reference.
+
+Party files are plain EDN too (`party.edn`); validate with the
+`party` CLI command before a session.
+
+## Troubleshooting
+
+- **Dataset not found / empty world list**: run from the directory
+  containing `datasets/dune.edn`, or set `DEPTHCRAWL_DATASETS`.
+- **macOS won't launch / dlopen errors**: update the APE loader —
+  current Cosmopolitan (5.1.0) needs a recent loader for its
+  `cosmo_dlopen`. Re-download the latest release asset.
+- **`LINUX_X11_QUERY_SYSTEM_DPI_FAILED` warning**: harmless; the
+  app assumes 96 DPI. Set `KIT_WINDOW_W/H` if the window is the
+  wrong size.
+- **Window too big/small**: `KIT_WINDOW_W=1440 KIT_WINDOW_H=900
+  ./depthcrawl-gm.com`.
+- **Verify your download**: `sha256sum -c SHA256SUMS`.
+- **Headless check**: `./depthcrawl-cli.com checks` should end
+  with the pass summary; `./depthcrawl-cli.com validate` should
+  print `valid` and the world list.

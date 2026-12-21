@@ -10,6 +10,10 @@ archetype/faction entries are still **placeholders**.
 
 ![Depthcrawl studio](docs/depthcrawl-gm.png)
 
+**[User guide](docs/user-guide.md)** — install, depthcrawl loop,
+macro pointcrawl, Abstract Pivot, characters, conflict,
+advancement, CLI, dataset authoring, troubleshooting.
+
 ## Architecture
 
 ```
