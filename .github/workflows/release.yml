@@ -39,7 +39,7 @@ jobs:
           ./target/depthcrawl-cli.com validate datasets/dune.edn | tee /tmp/v.out
           grep -q valid /tmp/v.out
           ./target/depthcrawl-cli.com checks | tee /tmp/c.out
-          grep -q "Character checks passed" /tmp/c.out
+          grep -q "ADR-002 checks passed" /tmp/c.out
           ./target/depthcrawl-cli.com simulate 42 3 arrakis | tee /tmp/q.out
           grep -q "locations:" /tmp/q.out
           DEPTHCRAWL_VIEW=character KIT_SMOKE_COMBO=1 JANK_GUI_FRAMES=60 timeout 120 xvfb-run -a \
