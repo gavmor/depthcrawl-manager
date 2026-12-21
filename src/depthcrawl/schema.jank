@@ -1,15 +1,17 @@
 (ns depthcrawl.schema
-  "Dataset contract. A setting dataset is pure data:
+  "Dataset contract. Pure data:
    {:setting/id kw :setting/title string
     :ui/labels {:world s :depth s :progress s :roll s}
-    :rules {:die-sides 20 :table-range [2 52]}
+    :rules {:die-sides 20 :dice-per-roll 2}
+    :table-specs {:locations {:min 2 :max 52 :depth-mult 2}
+                  :details {...} :encounters {...}
+                  :events {:min 2 :max 40 :depth-mult 0}}
     :worlds {kw {:label string
-                  :tables {:locations {2 s ... 52 s}
-                           :details {...} :encounters {...}}}}}
-   Validation accumulates every error; it never fail-fasts.")
+                  :tables {kind {key {:title s :read-aloud s
+                                      :notes s}}}}}}
+   Validation accumulates every error; never fail-fasts.")
 
-(def table-kinds [:locations :details :encounters])
-(def table-keys (vec (range 2 53)))
+(def table-kinds [:locations :details :encounters :events])
 
 (defn- check [errors ok? msg] (if ok? errors (conj errors msg)))
 
@@ -25,23 +27,38 @@
                        errors [:world :depth :progress :roll])
         errors (check errors (pos? (long (or (get-in dataset [:rules :die-sides]) 0)))
                       ":rules :die-sides must be positive")
-        errors (check errors (= [2 52] (get-in dataset [:rules :table-range]))
-                      ":rules :table-range must be [2 52]")
-        errors (check errors (seq (:worlds dataset))
-                      ":worlds must be non-empty")
+        errors (reduce
+                (fn [e kind]
+                  (let [{:keys [min max depth-mult]}
+                        (get-in dataset [:table-specs kind])]
+                    (-> e
+                        (check (and (integer? min) (integer? max) (<= min max))
+                               (str kind " spec needs integer :min <= :max"))
+                        (check (integer? depth-mult)
+                               (str kind " spec needs integer :depth-mult")))))
+                errors table-kinds)
+        errors (check errors (seq (:worlds dataset)) ":worlds must be non-empty")
         errors (reduce
                 (fn [e [world-id world]]
                   (let [e (check e (string? (:label world))
                                  (str world-id " :label must be a string"))]
                     (reduce
                      (fn [e kind]
-                       (let [table (get-in world [:tables kind])]
-                         (reduce (fn [e k]
-                                   (check e (string? (get table k))
-                                          (str world-id " " kind " missing/string key " k)))
-                                 (check e (map? table)
-                                        (str world-id " " kind " table must be a map"))
-                                 table-keys)))
+                       (let [{:keys [min max]} (get-in dataset [:table-specs kind])
+                             table (get-in world [:tables kind])]
+                         (if (and (integer? min) (integer? max))
+                           (reduce
+                            (fn [e k]
+                              (let [entry (get table k)]
+                                (reduce (fn [e field]
+                                          (check e (string? (get entry field))
+                                                 (str world-id " " kind " " k
+                                                      " " field " must be a string")))
+                                        e [:title :read-aloud :notes])))
+                            (check e (map? table)
+                                   (str world-id " " kind " table must be a map"))
+                            (range min (inc max)))
+                           e)))
                      e table-kinds)))
                 errors (:worlds dataset))]
     {:valid? (empty? errors) :errors errors}))

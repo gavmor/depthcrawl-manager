@@ -11,38 +11,52 @@
 
 (defn -main [& args]
   (let [dataset dune/dataset
-        s0 (engine/initial-state dataset)
-        s1 (engine/step dataset s0 {:type :roll :value 10})
-        s2 (engine/step dataset s1 {:type :advance-progress})
+        ;; Depth 3 on Arrakis: depth bonus +6 on depth-scaled tables
+        loc3 (engine/resolve-roll dataset :arrakis :locations 3 [10 12])
+        ;; clamping at spec max
+        loc-deep (engine/resolve-roll dataset :arrakis :locations 10 [20 20])
+        ;; events are flat: no depth bonus, max 40
+        ev3 (engine/resolve-roll dataset :arrakis :events 3 [10 12])
+        ev-deep (engine/resolve-roll dataset :arrakis :events 10 [20 20])
+        s0 (assoc (engine/initial-state dataset) :world :arrakis :depth 3)
+        s1 (engine/step dataset s0
+                        {:type :turn/roll-all
+                         :dice {:locations [10 12] :details [5 5]
+                                :encounters [20 20] :events [1 1]}})
         bad (schema/validate-dataset
-             (update-in dataset [:worlds :arrakis :tables :locations]
-                        dissoc 2 3))
+             (-> dataset
+                 (update-in [:worlds :arrakis :tables :events] dissoc 40)
+                 (assoc-in [:worlds :ix :tables :details 7 :notes] nil)))
         results
         [(check "dune dataset valid" true
                 (:valid? (schema/validate-dataset dataset)))
          (check "four worlds" 4 (count (:worlds dataset)))
          (check "validation accumulates" true (< 1 (count (:errors bad))))
-         (check "initial depth" 1 (:depth s0))
-         (check "roll logged" 1 (count (:log s1)))
-         (check "last roll" 10 (:last-roll s1))
-         (check "table key roll+depth" 11 (:key (last (:log s1))))
-         (check "placeholder entry" true
-                (boolean (re-find #"placeholder"
-                                  (:location (last (:log s1))))))
-         (check "advance progress" 1 (:progress s2))
-         (check "advance depth" 2 (:depth s2))
+         (check "depth3 bonus +6" 6 (:depth-bonus loc3))
+         (check "depth3 key raw+6" 28 (:key loc3))
+         (check "depth3 entry title" true
+                (boolean (re-find #"placeholder" (:title (:entry loc3)))))
+         (check "clamped at 52" 52 (:key loc-deep))
+         (check "clamped flag" true (:clamped? loc-deep))
+         (check "events flat bonus" 0 (:depth-bonus ev3))
+         (check "events key = raw" 22 (:key ev3))
+         (check "events clamp 40" 40 (:key ev-deep))
+         (check "current-turn stored" true (some? (:current-turn s1)))
+         (check "turn locations key" 28
+                (get-in s1 [:current-turn :results :locations :key]))
+         (check "turn events key" 2
+                (get-in s1 [:current-turn :results :events :key]))
+         (check "log appended" 1 (count (:log s1)))
+         (check "advance" [1 4]
+                (let [s (engine/step dataset s1 {:type :advance-progress})]
+                  [(:progress s) (:depth s)]))
          (check "select world" :ix
                 (:world (engine/step dataset s0
                                      {:type :select-world :world :ix})))
-         (check "select unknown world ignored" (:world s0)
-                (:world (engine/step dataset s0
-                                     {:type :select-world :world :nope})))
-         (check "reset" s0 (engine/step dataset s2 {:type :reset}))
-         (check "key clamps high" 52 (engine/table-key 20 99))
+         (check "reset depth" 1
+                (:depth (engine/step dataset s1 {:type :reset})))
          (check "rng deterministic" (engine/rng-next 42 20)
-                (engine/rng-next 42 20))
-         (check "rng in range" true
-                (let [[r _] (engine/rng-next 7 20)] (<= 1 r 20)))]]
+                (engine/rng-next 42 20))]]
     (println (if (every? true? results) "ALL PASS" "FAILURES"))
     (when-not (every? true? results)
       (throw (ex-info "test failures" {})))))

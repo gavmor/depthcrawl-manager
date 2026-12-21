@@ -13,7 +13,7 @@ table entries are **placeholders** pending real content.
 ```
 src/depthcrawl/schema.jank        dataset contract + validation
 src/depthcrawl/engine.jank        pure (step dataset state event)
-src/depthcrawl/datasets/dune.jank pure data, placeholder tables 2..52
+src/depthcrawl/datasets/dune.jank pure data, placeholder tables
 src/cli/core.jank                 headless validate / simulate
 src/studio/core.jank              ImGui shell, hydrates from dataset
 ```
@@ -30,10 +30,15 @@ the active dataset.
 ./depthcrawl-studio.com
 ```
 
-## Provisional, pending Gherkin
+## Turn loop (scenario 1)
 
-The d20 turn loop is a placeholder seam, not final rules:
-table key = clamp(roll + depth, 2, 52); one key looks up
-location/detail/encounter; Advance increments progress and depth;
-progress bar fills over 10. Events: `:roll` (explicit value),
-`:advance-progress`, `:select-world`, `:reset`.
+Roll all: each of locations/details/encounters/events rolls 2d20
+(explicit dice pairs in the event; shells generate dice).
+Resolved key = clamp(raw + depth x depth-mult, min, max):
+locations/details/encounters depth-mult 2, keys 2..52;
+events depth-mult 0 (flat), keys 2..40. Entries are
+`{:title :read-aloud :notes}`; studio shows result cards with
+roll math, a distinct read-aloud pane, and muted GM notes.
+
+Still provisional: Advance increments progress and depth;
+progress bar fills over 10.

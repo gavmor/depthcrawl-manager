@@ -39,7 +39,7 @@ jobs:
           ./target/depthcrawl.com validate | tee /tmp/v.out
           grep -q valid /tmp/v.out
           ./target/depthcrawl.com simulate 42 3 arrakis | tee /tmp/q.out
-          grep -q "location:" /tmp/q.out
+          grep -q "locations:" /tmp/q.out
           JANK_GUI_FRAMES=60 timeout 120 xvfb-run -a \
             -s "-screen 0 1280x800x24" ./target/depthcrawl-studio.com \
             | tee /tmp/gui.out
@@ -74,7 +74,7 @@ jobs:
           chmod +x target/depthcrawl.com target/depthcrawl-studio.com
           sh -c './target/depthcrawl.com validate' | tee /tmp/v.out
           grep -q valid /tmp/v.out
-          sh -c './target/depthcrawl.com simulate 42 3' | grep -q location:
+          sh -c './target/depthcrawl.com simulate 42 3' | grep -q locations:
           JANK_GUI_FRAMES=60 perl -e 'alarm 120; exec @ARGV' sh -c ./target/depthcrawl-studio.com | tee /tmp/gui.out
           grep -qE "gui: [0-9]+ frames" /tmp/gui.out
 
@@ -99,7 +99,7 @@ jobs:
           if ($out -notmatch "valid") { throw "validate failed" }
           $q = & .\target\depthcrawl.com simulate 42 3
           $q
-          if (($q -join "`n") -notmatch "location:") { throw "simulate failed" }
+          if (($q -join "`n") -notmatch "locations:") { throw "simulate failed" }
           $env:JANK_GUI_FRAMES = "60"
           $env:GALLIUM_DRIVER = "llvmpipe"
           $p = Start-Process -FilePath .\target\depthcrawl-studio.com -PassThru -NoNewWindow -RedirectStandardOutput gui.out

@@ -1,25 +1,31 @@
 (ns depthcrawl.engine
-  "Pure depthcrawl engine: (step dataset state event) -> new state.
-   PROVISIONAL pending Gherkin scenarios for the d20 turn loop,
-   read-aloud text, and Progress tracking. Provisional choices:
-   - table key = clamp(roll + depth, 2, 52)
-   - :roll looks up location/detail/encounter at that one key
-   - :advance-progress increments :progress and :depth by 1
-   - log entries are plain maps, newest last")
+  "Pure engine: (step dataset state event) -> new state.
+   Scenario 1: each table rolls 2d20 (explicit dice pair in the
+   event; shells generate dice). Resolved key =
+   clamp(raw + depth * depth-mult, spec-min, spec-max).
+   Locations/details/encounters depth-mult 2, max 52;
+   events depth-mult 0 (flat), max 40.
+   Still provisional: :advance-progress increments progress+depth.")
 
 (defn initial-state [dataset]
   {:world (first (sort (keys (:worlds dataset))))
-   :depth 1 :progress 0 :last-roll nil :log []})
+   :depth 1 :progress 0 :current-turn nil :log []})
 
-(defn table-key [roll depth]
-  (max 2 (min 52 (+ (long roll) (long depth)))))
-
-(defn lookup [dataset world kind key]
-  (get-in dataset [:worlds world :tables kind key]))
+(defn resolve-roll
+  "dataset kind depth [d1 d2] -> result map with roll math + entry.
+   World taken from state via 5-arity; 4-arity needs :world in opts
+   -- use the 5-arity in practice."
+  [dataset world kind depth dice]
+  (let [{:keys [min max depth-mult]} (get-in dataset [:table-specs kind])
+        raw (reduce + dice)
+        bonus (* (long depth) (long depth-mult))
+        key (clojure.core/max min (clojure.core/min max (+ raw bonus)))]
+    {:table kind :dice (vec dice) :raw raw :depth depth
+     :depth-bonus bonus :key key :clamped? (not= key (+ raw bonus))
+     :entry (get-in dataset [:worlds world :tables kind key])}))
 
 (defn rng-next
-  "Deterministic LCG for shells: [seed] -> [roll-1..die-sides new-seed].
-   The engine itself never rolls; :roll events carry explicit values."
+  "Deterministic LCG for shells: seed -> [roll-1..die-sides new-seed]."
   [seed die-sides]
   (let [next-seed (mod (+ (* 1103515245 (long seed)) 12345) 2147483648)]
     [(inc (mod next-seed (long die-sides))) next-seed]))
@@ -28,22 +34,21 @@
   (case (:type event)
     :select-world
     (if (contains? (:worlds dataset) (:world event))
-      (assoc state :world (:world event))
-      state)
+      (assoc state :world (:world event)) state)
 
-    :roll
-    (let [roll (long (:value event))
-          key (table-key roll (:depth state))
-          entry {:world (:world state) :depth (:depth state)
-                 :roll roll :key key
-                 :location (lookup dataset (:world state) :locations key)
-                 :detail (lookup dataset (:world state) :details key)
-                 :encounter (lookup dataset (:world state) :encounters key)}]
-      (-> state (assoc :last-roll roll) (update :log conj entry)))
+    :turn/roll-all
+    (let [results (into {}
+                        (map (fn [kind]
+                               [kind (resolve-roll dataset (:world state) kind
+                                                   (:depth state)
+                                                   (get-in event [:dice kind]))])
+                             [:locations :details :encounters :events]))
+          turn {:world (:world state) :depth (:depth state)
+                :results results}]
+      (-> state (assoc :current-turn turn) (update :log conj turn)))
 
     :advance-progress
     (-> state (update :progress inc) (update :depth inc))
 
     :reset (initial-state dataset)
-
     state))

@@ -8,9 +8,16 @@
   (println "  depthcrawl validate")
   (println "  depthcrawl simulate [seed] [turns] [world]"))
 
+(defn- roll-dice [seed die]
+  (loop [seed seed kinds [:locations :details :encounters :events] dice {}]
+    (if (empty? kinds)
+      [dice seed]
+      (let [[d1 seed] (engine/rng-next seed die)
+            [d2 seed] (engine/rng-next seed die)]
+        (recur seed (rest kinds) (assoc dice (first kinds) [d1 d2]))))))
+
 (defn -main [& args]
-  (let [[cmd a b c] args
-        dataset dune/dataset]
+  (let [[cmd a b c] args dataset dune/dataset]
     (case cmd
       "validate"
       (let [{:keys [valid? errors]} (schema/validate-dataset dataset)]
@@ -20,24 +27,29 @@
 
       "simulate"
       (let [seed (if a (long (cpp/std.stod a)) 42)
-            turns (if b (long (cpp/std.stod b)) 5)
+            turns (if b (long (cpp/std.stod b)) 3)
             world (if c (keyword c) :arrakis)
             die (get-in dataset [:rules :die-sides])]
         (loop [i 0 seed seed
                state (engine/step dataset (engine/initial-state dataset)
                                   {:type :select-world :world world})]
           (if (>= i turns)
-            (println "final" (pr-str (dissoc state :log))
-                     "log-entries" (count (:log state)))
-            (let [[roll seed] (engine/rng-next seed die)
-                  state (engine/step dataset state {:type :roll :value roll})
-                  entry (last (:log state))]
-              (println (str "turn " (inc i) " world " (:world entry)
-                            " depth " (:depth entry) " roll " roll
-                            " key " (:key entry)))
-              (println (str "  location: " (:location entry)))
-              (println (str "  detail: " (:detail entry)))
-              (println (str "  encounter: " (:encounter entry)))
+            (println "final" (pr-str (dissoc state :log :current-turn))
+                     "turns" (count (:log state)))
+            (let [[dice seed] (roll-dice seed die)
+                  state (engine/step dataset state
+                                     {:type :turn/roll-all :dice dice})]
+              (println (str "turn " (inc i) " world " (:world state)
+                            " depth " (:depth state)))
+              (doseq [kind [:locations :details :encounters :events]]
+                (let [r (get-in state [:current-turn :results kind])]
+                  (println (str "  " (name kind) ": " (:title (:entry r))
+                                " [2d20 " (pr-str (:dice r)) " = " (:raw r)
+                                " + depth-bonus " (:depth-bonus r)
+                                " -> key " (:key r)
+                                (when (:clamped? r) " clamped") "]"))
+                  (println (str "    read-aloud: " (:read-aloud (:entry r))))
+                  (println (str "    notes: " (:notes (:entry r))))))
               (recur (inc i) seed
                      (engine/step dataset state
                                   {:type :advance-progress}))))))

@@ -56,7 +56,7 @@
         inner-w (- vw 16.0) inner-h (- vh 16.0)
         rail-w 320.0
         right-w (- inner-w rail-w 8.0)
-        last-entry (last (:log session))]
+        turn (:current-turn session)]
     (when (begin-root "Depthcrawl Manager")
       ;; header
       (begin-pane "header" inner-w 52.0 false
@@ -67,8 +67,7 @@
                          (world-label dataset (:world session))
                          "   " (:depth labels) " " (:depth session)
                          "   " (:progress labels) " " (:progress session)
-                         (when (:last-roll session)
-                           (str "   last roll " (:last-roll session)))))
+))
       (end-pane)
       ;; left rail: controls
       (set-cursor 8.0 68.0)
@@ -96,12 +95,18 @@
                       :seed (long (cpp/std.stod entered)))
                (catch cpp/std.exception _ nil))))
       (when (button (:roll labels))
-        (let [[roll next-seed] (engine/rng-next seed
-                                                (get-in dataset
-                                                        [:rules :die-sides]))]
-          (swap! app-state assoc :seed next-seed
-                 :seed-text (str next-seed))
-          (dispatch! {:type :roll :value roll})))
+        (let [die (get-in dataset [:rules :die-sides])
+              [dice next-seed]
+              (loop [seed seed kinds [:locations :details :encounters :events]
+                     dice {}]
+                (if (empty? kinds)
+                  [dice seed]
+                  (let [[d1 seed] (engine/rng-next seed die)
+                        [d2 seed] (engine/rng-next seed die)]
+                    (recur seed (rest kinds)
+                           (assoc dice (first kinds) [d1 d2])))))]
+          (swap! app-state assoc :seed next-seed :seed-text (str next-seed))
+          (dispatch! {:type :turn/roll-all :dice dice})))
       (same-line)
       (when (button "Advance") (dispatch! {:type :advance-progress}))
       (same-line)
@@ -112,37 +117,37 @@
       (progress-bar (min 1.0 (/ (double (:progress session)) 10.0))
                     (str (:progress session) " / 10 (provisional)"))
       (separator)
-      (if last-entry
-        (do (text-colored (nth teal 0) (nth teal 1) (nth teal 2)
-                          (str "Roll " (:roll last-entry)
-                               " -> key " (:key last-entry)))
-            (text (str "Location: " (:location last-entry)))
-            (text (str "Detail: " (:detail last-entry)))
-            (text (str "Encounter: " (:encounter last-entry))))
+      (if turn
+        (text (str "Turn: " (world-label dataset (:world turn))
+                   ", depth " (:depth turn) " -- cards at right"))
         (text "No rolls yet."))
       (end-pane)
-      ;; right: log table
+      ;; right: current-turn result cards
       (set-cursor (+ 16.0 rail-w) 68.0)
-      (begin-pane "log" right-w (- inner-h 60.0) false
+      (begin-pane "cards" right-w (- inner-h 60.0) true
                   (nth white 0) (nth white 1) (nth white 2))
-      (text "Session log")
-      (when (begin-table "log" 6 (- inner-h 110.0))
-        (setup-column (:world labels) 140.0)
-        (setup-column (:depth labels) 70.0)
-        (setup-column "Roll" 60.0)
-        (setup-column "Location" 0.0)
-        (setup-column "Detail" 0.0)
-        (setup-column "Encounter" 0.0)
-        (headers-row)
-        (doseq [entry (:log session)]
-          (table-next-row)
-          (table-next-column) (text (world-label dataset (:world entry)))
-          (table-next-column) (text (str (:depth entry)))
-          (table-next-column) (text (str (:roll entry)))
-          (table-next-column) (text (:location entry))
-          (table-next-column) (text (:detail entry))
-          (table-next-column) (text (:encounter entry)))
-        (end-table))
+      (if-not turn
+        (text "Roll all to draw location, detail, encounter, and event cards.")
+        (doseq [kind [:locations :details :encounters :events]]
+          (let [r (get-in turn [:results kind])
+                entry (:entry r)]
+            (text-colored (nth ink 0) (nth ink 1) (nth ink 2)
+                          (str (name kind) " -- " (:title entry)
+                               "   [2d20 " (pr-str (:dice r)) " = " (:raw r)
+                               " + depth-bonus " (:depth-bonus r)
+                               " -> key " (:key r)
+                               (when (:clamped? r) " clamped") "]"))
+            ;; distinct read-aloud pane
+            (begin-pane (str "read-aloud-" (name kind))
+                        (- right-w 24.0) 54.0 false 0.93 0.97 0.94)
+            (text-colored (nth teal 0) (nth teal 1) (nth teal 2)
+                          (str "Read aloud: " (:read-aloud entry)))
+            (end-pane)
+            ;; muted GM notes
+            (text-colored 0.45 0.48 0.52
+                          (str "GM notes: " (:notes entry)))
+            (separator))))
+      (text (str "Turns logged: " (count (:log session))))
       (end-pane))
     (end-root)))
 
