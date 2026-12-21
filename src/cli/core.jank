@@ -6,14 +6,20 @@
 (defn- usage []
   (println "usage:")
   (println "  depthcrawl validate")
+  (println "  depthcrawl checks (default)"
   (println "  depthcrawl simulate [seed] [turns] [world]"))
 
 (defn- roll-dice [seed die]
   (loop [seed seed keys [:loc :det :evt :enc] dice {}]
     (if (empty? keys)
       (let [[check seed] (engine/rng-next seed die)
-            [disp seed] (engine/rng-next seed die)]
-        [(assoc dice :enc-check check :disp disp) seed])
+            [disp seed] (engine/rng-next seed die)
+            [f1 seed] (engine/rng-next seed die)
+            [f2 seed] (engine/rng-next seed die)
+            [f3 seed] (engine/rng-next seed die)
+            [f4 seed] (engine/rng-next seed die)]
+        [(assoc dice :enc-check check :disp disp
+                :evt-follow-ups [[f1 f2] [f3 f4]]) seed])
       (let [[d1 seed] (engine/rng-next seed die)
             [d2 seed] (engine/rng-next seed die)]
         (recur seed (rest keys) (assoc dice (first keys) [d1 d2]))))))
@@ -26,7 +32,60 @@
                   " -> key " (:key r)
                   (when (:clamped? r) " clamped") "]"))
     (println (str "    read-aloud: " (:read-aloud (:entry r))))
-    (println (str "    notes: " (:notes (:entry r))))))
+    (println (str "    notes: " (:notes (:entry r))))
+    (doseq [fu (:follow-ups r)] (print-result "follow-up encounters" fu))))
+
+(defn- assert-eq! [label expected actual]
+  (when (not= expected actual)
+    (throw (ex-info (str "FAIL: " label)
+                    {:expected expected :actual actual})))
+  (println "PASS:" label))
+
+(defn run-checks! []
+  (let [ds dune/dataset
+        s0 (engine/initial-state ds)
+        dice {:loc [10 10] :det [10 10] :evt [5 5] :enc-check 15
+              :enc [8 8] :disp 18 :evt-follow-ups [[4 5] [12 13]]}]
+    (assert-eq! "dataset valid" true
+                (:valid? (schema/validate-dataset ds)))
+    (assert-eq! "depth3 location +6" 26
+                (:key (engine/resolve-roll ds :arrakis :locations 3 [10 10])))
+    (assert-eq! "depth3 event flat" 20
+                (:key (engine/resolve-roll ds :arrakis :events 3 [10 10])))
+    (let [s1 (engine/step ds s0 {:type :select-world :world :ix})
+          s2 (engine/step ds s1 {:type :action :action :go-deeper
+                                 :dice (assoc dice :enc-check 6)})
+          s3 (engine/step ds s2 {:type :action :action :stay
+                                 :dice (assoc dice :enc-check 4)})]
+      (assert-eq! "go-deeper depth 1" 1 (:depth s2))
+      (assert-eq! "check 6 triggers" true
+                  (get-in s2 [:last-turn :encounter-triggered?]))
+      (assert-eq! "stay check 4 clear" false
+                  (get-in s3 [:last-turn :encounter-triggered?])))
+    (let [s-lost (engine/step ds (assoc s0 :depth 5 :progress 4)
+                              {:type :action :action :getting-lost
+                               :dice dice})]
+      (assert-eq! "getting lost progress -1" 3 (:progress s-lost))
+      (assert-eq! "getting lost depth cap 6" 6 (:depth s-lost))
+      (assert-eq! "getting lost unconnected" true
+                  (get-in s-lost [:nodes (:current-node-id s-lost)
+                                  :unconnected?])))
+    (let [s-active (assoc s0 :depth 3 :progress 4)
+          s-guard (engine/step ds s-active {:type :action :action :entrance
+                                            :dice dice})
+          s-reset (engine/step ds s-guard {:type :turn/confirm})]
+      (assert-eq! "entrance pending-confirm" :entrance
+                  (get-in s-guard [:pending-confirm :type]))
+      (assert-eq! "confirmed entrance depth 0" 0 (:depth s-reset))
+      (assert-eq! "confirmed entrance progress 0" 0 (:progress s-reset)))
+    (let [evt (engine/resolve-roll ds :arrakis :events 2 [10 10]
+                                   [[4 5] [12 13]])]
+      (assert-eq! "two factions follow-ups" 2 (count (:follow-ups evt)))
+      (assert-eq! "follow-up 1 depth2 +4" 13
+                  (get-in evt [:follow-ups 0 :key]))
+      (assert-eq! "follow-up 2 depth2 +4" 29
+                  (get-in evt [:follow-ups 1 :key]))))
+  (println "All Iteration 1 checks passed."))
 
 (defn -main [& args]
   (let [[cmd a b c] args dataset dune/dataset]
@@ -77,4 +136,6 @@
               (print-result "encounters" (:encounter turn))
               (recur (inc i) seed (rest actions) state)))))
 
+      "checks" (run-checks!)
+      nil (run-checks!)
       (usage))))

@@ -29,18 +29,33 @@
 (defn initial-state [dataset]
   {:world (first (sort (keys (:worlds dataset))))
    :depth 0 :progress 0 :current-node-id nil :nodes {}
-   :last-turn nil :next-node-id 1
-   :seeking (let [preset (first (:seeking-presets dataset))]
+   :last-turn nil :next-node-id 1 :node-order [] :pending-confirm nil
+   :seeking (let [preset (or (first (filter #(= :standard (:id %)) (:seeking-presets dataset))) (first (:seeking-presets dataset)))]
               {:preset (:id preset) :target (:target preset)})})
 
-(defn resolve-roll [dataset world kind depth dice]
+(defn cap-depth [dataset depth]
+  (let [max-d (get-in dataset [:rules :max-depth])]
+    (if max-d (min max-d (max 0 depth)) (max 0 depth))))
+
+(defn resolve-roll [dataset world kind depth dice & [follow-up-dice]]
   (let [{:keys [min max depth-mult]} (get-in dataset [:table-specs kind])
         raw (reduce + dice)
         bonus (* (long depth) (long depth-mult))
         key (clojure.core/max min (clojure.core/min max (+ raw bonus)))]
-    {:table kind :dice (vec dice) :raw raw :depth depth
-     :depth-bonus bonus :key key :clamped? (not= key (+ raw bonus))
-     :entry (get-in dataset [:worlds world :tables kind key])}))
+    (let [entry (get-in dataset [:worlds world :tables kind key])
+          follow-up (:follow-up entry)
+          follow-ups (when follow-up
+                       (vec (map (fn [pair]
+                                   (resolve-roll dataset world
+                                                 (:table follow-up)
+                                                 depth pair))
+                                 (take (:count follow-up)
+                                       (or follow-up-dice
+                                           (repeat [10 10]))))))]
+      (cond-> {:table kind :dice (vec dice) :raw raw :depth depth
+               :depth-bonus bonus :key key
+               :clamped? (not= key (+ raw bonus)) :entry entry}
+        (seq follow-ups) (assoc :follow-ups follow-ups)))))
 
 (defn rng-next [seed die-sides]
   (let [next-seed (mod (+ (* 1103515245 (long seed)) 12345) 2147483648)]
@@ -62,7 +77,8 @@
        (>= (:progress state) (:target (:seeking state)))))
 
 (defn- generate [dataset state action depth dice & [opts]]
-  (let [id (:next-node-id state)
+  (let [depth (cap-depth dataset depth)
+        id (:next-node-id state)
         node {:id id :depth depth
               :parent-id (if (:unconnected? opts) nil
                              (:current-node-id state))
@@ -72,7 +88,8 @@
               :detail (resolve-roll dataset (:world state) :details
                                     depth (:det dice))
               :event (resolve-roll dataset (:world state) :events
-                                   depth (:evt dice))}]
+                                   depth (:evt dice)
+                                   (:evt-follow-ups dice))}]
     (-> state
         (assoc :depth depth :current-node-id id
                :next-node-id (inc id)
@@ -80,7 +97,8 @@
                                   :generated? true}
                                  (encounter dataset state depth 6 dice)))
         (update :nodes assoc id node)
-        (update :progress (fn [p] (max 0 (+ p (get opts :progress-delta 1))))))))
+        (update :node-order conj id)
+        (update :progress (fn [p] (max 0 (+ p (get opts :progress-delta 0))))))))
 
 (defn- no-generate [dataset state action depth node-id dice]
   (assoc state :depth depth :current-node-id node-id
@@ -96,7 +114,13 @@
 
     :action
     (case (:action event)
-      :entrance (generate dataset state :entrance 0 (:dice event))
+      :entrance (if (and (pos? (:progress state))
+                         (not (:confirmed? event)))
+                  (assoc state :pending-confirm
+                         {:type :entrance :dice (:dice event)})
+                  (-> (generate dataset (assoc state :progress 0
+                                               :pending-confirm nil)
+                                :entrance 0 (:dice event))))
       :go-deeper (generate dataset state :go-deeper
                            (inc (:depth state)) (:dice event))
       :go-around (generate dataset state :go-around
@@ -126,6 +150,14 @@
     :seeking/adjust-progress
     (update state :progress
             (fn [p] (max 0 (+ p (long (:delta event))))))
+
+    :turn/confirm
+    (if-let [pending (:pending-confirm state)]
+      (step dataset state {:type :action :action :entrance
+                           :dice (:dice pending) :confirmed? true})
+      state)
+
+    :turn/cancel (assoc state :pending-confirm nil)
 
     :reset (assoc (initial-state dataset) :world (:world state))
     state))

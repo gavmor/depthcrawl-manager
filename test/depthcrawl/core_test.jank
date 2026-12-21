@@ -108,7 +108,7 @@
          (check "disp 14 shift 2" 2 (engine/depth-shift 14))
          (check "disp 19 shift 3" 3 (engine/depth-shift 19))
          (check "lost depth 2+2" 4 (:depth (lost 14)))
-         (check "lost progress -1" (dec (:progress ix)) (:progress (lost 14)))
+         (check "lost progress -1" 2 (:progress (act dataset (assoc ix :progress 3) :getting-lost (assoc quiet :disp 14))))
          (check "lost unconnected" true
                 (get-in (lost 14) [:nodes (:current-node-id (lost 14))
                                    :unconnected?]))
@@ -132,6 +132,23 @@
                                         (assoc seek5 :progress 0)
                                         {:type :seeking/adjust-progress
                                          :delta -1})))
+         (check "depth cap 6" 6
+                (:depth (act dataset (assoc ix :depth 5 :progress 4)
+                             :getting-lost (assoc quiet :disp 18))))
+         (check "entrance guard" :entrance
+                (get-in (act dataset (assoc ix :progress 4) :entrance quiet)
+                        [:pending-confirm :type]))
+         (check "entrance confirm resets" [0 0]
+                (let [g (act dataset (assoc ix :depth 3 :progress 4)
+                             :entrance quiet)
+                      r (engine/step dataset g {:type :turn/confirm})]
+                  [(:depth r) (:progress r)]))
+         (check "two factions follow-ups" [13 29]
+                (mapv :key (:follow-ups
+                            (engine/resolve-roll dataset :arrakis :events 2
+                                                 [10 10] [[4 5] [12 13]]))))
+         (check "seeking presets" [3 5 7]
+                (mapv :target (:seeking-presets dataset)))
          (check "reset" 0 (:depth (engine/step dataset s-back {:type :reset})))
          (check "rng deterministic" (engine/rng-next 42 20)
                 (engine/rng-next 42 20))]]

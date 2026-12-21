@@ -47,9 +47,14 @@
     (loop [seed (:seed @app-state) keys [:loc :det :evt :enc] dice {}]
       (if (empty? keys)
         (let [[check seed] (engine/rng-next seed die)
-              [disp seed] (engine/rng-next seed die)]
+              [disp seed] (engine/rng-next seed die)
+              [f1 seed] (engine/rng-next seed die)
+              [f2 seed] (engine/rng-next seed die)
+              [f3 seed] (engine/rng-next seed die)
+              [f4 seed] (engine/rng-next seed die)]
           (swap! app-state assoc :seed seed :seed-text (str seed))
-          (assoc dice :enc-check check :disp disp))
+          (assoc dice :enc-check check :disp disp
+                 :evt-follow-ups [[f1 f2] [f3 f4]]))
         (let [[d1 seed] (engine/rng-next seed die)
               [d2 seed] (engine/rng-next seed die)]
           (recur seed (rest keys) (assoc dice (first keys) [d1 d2])))))))
@@ -73,7 +78,9 @@
                     (str "Read aloud: " (:read-aloud entry)))
       (end-pane)
       (text-colored 0.45 0.48 0.52 (str "GM notes: " (:notes entry)))
-      (separator))))
+      (separator)
+      (doseq [[i fu] (map-indexed vector (:follow-ups r))]
+        (card! (str "follow-up encounters " (inc i)) fu right-w)))))
 
 (defn draw-frame! []
   (when (= 0 (:frames @app-state)) (set-light-style!))
@@ -95,6 +102,7 @@
                          "   " (:world labels) ": "
                          (world-label dataset (:world session))
                          "   " (:depth labels) " " (:depth session)
+                         "/" (get-in dataset [:rules :max-depth])
                          "   " (:progress labels) " " (:progress session)
                          "/" target
                          (when (engine/seeking-reached? session)
@@ -160,6 +168,14 @@
       (when (button "Getting Lost") (action! :getting-lost))
       (same-line)
       (when (button "Reset") (dispatch! {:type :reset}))
+      (when (:pending-confirm session)
+        (separator)
+        (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
+                      "Confirm new delve? Progress resets to 0.")
+        (when (button "Confirm Entrance")
+          (dispatch! {:type :turn/confirm}))
+        (same-line)
+        (when (button "Cancel") (dispatch! {:type :turn/cancel})))
       (separator)
       (text "Visited nodes (go back)")
       (doseq [id (sort (keys (:nodes session)))]

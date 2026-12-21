@@ -6,7 +6,7 @@ is setting-agnostic; a setting is a pluggable pure-data dataset.
 First dataset: Dune (Arrakis, Ix, Kaitain, Salusa Secundus) —
 table entries are **placeholders** pending real content.
 
-![Depthcrawl studio](docs/depthcrawl-studio.png)
+![Depthcrawl studio](docs/depthcrawl-gm.png)
 
 ## Architecture
 
@@ -25,9 +25,9 @@ the active dataset.
 ## Use
 
 ```
-./depthcrawl.com validate
-./depthcrawl.com simulate 42 5 arrakis   # seed, turns, world
-./depthcrawl-studio.com
+./depthcrawl-cli.com validate
+./depthcrawl-cli.com simulate 42 5 arrakis   # seed, turns, world
+./depthcrawl-gm.com
 ```
 
 ## Expedition loop (stories 1-3)
@@ -45,3 +45,8 @@ cards with roll math, read-aloud pane, muted GM notes.
 
 Seeking: presets are dataset data (Standard (5-6), target 5);
 Progress X/Y with +1 Discovery / -1 and a reached badge.
+
+Iteration 1 locked: depth cap 6, Entrance resets depth+progress
+(pending-confirm guard when progress > 0), Two Factions Engage
+(events 20, placeholder) auto-rolls two encounters inline.
+`depthcrawl-cli.com` with no args runs the scenario checks.
