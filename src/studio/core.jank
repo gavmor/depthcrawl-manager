@@ -251,9 +251,10 @@
                                              :inc (inc v)
                                              :dec (dec v)
                                              v)]
-                                     (cond-> v
-                                       (:min cmd) (max (:min cmd))
-                                       (:max cmd) (min (:max cmd)))))))))
+                                     (let [v (if (:min cmd)
+                                               (max v (:min cmd)) v)]
+                                       (if (:max cmd)
+                                         (min v (:max cmd)) v))))))))
     :ui/toggle-label
     (swap! app-state
            (fn [app]
