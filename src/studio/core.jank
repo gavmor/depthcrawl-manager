@@ -375,7 +375,7 @@
                              :archetype-id chosen}})))
         (text (str "Traits (derived): "
                    (apply str (interpose ", "
-                                         (:traits ch))))
+                                         (:traits ch)))))
         (separator)
         (text "Skills (Planned total 28, each 4-8)")
         (doseq [skill (:skills cdata)]
@@ -846,7 +846,7 @@
                 (emit! {:cmd :conflict :op :start
                         :domain (:id domain)}))
               (same-line))))))
-    (end-pane))))
+    (end-pane)))
 
 
 (defn- draw-header! [slice emit! inner-w]
