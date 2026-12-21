@@ -13,7 +13,7 @@ table entries are **placeholders** pending real content.
 ```
 src/depthcrawl/schema.jank        dataset contract + validation
 src/depthcrawl/engine.jank        pure (step dataset state event)
-src/depthcrawl/validation.jank    accumulating validation + LCG d20
+src/depthcrawl/kernel.jank    accumulating validation + LCG d20
                                   + result-bind + graph primitives (ADR-005)
 src/depthcrawl/character.jank     character creation + 2d20 resolution (ADR-001/002)
                                   + drive economy, modifiers, extended tests (ADR-003/004)
@@ -26,7 +26,7 @@ src/studio/core.jank              ImGui shell, hydrates from dataset
 ```
 
 Dependencies point downward and acyclically (ADR-005):
-`validation` (bottom) <- `character` (PC context) and `conflict`
+`kernel` (bottom) <- `character` (PC context) and `conflict`
 (scene context, calls character's public resolution API only) <-
 `engine` (crawl context, may seed a conflict from a location) <-
 studio/CLI shells. The engine knows the dataset contract, never a
@@ -85,7 +85,7 @@ Pivots may reroll once or accept a rival sub-network
 ## Character creation (ADR-001)
 
 Same binary, **Characters** mode beside Depthcrawl. Stratified
-pure core: `validation.jank` (accumulating field-keyed errors,
+pure core: `kernel.jank` (accumulating field-keyed errors,
 LCG `draw-d20`) under `character.jank` (lifecycle
 `:draft -> :play-ready`, `:draft -> :in-play -> :complete`,
 smart constructors returning `[:valid ch]` / `[:invalid errors]` /
@@ -194,7 +194,7 @@ conflict state and movement live in `src/depthcrawl/conflict.jank`,
 not `character.jank` (ADR-004's `character/move-asset` examples
 read as `conflict/move-asset`); graph primitives
 (`neighbors`/`adjacent?`/`valid-path?`/`move-token`, plus
-`result-bind`/`require-pred`) live in `validation.jank`, shared
+`result-bind`/`require-pred`) live in `kernel.jank`, shared
 by crawl nodes and conflict zones, with no local
 `valid-zone-path?`. `move-asset` validates the graph path via
 `move-token` before resolving the test, so an illegal path
