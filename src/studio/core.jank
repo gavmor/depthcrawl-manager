@@ -1143,7 +1143,7 @@
                                     :target-hub (:id hub)
                                     :dice :roll}})))))
           (when-let [tr (:last-transit macro)]
-            (text (str "Last transit: " (pr-str tr)))))
+            (text (str "Last transit: " (pr-str tr))))))
         (if-not node
         (text "Entrance to generate the first node.")
         (do (text (str "Node " (:id node) " depth " (:depth node)
@@ -1161,7 +1161,7 @@
               (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
                             "Encounter triggered")
               (components/card! "encounters" (:encounter turn) right-w))))
-      (end-pane))))
+      (end-pane)))
 
 (defn draw-frame! []
   (when (= 0 (:frames @app-state))
