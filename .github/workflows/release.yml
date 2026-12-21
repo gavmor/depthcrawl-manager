@@ -42,7 +42,7 @@ jobs:
           grep -q "Character checks passed" /tmp/c.out
           ./target/depthcrawl-cli.com simulate 42 3 arrakis | tee /tmp/q.out
           grep -q "locations:" /tmp/q.out
-          KIT_SMOKE_COMBO=1 JANK_GUI_FRAMES=60 timeout 120 xvfb-run -a \
+          DEPTHCRAWL_VIEW=character KIT_SMOKE_COMBO=1 JANK_GUI_FRAMES=60 timeout 120 xvfb-run -a \
             -s "-screen 0 1280x800x24" ./target/depthcrawl-gm.com \
             | tee /tmp/gui.out
           grep -qE "gui: [0-9]+ frames" /tmp/gui.out

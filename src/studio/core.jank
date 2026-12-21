@@ -48,7 +48,8 @@
   (let [ds (loader/try-load-dataset (str (datasets-dir) "/dune.edn"))]
     (atom {:dataset ds :dataset-file "dune.edn" :dataset-files []
            :session (when ds (engine/initial-state ds))
-           :pivot-skill :understand :view :depthcrawl
+           :pivot-skill :understand
+           :view (if (getenv "DEPTHCRAWL_VIEW") :character :depthcrawl)
            :party (character/new-party)
            :roll-skill :battle :roll-drive :duty
            :roll-difficulty 1 :roll-focus? false
@@ -423,7 +424,10 @@
     (set-light-style!)
     (swap! app-state assoc :dataset-files (scan-datasets))
     (when (getenv "DEPTHCRAWL_DEMO")
-      (action! :entrance) (action! :go-deeper)))
+      (action! :entrance) (action! :go-deeper))
+    (when (and (getenv "DEPTHCRAWL_VIEW")
+               (empty? (:order (:party @app-state))))
+      (char-dispatch! {:type :party/randomize-agent})))
   (swap! app-state update :frames inc)
   (let [{:keys [dataset session seed-text pivot-skill]} @app-state
         labels (:ui/labels dataset)
@@ -567,7 +571,8 @@
         (text "Skill:")
         (when (button (if (= :understand pivot-skill)
                         "[Understand]" "Understand"))
-          (swap! app-state assoc :pivot-skill :understand :view :depthcrawl
+          (swap! app-state assoc :pivot-skill :understand
+           :view (if (getenv "DEPTHCRAWL_VIEW") :character :depthcrawl)
            :party (character/new-party)
            :roll-skill :battle :roll-drive :duty
            :roll-difficulty 1 :roll-focus? false))
