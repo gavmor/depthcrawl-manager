@@ -103,3 +103,66 @@
   "State action: n d20 rolls, seed threaded by state-replicate."
   [n]
   (state-replicate n draw-d20))
+
+;; ---------- two-track results (ADR-003/004) ----------
+;; A fallible transition returns [:valid value] or [:invalid error].
+;; result-bind short-circuits: on :invalid the function never runs,
+;; so preconditions abort before RNG or pools are touched.
+
+(defn result-bind [result f]
+  (if (= :valid (first result))
+    (f (second result))
+    result))
+
+(defn require-pred
+  "Switch function: [:valid x] when (pred x), else [:invalid err]."
+  [pred err]
+  (fn [x] (if (pred x) [:valid x] [:invalid err])))
+
+;; ---------- graph & token primitives (ADR-005) ----------
+;; One adjacency mechanism for Depthcrawl/Pointcrawl nodes and
+;; Conflict Zones alike: adj-map {node-id #{neighbor-ids}},
+;; token-map {token-id node-id}. Callers above this layer use only
+;; these four functions; representation changes stay here.
+
+(defn neighbors
+  "Set of adjacent node ids for node-id in adj-map."
+  [adj-map node-id]
+  (get adj-map node-id #{}))
+
+(defn adjacent?
+  "True if to-id is directly reachable from from-id in adj-map."
+  [adj-map from-id to-id]
+  (contains? (neighbors adj-map from-id) to-id))
+
+(defn valid-path?
+  "True if stepping from start-id through every node in path
+   follows edges in adj-map. Empty path is trivially valid here;
+   move-token rejects it as a movement."
+  [adj-map start-id path]
+  (loop [cur start-id rem path]
+    (if (empty? rem)
+      true
+      (let [nxt (first rem)]
+        (if (adjacent? adj-map cur nxt)
+          (recur nxt (rest rem))
+          false)))))
+
+(defn move-token
+  "Move token-id in token-map along path if valid under adj-map.
+   [:valid next-token-map] / [:invalid {:code :msg}]. Pure check:
+   an illegal path consumes nothing in the caller."
+  [adj-map token-map token-id path]
+  (let [cur (get token-map token-id)]
+    (cond
+      (nil? cur)
+      [:invalid {:code :graph/unknown-token
+                 :msg "Token has no current node."}]
+      (empty? path)
+      [:invalid {:code :graph/empty-path
+                 :msg "Movement path cannot be empty."}]
+      (not (valid-path? adj-map cur path))
+      [:invalid {:code :graph/not-adjacent
+                 :msg "Target nodes must be adjacent."}]
+      :else
+      [:valid (assoc token-map token-id (last path))])))

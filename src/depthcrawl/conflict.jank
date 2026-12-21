@@ -1,0 +1,262 @@
+(ns depthcrawl.conflict
+  "Conflict bounded context (ADR-005, superseding ADR-004's
+   placement of zones/movement in character.jank): scene-scoped
+   tactical state shared across PCs, NPCs, and opposing assets.
+
+   Owns: conflict-domains, movement-approaches, the :conflict
+   state shape, start-conflict, move-asset, shift-asset-one-zone.
+   Depends downward only: depthcrawl.validation (graph primitives
+   neighbors/adjacent?/valid-path?/move-token, result-bind) and
+   depthcrawl.character's public resolution API
+   (resolve-skill-test, roll-skill-test, test-blocker,
+   adjust-momentum). character.jank has zero knowledge of zones
+   or conflict domains; the one key it writes here,
+   [:conflict :extra-action-granted?], is owned by this shape and
+   set by plain assoc-in (ADR-003 extra-action spend).
+
+   :conflict shape:
+   {:type :dueling|:skirmish|:warfare|:espionage|:intrigue
+    :zones {zone-id #{adjacent-zone-ids}}
+    :asset-zones {asset-id zone-id}
+    :keep-initiative-cost 2 :can-keep-initiative? true
+    :pending-opposing-shift? false :pending-enemy-shift? false
+    :extra-action-granted? false}"
+  (:require [depthcrawl.validation :as v]
+            [depthcrawl.character :as character]))
+
+(def conflict-domains
+  "Five conflict forms, one graph engine (ADR-004): terminology
+   is data, adjacency mechanics are shared."
+  {:dueling   {:label "Dueling"   :zone-kind "Body Zones"}
+   :skirmish  {:label "Skirmish"  :zone-kind "Tactical Areas"}
+   :warfare   {:label "Warfare"   :zone-kind "Strategic Regions"}
+   :espionage {:label "Espionage" :zone-kind "Plot Nodes / Facilities"}
+   :intrigue  {:label "Intrigue"  :zone-kind "People & Social Connections"}})
+
+(def movement-approaches
+  "Dispatch table for successful movement effects (ADR-004):
+   subtly makes Keep the Initiative free this turn; boldly lets
+   you shift one opposing asset by 1 zone."
+  {:subtly (fn [state]
+             (assoc-in state [:conflict :keep-initiative-cost] 0))
+   :boldly (fn [state]
+             (assoc-in state [:conflict :pending-opposing-shift?]
+                       true))})
+
+(defn start-conflict
+  "Initialize a conflict from a domain type, zone adjacency map,
+   and initial asset positions. Any adjacency map works, so
+   engine.jank can seed one straight from a crawl location.
+   [:valid state] / [:invalid {:code :msg}]."
+  [state {:keys [type zones asset-zones]}]
+  (cond
+    (not (contains? conflict-domains type))
+    [:invalid {:code :conflict/unknown-domain
+               :msg "Unsupported Conflict domain."}]
+    (not (and (map? zones) (seq zones)))
+    [:invalid {:code :conflict/invalid-zones
+               :msg "Conflict needs a non-empty zone adjacency map."}]
+    (not (every? (fn [[_ zone]] (contains? zones zone))
+                 (or asset-zones {})))
+    [:invalid {:code :conflict/invalid-asset-zones
+               :msg "Every asset must start in a known zone."}]
+    :else
+    [:valid (assoc state :conflict
+                   {:type type
+                    :zones zones
+                    :asset-zones (or asset-zones {})
+                    :keep-initiative-cost 2
+                    :can-keep-initiative? true
+                    :pending-opposing-shift? false
+                    :pending-enemy-shift? false
+                    :extra-action-granted? false})]))
+
+(defn end-conflict
+  "Clear the scene-scoped conflict."
+  [state]
+  [:valid (assoc state :conflict nil)])
+
+(defn shortest-path
+  "Breadth-first path (excluding start, including target) through
+   the zone graph via validation/neighbors, or nil if unreachable.
+   Shell helper for picking a legal move destination."
+  [zones from-id to-id]
+  (loop [queue [[from-id []]] seen #{from-id}]
+    (if (empty? queue)
+      nil
+      (let [[node path] (first queue)]
+        (if (= node to-id)
+          path
+          (let [fresh (filter (fn [n] (not (contains? seen n)))
+                              (v/neighbors zones node))]
+            (recur (into (vec (rest queue))
+                         (map (fn [n] [n (conj path n)]) fresh))
+                   (into seen fresh))))))))
+
+(defn- apply-extra-zone-momentum
+  "Spend 2 Momentum for an extra zone step, only when requested
+   and affordable. Called after a successful test, so failure
+   never charges it (ADR-004)."
+  [state extra-zone?]
+  (if-not extra-zone?
+    [:valid state]
+    (if (>= (get-in state [:pools :momentum] 0) 2)
+      [:valid (character/adjust-momentum state -2)]
+      [:invalid {:code :momentum/insufficient
+                 :msg "Need 2 Momentum to move an additional Zone."}])))
+
+(defn move-asset
+  "Resolve a Difficulty 2 skill test to move asset-id across
+   zones (ADR-004 mechanics, ADR-005 placement).
+   spec {:asset-id :path [zone ...] :approach :subtly|:boldly
+         :extra-zone? bool
+         :test-spec {:char-id :skill :drive :focus? :comp-level
+                     :modifiers :impossible? :bonus-dice
+                     :dice [explicit d20]}}.
+   Path length is 1 zone, or 2 with :extra-zone? (+2 Momentum,
+   charged only on success). The graph path is validated via
+   validation/move-token and the test gate via
+   character/test-blocker BEFORE character/resolve-skill-test, so
+   an illegal path or blocked test consumes no RNG or Momentum.
+   Without explicit :dice, dice draw from state :rng.
+   Success: asset moves, approach effect applies, surplus banks.
+   Failure: asset stays, extra-zone Momentum untouched, cannot
+   Keep the Initiative, enemy shift pending.
+   [:valid state] / [:invalid {:code :msg}]."
+  [dataset state {:keys [asset-id path approach extra-zone? test-spec]}]
+  (let [conflict (:conflict state)
+        approach-fn (get movement-approaches approach)
+        steps (if extra-zone? 2 1)
+        char-id (or (:char-id test-spec) (:active-id state))
+        ch (get (:characters state) char-id)
+        test-opts (assoc test-spec
+                         :difficulty 2
+                         :momentum (get-in state [:pools :momentum] 0)
+                         :bonus-dice (or (:bonus-dice test-spec)
+                                         (:bonus-dice state) 0)
+                         :auto-ones (or (:auto-ones test-spec)
+                                        (get-in state
+                                                [:skill-test-setup
+                                                 :auto-ones] 0)))]
+    (-> [:valid state]
+        (v/result-bind
+         (v/require-pred (fn [_] (some? conflict))
+                         {:code :conflict/none
+                          :msg "No active Conflict."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (some? approach-fn))
+                         {:code :conflict/unknown-approach
+                          :msg "Choose :subtly or :boldly."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (= steps (count path)))
+                         {:code :conflict/invalid-path
+                          :msg "Path length must match 1 Zone (or 2 with Momentum)."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (some? ch))
+                         {:code :conflict/unknown-character
+                          :msg "Movement test needs a character."}))
+        (v/result-bind
+         (fn [s]
+           ;; Validate graph path + test gate before spending
+           ;; RNG or Momentum (ADR-005).
+           (v/result-bind
+            (v/move-token (:zones conflict) (:asset-zones conflict)
+                          asset-id path)
+            (fn [next-asset-zones]
+              (let [blocker (character/test-blocker ch test-opts)]
+                (if blocker
+                  [:invalid blocker]
+                  (let [[result seed]
+                        (if (:dice test-opts)
+                          [(character/resolve-skill-test
+                            dataset ch test-opts)
+                           (:rng s)]
+                          (character/roll-skill-test
+                           dataset ch test-opts (:rng s)))]
+                    (if-not (:valid? result)
+                      [:invalid {:code (or (:code result)
+                                           :skill-test-invalid)
+                                 :msg "Movement skill test is invalid."}]
+                      (let [s1 (-> s
+                                   (assoc :rng seed
+                                          :last-skill-test result
+                                          :bonus-dice 0)
+                                   (assoc-in [:pools :momentum]
+                                             (:momentum-after result))
+                                   (update :skill-test-setup
+                                           (fn [setup]
+                                             (assoc (or setup {})
+                                                    :auto-ones 0))))]
+                        (if (:passed? result)
+                          (v/result-bind
+                           (apply-extra-zone-momentum s1 extra-zone?)
+                           (fn [s2]
+                             [:valid (-> s2
+                                         (assoc-in [:conflict
+                                                    :asset-zones]
+                                                   next-asset-zones)
+                                         (assoc-in [:conflict
+                                                    :can-keep-initiative?]
+                                                   true)
+                                         (approach-fn))]))
+                          [:valid (-> s1
+                                      (assoc-in [:conflict
+                                                 :can-keep-initiative?]
+                                                false)
+                                      (assoc-in [:conflict
+                                                 :pending-enemy-shift?]
+                                                true))])))))))))))))
+
+(defn shift-asset-one-zone
+  "Resolve a pending 1-zone asset shift (ADR-004): :opposing from
+   a successful boldly move, :enemy from a failed movement test.
+   spec {:asset-id :to-zone :kind :opposing|:enemy} (:kind may be
+   omitted when exactly one shift is pending). Adjacency is
+   validated via validation/move-token; the pending flag clears
+   only on a legal shift. [:valid state] / [:invalid err]."
+  [state {:keys [asset-id to-zone kind]}]
+  (let [conflict (:conflict state)
+        kind (or kind
+                 (cond (:pending-opposing-shift? conflict) :opposing
+                       (:pending-enemy-shift? conflict) :enemy
+                       :else nil))
+        flag (case kind
+               :opposing :pending-opposing-shift?
+               :enemy :pending-enemy-shift?
+               nil)]
+    (cond
+      (nil? conflict)
+      [:invalid {:code :conflict/none :msg "No active Conflict."}]
+      (or (nil? flag) (not (get conflict flag)))
+      [:invalid {:code :conflict/no-pending-shift
+                 :msg "No pending asset shift of that kind."}]
+      :else
+      (v/result-bind
+       (v/move-token (:zones conflict) (:asset-zones conflict)
+                     asset-id [to-zone])
+       (fn [next-asset-zones]
+         [:valid (-> state
+                     (assoc-in [:conflict :asset-zones]
+                               next-asset-zones)
+                     (assoc-in [:conflict flag] false))])))))
+
+(defn keep-initiative
+  "Pay the Keep the Initiative cost (2 Momentum, 0 after a subtly
+   move) when allowed; resets the cost to 2 for the next turn."
+  [state]
+  (let [conflict (:conflict state)
+        cost (or (:keep-initiative-cost conflict) 2)]
+    (cond
+      (nil? conflict)
+      [:invalid {:code :conflict/none :msg "No active Conflict."}]
+      (not (:can-keep-initiative? conflict))
+      [:invalid {:code :conflict/cannot-keep-initiative
+                 :msg "Cannot Keep the Initiative."}]
+      (< (get-in state [:pools :momentum] 0) cost)
+      [:invalid {:code :momentum/insufficient
+                 :msg "Not enough Momentum to Keep the Initiative."}]
+      :else
+      [:valid (-> state
+                  (character/adjust-momentum (- cost))
+                  (assoc-in [:conflict :keep-initiative-cost] 2)
+                  (assoc-in [:conflict :can-keep-initiative?] false))])))

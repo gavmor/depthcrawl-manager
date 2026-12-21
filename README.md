@@ -14,7 +14,10 @@ table entries are **placeholders** pending real content.
 src/depthcrawl/schema.jank        dataset contract + validation
 src/depthcrawl/engine.jank        pure (step dataset state event)
 src/depthcrawl/validation.jank    accumulating validation + LCG d20
+                                  + result-bind + graph primitives (ADR-005)
 src/depthcrawl/character.jank     character creation + 2d20 resolution (ADR-001/002)
+                                  + drive economy, modifiers, extended tests (ADR-003/004)
+src/depthcrawl/conflict.jank      conflict zones + asset movement (ADR-004/005)
 src/depthcrawl/gen.jank           State[RNG,A] generator combinators
 src/depthcrawl/loader.jank       EDN dataset loader (read-eval off)
 datasets/dune.edn                 pure data, placeholder tables
@@ -22,9 +25,13 @@ src/cli/core.jank                 headless validate / simulate / party / checks
 src/studio/core.jank              ImGui shell, hydrates from dataset
 ```
 
-Dependencies point inward: the engine knows the dataset contract,
-never a setting name. The GUI reads title, labels, and worlds from
-the active dataset.
+Dependencies point downward and acyclically (ADR-005):
+`validation` (bottom) <- `character` (PC context) and `conflict`
+(scene context, calls character's public resolution API only) <-
+`engine` (crawl context, may seed a conflict from a location) <-
+studio/CLI shells. The engine knows the dataset contract, never a
+setting name. The GUI reads title, labels, and worlds from the
+active dataset.
 
 ## Use
 
@@ -135,6 +142,65 @@ Succeed-at-a-Cost button on failure.
 `RollOutcome` is a monoid (successes/complications add,
 complications attributed per character); CLI `checks` verify
 the monoid laws and the generator State monad laws over 100
-seeds each, alongside scenario asserts. Deferred per ADR-002:
-Determination, Drive Challenges, Conflicts,
-Advancement.
+seeds each, alongside scenario asserts.
+
+## Drive economy (ADR-003)
+
+Each drive carries an explicit `:status` (`:active` /
+`:crossed-out`; pre-ADR-003 saves migrate on load, Determination
+clamps to 0-3). A crossed-out drive is locked: skill tests and
+Determination spends against it are invalid before any dice or
+pools move. `spend-determination` is a total transition
+(`[:valid party]` / `[:invalid error]`) requiring Determination
+>= 1, an active drive, and an aligned non-empty statement, with
+four effects: Automatic 1 (`:auto-ones` on the skill-test setup,
+prepended as literal 1s at roll time, only the remaining dice
+drawn), Re-roll (selected dice redrawn, outcome re-folded,
+Momentum moved by the net surplus delta clamped 0-6),
+Declaration (add/edit/remove a declared trait), and Extra
+Action (sets `:extra-action-granted?` on the conflict context).
+Contradictions are one closed choice: Refuse (+0, must pick a
+different drive), Comply (+1 capped, +1 complication), Challenge
+(+1 capped, drive crossed out; that test proceeds freely).
+Recovery is New Statement at the same rating, or Changing
+Priorities: an atomic r <-> r-1 rating swap preserving the
+{4 5 6 7 8} permutation and the rating-6 statement boundary
+(statement cleared below 6, required when raised 5 -> 6). The
+studio shows drive status badges, spend/contradiction buttons,
+reroll-per-die buttons, and recovery controls.
+
+## Traits, extended tests, conflicts (ADR-004 + ADR-005)
+
+Trait/asset modifiers are descriptors on the test setup
+(`:enable`, `:reduce-diff`, `:increase-diff`);
+`effective-difficulty` clamps the shifted difficulty to 0-5 and
+`validate-test-feasibility` blocks impossible actions without an
+enabling modifier before RNG or Momentum is consumed. Extended
+Tests accumulate monotonic progress toward a requirement and
+derive `:complete` at >= requirement; negative points and
+post-completion updates are invalid.
+
+Conflicts span five domains (Dueling, Skirmish, Warfare,
+Espionage, Intrigue) over one zone-adjacency graph. Moving an
+asset is a Difficulty 2 test: 1 zone, or 2 zones for +2 Momentum
+charged only on success. Subtly makes Keep the Initiative free;
+Boldly unlocks shifting an opposing asset 1 zone. Failure keeps
+the asset in place, forfeits Keep the Initiative, and leaves an
+enemy shift pending; `shift-asset-one-zone` validates adjacency
+and clears the pending flag.
+
+**Supersession (ADR-005 over ADR-004/003 where they conflict):**
+conflict state and movement live in `src/depthcrawl/conflict.jank`,
+not `character.jank` (ADR-004's `character/move-asset` examples
+read as `conflict/move-asset`); graph primitives
+(`neighbors`/`adjacent?`/`valid-path?`/`move-token`, plus
+`result-bind`/`require-pred`) live in `validation.jank`, shared
+by crawl nodes and conflict zones, with no local
+`valid-zone-path?`. `move-asset` validates the graph path via
+`move-token` before resolving the test, so an illegal path
+consumes no RNG or Momentum. `character.jank` has zero knowledge
+of zones or conflict domains; the extra-action flag's shape is
+owned by `conflict.jank` and set by plain `assoc-in` from the
+ADR-003 spend. Extended tests and trait feasibility stay in
+`character.jank` per ADR-004. The engine can seed a conflict
+from the current crawl location (`:conflict/seed`).

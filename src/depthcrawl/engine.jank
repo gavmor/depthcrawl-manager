@@ -45,7 +45,11 @@
    - :lead/uncover -- a new lead found at the current node:
      Progress +1 and :active-lead set (lead-gated Progress).
    - :lead/gain {:domain} -- record a lead without Progress.
-   Go Around is unchanged mapped-route bypass; it never pivots.")
+   Go Around is unchanged mapped-route bypass; it never pivots.
+
+   ADR-005 handoff: engine may seed a Conflict (depthcrawl.conflict)
+   from a crawl location; conflict never depends on engine."
+  (:require [depthcrawl.conflict :as conflict]))
 
 (defn initial-state [dataset]
   {:world (first (:world-order dataset))
@@ -229,6 +233,44 @@
                                        :skill (:skill event)
                                        :progress-granted 0})})))))
 
+
+;; ---------- conflict seeding (ADR-005 handoff) ----------
+
+(defn node-adjacency
+  "Zone adjacency map {node-id #{neighbor-ids}} derived from the
+   crawl graph: parent links plus explicit map links. Same shape
+   conflict zones use, via the shared graph primitives."
+  [state]
+  (let [parent-edges (keep (fn [[id node]]
+                             (when (:parent-id node)
+                               [id (:parent-id node)]))
+                           (:nodes state))
+        link-edges (map vec
+                        (get-in state [:worlds-state (:world state)
+                                       :links] #{}))
+        add-edge (fn [adj [a b]]
+                   (-> adj
+                       (update a (fn [ns] (conj (or ns #{}) b)))
+                       (update b (fn [ns] (conj (or ns #{}) a)))))]
+    (reduce add-edge
+            (into {} (map (fn [id] [id #{}]) (keys (:nodes state))))
+            (concat parent-edges link-edges))))
+
+(defn seed-conflict
+  "Seed a Conflict from the current crawl location: zones are the
+   visited-node graph, the party token starts at the current
+   node. spec may override :conflict-type (default :skirmish;
+   not :type, which is the step event's own tag), :zones, and
+   :asset-zones. [:valid state] / [:invalid err] from
+   conflict/start-conflict."
+  [state spec]
+  (conflict/start-conflict
+   state
+   {:type (or (:conflict-type spec) :skirmish)
+    :zones (or (:zones spec) (node-adjacency state))
+    :asset-zones (or (:asset-zones spec)
+                     {:party (:current-node-id state)})}))
+
 (defn step [dataset state event]
   (case (:type event)
     :select-world
@@ -405,5 +447,15 @@
              (not= (:node-a event) (:node-b event)))
       (update-in state [:worlds-state (:world state) :links] (fnil conj #{}) #{(:node-a event) (:node-b event)})
       state)
+    :conflict/seed
+    (let [result (seed-conflict state event)]
+      (if (= :valid (first result))
+        (assoc (second result) :last-turn
+               {:action :conflict-seed :generated? false
+                :conflict-type (get-in result [1 :conflict :type])})
+        (assoc state :last-turn
+               {:action :conflict-seed :generated? false
+                :rejected? true :reason (:code (second result))})))
+
     :reset (assoc (initial-state dataset) :world (:world state))
     state))

@@ -4,7 +4,9 @@
    generates dice, sends action events to the pure engine."
   (:require [depthcrawl.engine :as engine]
             [depthcrawl.loader :as loader]
-            [depthcrawl.character :as character])
+            [depthcrawl.character :as character]
+            [depthcrawl.conflict :as conflict]
+            [depthcrawl.validation :as validation])
   (:include "plot_bridge.hpp")
   (:include "fs_bridge.hpp")
   (:include "cstdlib")
@@ -54,6 +56,13 @@
            :roll-skill :battle :roll-drive :duty
            :roll-difficulty 1 :roll-focus? false :roll-comp-level 1
            :roll-ally-id nil
+           :roll-aligned? true :roll-impossible? false
+           :mod-asset-labels #{} :mod-complication? false
+           :mod-enable? false
+           :decl-trait "" :recover-statement ""
+           :raised-statement ""
+           :extended-label "Extended test" :extended-requirement 8
+           :conflict-approach :subtly :conflict-extra-zone? false
            :seed 42 :seed-text "42" :frames 0})))
 (defn- load-dataset-file! [file]
   (when-let [ds (loader/try-load-dataset (str (datasets-dir) "/" file))]
@@ -125,6 +134,30 @@
            (assoc app :party (character/party-step (:dataset app)
                                                    (:party app)
                                                    event)))))
+
+(defn- party-result!
+  "Fold a [:valid party]/[:invalid err] core transition (conflict
+   bounded context) into the shell atom; rules stay in the core."
+  [result ok-tag]
+  (swap! app-state
+         (fn [app]
+           (assoc app :party
+                  (if (= :valid (first result))
+                    (assoc (second result) :last-result [:valid ok-tag])
+                    (assoc (:party app) :last-result result))))))
+(defn- roll-modifiers
+  "Applied Traits & Assets strip -> modifier descriptors (ADR-004)."
+  [ch]
+  (let [app @app-state]
+    (vec (concat
+          (map (fn [label] {:label label :effect :reduce-diff})
+               (filter (fn [label]
+                         (contains? (:mod-asset-labels app) label))
+                       (map :label (:assets ch))))
+          (when (:mod-complication? app)
+            [{:label "Active complication" :effect :increase-diff}])
+          (when (:mod-enable? app)
+            [{:label "Enabling trait/asset" :effect :enable}])))))
 (defn- active-char []
   (get (:characters (:party @app-state))
        (:active-id (:party @app-state))))
@@ -188,8 +221,9 @@
     (when ch
       (text (str "Status: " (name (:status ch))
                  "  (" (name (:creation-mode ch)) ")"))
-      (text (str "Determination " (:determination ch)
-                 "  Advancement " (:advancement-points ch)))
+      (text (str "Determination " (:determination ch) "/3"
+                 "  Advancement " (:advancement-points ch)
+                 "  Complications " (:active-complications ch 0)))
       (let [gm (checkbox "GM edit mode (unlock filled slots)"
                          (boolean (:gm-edit-mode? ch)))]
         (when (not= gm (boolean (:gm-edit-mode? ch)))
@@ -326,7 +360,13 @@
         (text "Drives (ratings 8 7 6 5 4; statements on 6-8)")
         (doseq [drive (:drives cdata)]
           (let [d (get (:drives ch) (:id drive))]
-            (text (str (:label drive) ": " (or (:rating d) "blank")))
+            (if (= :crossed-out (:status d))
+              (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
+                            (str (:label drive) ": "
+                                 (or (:rating d) "blank")
+                                 "  [CROSSED OUT - locked]"))
+              (text (str (:label drive) ": " (or (:rating d) "blank")
+                         "  [active]")))
             (when (nil? (:rating d))
               (doseq [r [8 7 6 5 4]]
                 (when (button (str "Set " (:label drive) " " r))
@@ -341,6 +381,38 @@
                 (char-dispatch! {:type :char/set-drive-statement
                                  :drive (:id drive)
                                  :statement entered})))))
+        (when (some (fn [[_ d]] (= :crossed-out (:status d)))
+                    (:drives ch))
+          (text "Recover a crossed-out drive:")
+          (set-item-width 420.0)
+          (let [entered (input-text "##recover-statement"
+                                    (:recover-statement @app-state))]
+            (when (not= entered (:recover-statement @app-state))
+              (swap! app-state assoc :recover-statement entered)))
+          (text "Raised-drive statement (Changing Priorities 5 -> 6):")
+          (set-item-width 420.0)
+          (let [entered (input-text "##raised-statement"
+                                    (:raised-statement @app-state))]
+            (when (not= entered (:raised-statement @app-state))
+              (swap! app-state assoc :raised-statement entered)))
+          (doseq [drive (:drives cdata)
+                  :when (= :crossed-out
+                           (get-in ch [:drives (:id drive) :status]))]
+            (when (button (str "Recover " (:label drive)
+                               " (new statement)"))
+              (char-dispatch! {:type :char/recover-drive
+                               :drive (:id drive)
+                               :mode :new-statement
+                               :statement (:recover-statement
+                                           @app-state)}))
+            (same-line)
+            (when (button (str "Recover " (:label drive)
+                               " (changing priorities)"))
+              (char-dispatch! {:type :char/recover-drive
+                               :drive (:id drive)
+                               :mode :changing-priorities
+                               :raised-statement (:raised-statement
+                                                  @app-state)}))))
         (text "Swap drive ratings (keeps the permutation):")
         (doseq [[a b] (partition 2 1 (map :id (:drives cdata)))]
           (when (button (str "Swap " (name a) " / " (name b)))
@@ -372,6 +444,64 @@
                       (:reputation-trait ch))
         (field-input! "Ambition (linked to the 8 drive)" :ambition
                       (:ambition ch))
+        (separator)
+        (text (str "Determination spends (drive: "
+                   (name (:roll-drive @app-state))
+                   ", auto-ones queued "
+                   (get-in party [:skill-test-setup :auto-ones] 0)
+                   (when (get-in party
+                                 [:skill-test-setup
+                                  :must-change-drive?])
+                     ", MUST CHANGE DRIVE") ")"))
+        (let [aligned (checkbox "Statement aligns with the action"
+                                (boolean (:roll-aligned? @app-state)))]
+          (when (not= aligned (boolean (:roll-aligned? @app-state)))
+            (swap! app-state assoc :roll-aligned? aligned)))
+        (when (button "Spend: Automatic 1")
+          (char-dispatch! {:type :char/spend-determination
+                           :drive (:roll-drive @app-state)
+                           :aligned? (:roll-aligned? @app-state)
+                           :effect :automatic-1}))
+        (same-line)
+        (when (button "Spend: Extra Action (conflict)")
+          (char-dispatch! {:type :char/spend-determination
+                           :drive (:roll-drive @app-state)
+                           :aligned? (:roll-aligned? @app-state)
+                           :effect :extra-action}))
+        (text "Declaration trait:")
+        (set-item-width 300.0)
+        (let [entered (input-text "##decl-trait"
+                                  (:decl-trait @app-state))]
+          (when (not= entered (:decl-trait @app-state))
+            (swap! app-state assoc :decl-trait entered)))
+        (same-line)
+        (when (button "Spend: Declare trait")
+          (char-dispatch! {:type :char/spend-determination
+                           :drive (:roll-drive @app-state)
+                           :aligned? (:roll-aligned? @app-state)
+                           :effect :declaration
+                           :declaration {:action :add
+                                         :trait (:decl-trait
+                                                 @app-state)}}))
+        (doseq [[idx trait] (map-indexed vector
+                                         (:declared-traits ch))]
+          (text (str "Declared: " trait))
+          (same-line)
+          (when (button (str "Remove declared##" idx))
+            (char-dispatch! {:type :char/spend-determination
+                             :drive (:roll-drive @app-state)
+                             :aligned? (:roll-aligned? @app-state)
+                             :effect :declaration
+                             :declaration {:action :remove
+                                           :idx idx}})))
+        (text "Statement contradiction (GM offers 1 Determination):")
+        (doseq [[choice label] [[:refuse "Refuse"] [:comply "Comply"]
+                                [:challenge "Challenge"]]]
+          (when (button (str label " contradiction"))
+            (char-dispatch! {:type :char/drive-contradiction
+                             :drive (:roll-drive @app-state)
+                             :choice choice}))
+          (same-line))
         (separator)
         (text "Skill roller (2d20 vs skill+drive, LCG dice)")
         (text (str "Momentum " (get-in party [:pools :momentum] 0)
@@ -452,6 +582,35 @@
         (let [f (toggle "Focus applies" (boolean (:roll-focus? @app-state)))]
           (when (not= f (boolean (:roll-focus? @app-state)))
             (swap! app-state assoc :roll-focus? f)))
+        (text "Applied Traits & Assets (difficulty modifiers):")
+        (doseq [asset (:assets ch)]
+          (let [on (checkbox (str (:label asset)
+                                  " (-1 difficulty)##mod-"
+                                  (:label asset))
+                             (contains? (:mod-asset-labels @app-state)
+                                        (:label asset)))]
+            (when (not= on (contains? (:mod-asset-labels @app-state)
+                                      (:label asset)))
+              (swap! app-state update :mod-asset-labels
+                     (fn [labels]
+                       (if on (conj labels (:label asset))
+                           (disj labels (:label asset))))))))
+        (let [on (checkbox "Active complication (+1 difficulty)"
+                           (boolean (:mod-complication? @app-state)))]
+          (when (not= on (boolean (:mod-complication? @app-state)))
+            (swap! app-state assoc :mod-complication? on)))
+        (let [on (checkbox "Enabling trait/asset (makes it possible)"
+                           (boolean (:mod-enable? @app-state)))]
+          (when (not= on (boolean (:mod-enable? @app-state)))
+            (swap! app-state assoc :mod-enable? on)))
+        (let [on (checkbox "Action is impossible without an enabler"
+                           (boolean (:roll-impossible? @app-state)))]
+          (when (not= on (boolean (:roll-impossible? @app-state)))
+            (swap! app-state assoc :roll-impossible? on)))
+        (text (str "Effective Difficulty: "
+                   (character/effective-difficulty
+                    (:roll-difficulty @app-state) (roll-modifiers ch))
+                   " (base " (:roll-difficulty @app-state) ")"))
         (when (button "Roll skill test")
           (char-dispatch! {:type :char/skill-test
                            :skill (:roll-skill @app-state)
@@ -459,12 +618,37 @@
                            :difficulty (:roll-difficulty @app-state)
                            :comp-level (:roll-comp-level @app-state)
                            :ally-id (:roll-ally-id @app-state)
+                           :modifiers (roll-modifiers ch)
+                           :impossible? (:roll-impossible? @app-state)
                            :focus? (:roll-focus? @app-state)}))
         (when (and (:last-skill-test party)
                    (:valid? (:last-skill-test party))
                    (not (:passed? (:last-skill-test party))))
           (when (button "Succeed at a Cost (+1 Complication)")
             (char-dispatch! {:type :pool/succeed-at-cost})))
+        (when (and (:last-skill-test party)
+                   (:valid? (:last-skill-test party)))
+          (doseq [[idx die] (map-indexed
+                             vector
+                             (:dice (:last-skill-test party)))]
+            (when (button (str "Reroll die " (inc idx) " (" die
+                               ") - Determination"))
+              (char-dispatch! {:type :char/spend-determination
+                               :drive (:roll-drive @app-state)
+                               :aligned? (:roll-aligned? @app-state)
+                               :effect :reroll
+                               :reroll-indices [idx]}))
+            (same-line))
+          (when (button "Reroll all dice - Determination")
+            (char-dispatch!
+             {:type :char/spend-determination
+              :drive (:roll-drive @app-state)
+              :aligned? (:roll-aligned? @app-state)
+              :effect :reroll
+              :reroll-indices (vec (range (count
+                                           (:dice
+                                            (:last-skill-test
+                                             party)))))})))
         (when-let [r (:last-skill-test party)]
           (if (:valid? r)
             (text-colored (nth teal 0) (nth teal 1) (nth teal 2)
@@ -483,7 +667,154 @@
                                  ", success at a cost") ")"))
             (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
                           (str "Skill test invalid: "
-                               (pr-str (:errors r))))))))
+                               (pr-str (:errors r))))))
+        (separator)
+        (text "Extended Tests")
+        (doseq [[id t] (:extended-tests party)]
+          (if (= :complete (:status t))
+            (text-colored (nth teal 0) (nth teal 1) (nth teal 2)
+                          (str (:label t) ": " (:progress t) " / "
+                               (:requirement t) " COMPLETE"))
+            (do (text (str (:label t) ": " (:progress t) " / "
+                           (:requirement t)))
+                (same-line)
+                (when (button (str "Advance +1##ext-" (name id)))
+                  (char-dispatch! {:type :extended/advance :id id
+                                   :points 1}))
+                (same-line)
+                (when (button (str "Advance +3##ext3-" (name id)))
+                  (char-dispatch! {:type :extended/advance :id id
+                                   :points 3})))))
+        (set-item-width 300.0)
+        (let [entered (input-text "##extended-label"
+                                  (:extended-label @app-state))]
+          (when (not= entered (:extended-label @app-state))
+            (swap! app-state assoc :extended-label entered)))
+        (text (str "Requirement " (:extended-requirement @app-state)))
+        (when (button "Requirement -")
+          (swap! app-state update :extended-requirement
+                 (fn [n] (max 1 (dec n)))))
+        (same-line)
+        (when (button "Requirement +")
+          (swap! app-state update :extended-requirement inc))
+        (same-line)
+        (when (button "Start extended test")
+          (char-dispatch!
+           {:type :extended/start
+            :id (keyword (str "extended-"
+                              (inc (count (:extended-tests party)))))
+            :label (:extended-label @app-state)
+            :requirement (:extended-requirement @app-state)}))
+        (separator)
+        (text "Conflict (zones & asset movement)")
+        (if-let [conf (:conflict party)]
+          (do
+            (text (str (get-in conflict/conflict-domains
+                               [(:type conf) :label])
+                       " - " (get-in conflict/conflict-domains
+                                     [(:type conf) :zone-kind])
+                       "   Keep Initiative cost "
+                       (:keep-initiative-cost conf)
+                       (when-not (:can-keep-initiative? conf)
+                         " (cannot keep)")
+                       (when (:extra-action-granted? conf)
+                         "   EXTRA ACTION GRANTED")))
+            (doseq [[zone _] (:zones conf)]
+              (text (str (name zone) ": "
+                         (apply str
+                                (interpose
+                                 ", "
+                                 (map (fn [[asset z]]
+                                        (when (= z zone) (name asset)))
+                                      (:asset-zones conf)))))))
+            (when (:pending-opposing-shift? conf)
+              (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
+                            "Bold move: shift an opposing asset 1 zone")
+              (doseq [zone (validation/neighbors
+                            (:zones conf)
+                            (get (:asset-zones conf) :opposing-asset))]
+                (when (button (str "Shift opposing asset to "
+                                   (name zone)))
+                  (party-result!
+                   (conflict/shift-asset-one-zone
+                    party {:asset-id :opposing-asset :to-zone zone
+                           :kind :opposing})
+                   :asset-shifted))
+                (same-line)))
+            (when (:pending-enemy-shift? conf)
+              (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
+                            "Failed move: enemy shifts your asset 1 zone")
+              (doseq [zone (validation/neighbors
+                            (:zones conf)
+                            (get (:asset-zones conf) :asset-1))]
+                (when (button (str "Enemy shifts asset-1 to "
+                                   (name zone)))
+                  (party-result!
+                   (conflict/shift-asset-one-zone
+                    party {:asset-id :asset-1 :to-zone zone
+                           :kind :enemy})
+                   :asset-shifted))
+                (same-line)))
+            (text "Approach:")
+            (when (button (if (= :subtly (:conflict-approach
+                                          @app-state))
+                            "[Subtly]" "Subtly"))
+              (swap! app-state assoc :conflict-approach :subtly))
+            (same-line)
+            (when (button (if (= :boldly (:conflict-approach
+                                          @app-state))
+                            "[Boldly]" "Boldly"))
+              (swap! app-state assoc :conflict-approach :boldly))
+            (let [on (checkbox "Move +1 extra zone (2 Momentum)"
+                               (boolean (:conflict-extra-zone?
+                                         @app-state)))]
+              (when (not= on (boolean (:conflict-extra-zone?
+                                       @app-state)))
+                (swap! app-state assoc :conflict-extra-zone? on)))
+            (let [steps (if (:conflict-extra-zone? @app-state) 2 1)
+                  from (get (:asset-zones conf) :asset-1)]
+              (doseq [zone (keys (:zones conf))]
+                (let [path (conflict/shortest-path
+                            (:zones conf) from zone)]
+                  (when (and (= steps (count path))
+                             (button (str "Move asset-1 to " (name zone)
+                                          " (Difficulty 2)")))
+                    (party-result!
+                     (conflict/move-asset
+                      dataset party
+                      {:asset-id :asset-1 :path path
+                     :approach (:conflict-approach @app-state)
+                     :extra-zone? (:conflict-extra-zone? @app-state)
+                     :test-spec {:char-id (:id ch)
+                                 :skill (:roll-skill @app-state)
+                                 :drive (:roll-drive @app-state)
+                                 :focus? (:roll-focus? @app-state)
+                                 :comp-level (:roll-comp-level
+                                              @app-state)
+                                 :modifiers (roll-modifiers ch)}})
+                     :asset-moved))
+                  (same-line))))
+            (when (button "Keep the Initiative")
+              (party-result! (conflict/keep-initiative party)
+                             :kept-initiative))
+            (same-line)
+            (when (button "End conflict")
+              (party-result! (conflict/end-conflict party)
+                             :conflict-ended)))
+          (do
+            (text "Start a conflict (demo zones guard-mid-core):")
+            (doseq [[domain domain-def] conflict/conflict-domains]
+              (when (button (str "Start " (:label domain-def)))
+                (party-result!
+                 (conflict/start-conflict
+                  party {:type domain
+                         :zones {:guard #{:mid}
+                                 :mid #{:guard :core}
+                                 :core #{:mid}}
+                         :asset-zones {:asset-1 :guard
+                                       :opposing-asset :mid}})
+                 :conflict-started))
+              (same-line))))))
     (end-pane)))
 
 
