@@ -16,8 +16,8 @@ entries are placeholders.
 Download from the
 [latest release](https://github.com/gavmor/depthcrawl-manager/releases):
 
-- `depthcrawl-gm.com` — the GUI (about 23 MB)
-- `depthcrawl-cli.com` — headless validator/simulator (about 19 MB)
+- `depthcrawl-gm.com` — the GUI (about 28 MB)
+- `depthcrawl-cli.com` — headless validator/simulator (about 23 MB)
 - `dune.edn` — the setting dataset
 - `SHA256SUMS` — checksums
 
