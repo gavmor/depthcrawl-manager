@@ -146,18 +146,18 @@
          (check "two factions follow-ups" [13 29]
                 (mapv :key (:follow-ups
                             (engine/resolve-roll dataset :arrakis :events 2
-                                                 [10 10] [[4 5] [12 13]]))))
+                                                 [5 6] [[4 5] [12 13]]))))
          (check "seeking presets" [3 5 7]
                 (mapv :target (:seeking-presets dataset)))
          (check "reset" 0 (:depth (engine/step dataset s-back {:type :reset})))
          (check "epic2 builder two factions" 2
                 (let [s0 (assoc (engine/initial-state dataset) :world :ix :depth 3)
-                      s1 (act dataset s0 :go-around (assoc quiet :evt [10 10]
+                      s1 (act dataset s0 :go-around (assoc quiet :evt [5 5]
                                                            :evt-follow-ups [[4 5] [12 13]]))]
                   (count (get-in s1 [:encounter-builder :slots]))))
          (check "epic2 builder customize pin unpin" [1 0]
                 (let [s0 (assoc (engine/initial-state dataset) :world :ix :depth 3)
-                      s1 (act dataset s0 :go-around (assoc quiet :evt [10 10] :evt-follow-ups [[4 5] [12 13]]))
+                      s1 (act dataset s0 :go-around (assoc quiet :evt [5 5] :evt-follow-ups [[4 5] [12 13]]))
                       s2 (engine/step dataset s1 {:type :builder/swap-entry :slot-idx 0 :table-index 30})
                       s3 (engine/step dataset s2 {:type :builder/update-slot :slot-idx 0 :squad-size "2 Squads" :traits "Veteran"})
                       s4 (engine/step dataset s3 {:type :builder/pin})
