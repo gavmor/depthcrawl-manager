@@ -291,7 +291,7 @@
           "/" target
           (when (and session (engine/seeking-reached? session))
             "   SEEKING REACHED")
-          "   mode " (name (:mode session))
+          "   mode " (name (or (:mode session) :delve))
           (when (:domain session)
             (str "   domain " (name (:domain session))))
           (when (:active-lead session) "   lead held")
