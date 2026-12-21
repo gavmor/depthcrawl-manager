@@ -846,7 +846,7 @@
                 (emit! {:cmd :conflict :op :start
                         :domain (:id domain)}))
               (same-line))))))
-    (end-pane)))
+    (end-pane))))
 
 
 (defn- draw-header! [slice emit! inner-w]
@@ -1187,7 +1187,7 @@
       (if (= :character (:view @app-state))
         (draw-character! (:character view) emit! inner-w inner-h)
         (draw-depthcrawl! (:depthcrawl view) emit! inner-w inner-h))
-      (end-root)))))
+      (end-root))))
 
 (defn -main [& args]
   (println "studio.core loaded; GUI entry is kit gui_main"))
