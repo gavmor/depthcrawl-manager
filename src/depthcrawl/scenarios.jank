@@ -6,7 +6,8 @@
    run-all, so the suites cannot drift."
   (:require [depthcrawl.engine :as engine]
             [depthcrawl.character :as character]
-            [depthcrawl.conflict :as conflict]))
+            [depthcrawl.conflict :as conflict]
+            [studio.projections :as projections]))
 
 (def ^:private dice {:loc [10 12] :det [5 5] :evt [10 12]
                      :enc-check 20 :enc [20 20]})
@@ -28,6 +29,13 @@
     :init (fn [_] (character/new-party))
     :cmds [{:type :party/new :mode :planned}]
     :expect (fn [p] (some? (:active-id p)))}
+   {:name "scenario: projections + invariants after party/new"
+    :context :character
+    :init (fn [_] (character/new-party))
+    :cmds [{:type :party/new :mode :planned}]
+    :expect (fn [p] (and (projections/invariants-hold? p)
+                         (= 0 (:momentum (projections/resource-bar p)))
+                         (some? (projections/character-sheet p))))}
    {:name "scenario: conflict unknown command invalid"
     :context :conflict
     :init (fn [_] (character/new-party))

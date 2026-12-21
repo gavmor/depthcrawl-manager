@@ -7,7 +7,8 @@
             [depthcrawl.character :as character]
             [depthcrawl.conflict :as conflict]
             [depthcrawl.kernel :as kernel]
-            [studio.components :as components])
+            [studio.components :as components]
+            [studio.projections :as projections])
   (:include "plot_bridge.hpp")
   (:include "fs_bridge.hpp")
   (:include "cstdlib")
@@ -76,10 +77,18 @@
 (def teal [0.024 0.588 0.412])
 (def amber [0.851 0.467 0.024])
 
+(defn- refresh-projections [app]
+  (assoc app :projections
+         (projections/project-all (:dataset app) (:session app)
+                                  (:party app))))
+
 (defn- dispatch! [event]
   (swap! app-state
          (fn [{:keys [dataset session] :as app}]
-           (assoc app :session (second (engine/step dataset session event))))))
+           (let [r (engine/step dataset session event)]
+             (if (= :valid (first r))
+               (refresh-projections (assoc app :session (second r)))
+               app)))))
 
 (defn- world-label [dataset world]
   (get-in dataset [:worlds world :label]))
@@ -111,12 +120,11 @@
 (defn- char-dispatch! [event]
   (swap! app-state
          (fn [app]
-           (assoc app :party (let [r (character/step (:dataset app)
-                                                   (:party app)
-                                                   event)]
-                                      (if (= :valid (first r))
-                                        (second r)
-                                        (:state (second r))))))))
+           (let [r (character/step (:dataset app) (:party app) event)
+                 party (if (= :valid (first r))
+                         (second r)
+                         (:state (second r)))]
+             (refresh-projections (assoc app :party party))))))
 
 (defn- party-result!
   "Fold a [:valid party]/[:invalid err] core transition (conflict

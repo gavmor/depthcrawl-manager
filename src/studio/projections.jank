@@ -1,0 +1,77 @@
+(ns studio.projections
+  "CQRS read side: pure (dataset, state) -> view-model projections
+   per studio pane. Commands go through step (write side); panes
+   render only these slices. No ui.* here, so projections are
+   assertable in the scenario runner.")
+
+(defn resource-bar [party]
+  (let [{:keys [momentum threat]} (:pools party)]
+    {:momentum (or momentum 0)
+     :momentum-cap 6
+     :threat (or threat 0)
+     :bonus-dice (or (:bonus-dice party) 0)}))
+
+(defn character-sheet [party]
+  (let [ch (get (:characters party) (:active-id party))]
+    (when ch
+      {:id (:id ch)
+       :name (get-in ch [:profile :name])
+       :status (:status ch)
+       :skills (:skills ch)
+       :drives (:drives ch)
+       :determination (:determination ch)
+       :traits (:custom-traits ch)})))
+
+(defn skill-roller [party]
+  (let [setup (:skill-test-setup party)]
+    {:skill (:skill setup)
+     :drive (:drive setup)
+     :difficulty (or (:difficulty setup) 1)
+     :last-test (:last-skill-test party)
+     :last-result (:last-result party)}))
+
+(defn conflict-pane [party]
+  (let [c (:conflict party)]
+    (when c
+      {:type (:type c)
+       :zones (vec (keys (:zones c)))
+       :asset-zones (:asset-zones c)
+       :keep-initiative-cost (:keep-initiative-cost c)
+       :pending-opposing-shift? (boolean (:pending-opposing-shift? c))
+       :pending-enemy-shift? (boolean (:pending-enemy-shift? c))})))
+
+(defn depthcrawl-pane [dataset session]
+  {:world (:world session)
+   :world-label (get-in dataset [:worlds (:world session) :label])
+   :mode (:mode session)
+   :depth (:depth session)
+   :progress (:progress session)
+   :seeking (:seeking session)
+   :domain (:domain session)
+   :current-node (get (:nodes session) (:current-node-id session))
+   :node-count (count (:nodes session))
+   :last-turn (:last-turn session)})
+
+(defn project-all
+  "All pane view-models for the current app state."
+  [dataset session party]
+  {:resource-bar (resource-bar party)
+   :character-sheet (character-sheet party)
+   :skill-roller (skill-roller party)
+   :conflict (conflict-pane party)
+   :depthcrawl (depthcrawl-pane dataset session)})
+
+;; ---------- aggregate invariants (checked in tests/scenarios) ----------
+
+(defn invariants-hold?
+  "Momentum 0..6, Threat >= 0, every character's drive ratings a
+   permutation of 8 7 6 5 4 (when fully assigned)."
+  [party]
+  (let [{:keys [momentum threat]} (:pools party)]
+    (and (<= 0 (or momentum 0) 6)
+         (<= 0 (or threat 0))
+         (every? (fn [ch]
+                   (let [ratings (mapv :rating (vals (:drives ch)))]
+                     (or (some nil? ratings)
+                         (= [4 5 6 7 8] (vec (sort ratings))))))
+                 (vals (:characters party))))))
