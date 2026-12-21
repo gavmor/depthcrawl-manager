@@ -146,7 +146,7 @@
             (assoc app :party
                    (if (= :valid (first result))
                      (assoc (second result) :last-result [:valid ok-tag])
-                     (assoc (:party app) :last-result result))))))
+                     (assoc (:party app) :last-result result)))))))
 (defn- combo-id [label current-id options]
   ;; options [{:id :label}]; returns chosen id (or current)
   (let [current (first (filter #(= current-id (:id %)) options))
