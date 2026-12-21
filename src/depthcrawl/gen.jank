@@ -1,0 +1,59 @@
+(ns depthcrawl.gen
+  "Pure State[RNG,A] generator combinators over the LCG.
+   A generator is a function seed -> [value next-seed]; combinators
+   thread the seed explicitly, so every generated value is
+   deterministic and reproducible from its seed. No rand-int."
+  (:require [depthcrawl.validation :as v]))
+
+(defn run-gen [gen seed] (gen seed))
+
+(defn gen-unit
+  "State[RNG,A] unit: value without consuming randomness."
+  [x]
+  (fn [seed] [x seed]))
+
+(defn gen-map [f gen]
+  (fn [seed]
+    (let [[x seed] (gen seed)]
+      [(f x) seed])))
+
+(defn gen-flat-map [gen f]
+  (fn [seed]
+    (let [[x seed] (gen seed)]
+      ((f x) seed))))
+
+(defn gen-int
+  "Uniform-ish integer in [lo hi] inclusive (modulo bias accepted;
+   determinism matters here, not cryptographic quality)."
+  [lo hi]
+  (fn [seed]
+    (let [seed (v/rng-step seed)]
+      [(+ lo (mod seed (inc (- hi lo)))) seed])))
+
+(defn gen-one-of [coll]
+  (let [coll (vec coll)]
+    (if (empty? coll)
+      (gen-unit nil)
+      (gen-map (fn [i] (nth coll i))
+               (gen-int 0 (dec (count coll)))))))
+
+(defn gen-shuffle
+  "Fisher-Yates shuffle as a generator."
+  [coll]
+  (fn [seed]
+    (loop [xs (vec coll) i (dec (count coll)) seed seed]
+      (if (<= i 0)
+        [xs seed]
+        (let [[j seed] ((gen-int 0 i) seed)]
+          (recur (assoc xs i (nth xs j) j (nth xs i))
+                 (dec i) seed))))))
+
+(defn gen-sequence
+  "Traverse a vector of generators into a generator of a vector."
+  [gens]
+  (reduce (fn [acc gen]
+            (gen-flat-map acc
+                          (fn [xs]
+                            (gen-map (fn [x] (conj xs x)) gen))))
+          (gen-unit [])
+          gens))

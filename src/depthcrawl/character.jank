@@ -11,7 +11,8 @@
 
    No Momentum/Threat pools anywhere (Gavin, 2026-12-20): excess
    successes are reported on the skill-test result only."
-  (:require [depthcrawl.validation :as v]))
+  (:require [depthcrawl.validation :as v]
+            [depthcrawl.gen :as gen]))
 
 ;; ---------- dataset accessors ----------
 
@@ -401,10 +402,15 @@
         filled (reduce + 0 (map (fn [[_ r]] (if (integer? r) r 0))
                                 skills))
         blanks (count (filter (fn [[_ r]] (nil? r)) skills))]
-    (and (<= (+ filled (* blanks (:skill-min rules)))
-             (:skill-total rules))
-         (<= (:skill-total rules)
-             (+ filled (* blanks (:skill-max rules)))))))
+    ;; Planned drafts pass through intermediate totals while the
+    ;; +5 bonus points are being distributed; the reachability
+    ;; bound guards Creation-in-Play blank fills.
+    (or (and (= :draft (:status ch))
+             (= :planned (:creation-mode ch)))
+        (and (<= (+ filled (* blanks (:skill-min rules)))
+                 (:skill-total rules))
+             (<= (:skill-total rules)
+                 (+ filled (* blanks (:skill-max rules))))))))
 
 (defn set-skill [dataset ch skill rating]
   (let [rules (get-in (creation-rules dataset) [:planned])]
@@ -585,6 +591,159 @@
                opts)]
     [(resolve-skill-test dataset ch opts) seed]))
 
+;; ---------- procedural generation (constructive, no rejection) ----------
+
+(defn- gen-skill-steps
+  "Spend the +5 bonus points one step at a time, choosing only
+   among skills below the cap of 8: sum 28 by construction."
+  [dataset ch steps]
+  (if (<= steps 0)
+    (gen/gen-unit ch)
+    (gen/gen-flat-map
+     (gen/gen-one-of (filter (fn [s] (< (get (:skills ch) s) 8))
+                             (skill-ids dataset)))
+     (fn [skill]
+       (gen-skill-steps dataset
+                        (update-in ch [:skills skill] inc)
+                        (dec steps))))))
+
+(defn- legal-talent-instances [dataset ch]
+  (vec (mapcat (fn [def]
+                 (map (fn [param] {:id (:id def) :param param})
+                      (case (:param-type def)
+                        :skill (skill-ids dataset)
+                        :drive (drive-ids dataset)
+                        :category (:categories def)
+                        [nil])))
+               (:talents (char-data dataset)))))
+
+(defn- gen-fill-talents
+  "Mandatory faction talent is already first (apply-archetype
+   preserves it); fill to 3 with distinct legal talents only."
+  [dataset ch]
+  (if (>= (count (:talents ch)) 3)
+    (gen/gen-unit ch)
+    (let [have (set (map talent-key (:talents ch)))
+          candidates (filter (fn [t]
+                               (and (not (contains? have (talent-key t)))
+                                    (talent-param-valid? dataset ch t)))
+                             (legal-talent-instances dataset ch))]
+      (gen/gen-flat-map (gen/gen-one-of candidates)
+                        (fn [t]
+                          (gen-fill-talents dataset
+                                            (update ch :talents conj t)))))))
+
+(defn- gen-fill-focuses
+  "Archetype focuses come first (primary focus first); add generated
+   focuses until there are 4."
+  [dataset ch]
+  (if (>= (count (:focuses ch)) 4)
+    (gen/gen-unit ch)
+    (gen/gen-flat-map
+     (gen/gen-one-of (:skills (char-data dataset)))
+     (fn [skill]
+       (gen-fill-focuses
+        dataset
+        (update ch :focuses conj
+                {:skill (:id skill)
+                 :label (str (:label skill) " focus (placeholder)")}))))))
+
+(defn gen-planned-character
+  "Generator of a finalize-planned-character result. Constructive:
+   faction + archetype chosen, mandatory talent first, skill budget
+   spent in +1 steps capped at 8 (sum 28), primary focus first,
+   drives a shuffled permutation of 8-4 with statements on 6-8,
+   tangible asset first. Routed through the smart constructor, so
+   a [:valid play-ready] result is the contract; [:invalid ...]
+   would be a generator bug. opts may pin :id, :faction-id
+   (nil allowed), :archetype-id."
+  [dataset opts]
+  (let [faction-gen (if (contains? opts :faction-id)
+                      (gen/gen-unit (:faction-id opts))
+                      (gen/gen-map :id
+                                   (gen/gen-one-of
+                                    (:factions (char-data dataset)))))
+        archetype-gen (if (contains? opts :archetype-id)
+                        (gen/gen-unit (:archetype-id opts))
+                        (gen/gen-map :id
+                                     (gen/gen-one-of
+                                      (:archetypes (char-data dataset)))))]
+    (gen/gen-flat-map
+     faction-gen
+     (fn [faction-id]
+       (gen/gen-flat-map
+        archetype-gen
+        (fn [archetype-id]
+          (let [draft (new-draft dataset (or (:id opts) :char-generated)
+                                 :planned)
+                draft (if faction-id
+                        (second (select-faction dataset draft faction-id))
+                        draft)
+                draft (second (apply-archetype dataset draft
+                                               archetype-id))
+                ;; primary focus first, explicitly
+                draft (update draft :focuses
+                              (fn [fs]
+                                (vec (sort-by
+                                      (fn [f]
+                                        (if (= (:skill f)
+                                               (:primary-skill draft))
+                                          0 1))
+                                      fs))))]
+            (gen/gen-flat-map
+             (gen-skill-steps dataset draft 5)
+             (fn [ch]
+               (gen/gen-flat-map
+                (gen-fill-talents dataset ch)
+                (fn [ch]
+                  (gen/gen-flat-map
+                   (gen-fill-focuses dataset ch)
+                   (fn [ch]
+                     (gen/gen-flat-map
+                      (gen/gen-shuffle (drive-ids dataset))
+                      (fn [drive-order]
+                        (gen/gen-flat-map
+                         (gen/gen-sequence
+                          [(gen/gen-one-of [true false])
+                           (gen/gen-one-of [true false])
+                           (gen/gen-int 100 999)])
+                         (fn [[tang2 tang3 suffix]]
+                           (let [ratings [8 7 6 5 4]
+                                 drives (into {}
+                                              (map (fn [d r]
+                                                     [d {:rating r
+                                                         :statement
+                                                         (if (>= r 6)
+                                                           (str (name d)
+                                                                " statement (placeholder)")
+                                                           "")}])
+                                                   drive-order ratings))
+                                 ch (assoc ch
+                                           :name (str "Generated Agent "
+                                                      suffix
+                                                      " (placeholder)")
+                                           :concept "Generated concept (placeholder)"
+                                           :reputation-trait "Generated reputation (placeholder)"
+                                           :ambition "Generated ambition (placeholder)"
+                                           :drives drives
+                                           :assets
+                                           [{:label "Generated asset (placeholder)"
+                                             :tangible? true}
+                                            {:label "Generated asset (placeholder)"
+                                             :tangible? tang2}
+                                            {:label "Generated asset (placeholder)"
+                                             :tangible? tang3}])]
+                             (gen/gen-unit
+                              (finalize-planned-character
+                               dataset ch))))))))))))))))))))
+
+(defn random-planned-character
+  "seed -> [[:valid play-ready-character] next-seed] (see contract
+   on gen-planned-character)."
+  [dataset seed opts]
+  (gen/run-gen (gen-planned-character dataset opts) seed))
+
+
 ;; ---------- party roster ----------
 
 (defn new-party []
@@ -662,6 +821,24 @@
                    :active-id (if (= id (:active-id party))
                                 (first order) (:active-id party))
                    :last-result [:valid id])))
+
+      :party/randomize-agent
+      (let [id (or (:active-id party)
+                   (keyword (str "char-" (:next-id party))))
+            [result seed] (random-planned-character
+                           dataset (:rng party) {:id id})]
+        (if (= :valid (first result))
+          (-> party
+              (assoc-in [:characters id] (second result))
+              (assoc :order (if (contains? (:characters party) id)
+                              (:order party)
+                              (conj (:order party) id))
+                     :active-id id :rng seed
+                     :last-result [:valid id])
+              (update :next-id (fn [n]
+                                 (if (contains? (:characters party) id)
+                                   n (inc n)))))
+          (assoc party :rng seed :last-result result)))
 
       :party/load
       (let [check (validate-party dataset (:party event))]

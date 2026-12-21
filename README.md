@@ -15,6 +15,7 @@ src/depthcrawl/schema.jank        dataset contract + validation
 src/depthcrawl/engine.jank        pure (step dataset state event)
 src/depthcrawl/validation.jank    accumulating validation + LCG d20
 src/depthcrawl/character.jank     character creation pure core (ADR-001)
+src/depthcrawl/gen.jank           State[RNG,A] generator combinators
 src/depthcrawl/loader.jank       EDN dataset loader (read-eval off)
 datasets/dune.edn                 pure data, placeholder tables
 src/cli/core.jank                 headless validate / simulate
@@ -105,3 +106,13 @@ are reported only -- **no Momentum/Threat pools**.
 Archetype/faction entries in `datasets/dune.edn` `:character`
 are structural placeholders; talent names/parameter types are
 those named in ADR-001.
+
+Procedural generation: `gen.jank` State[RNG,A] combinators
+(`gen-unit`, `gen-map`, `gen-flat-map`, `gen-one-of`, `gen-shuffle`)
+over the LCG. **Randomize Agent** constructively generates a
+Planned character -- mandatory faction talent first, then distinct
+legal talents; +5 skill points in +1 steps capped at 8 (sum 28);
+primary focus first; drives a shuffled 8-4 permutation with
+statements on 6-8; tangible asset first -- routed through
+`finalize-planned-character`. CLI checks assert 100 seeds all
+produce valid play-ready characters.

@@ -33,12 +33,16 @@
 (defn error-count [errors]
   (reduce + 0 (map count (vals errors))))
 
+(defn rng-step
+  "One LCG step (same constants as depthcrawl.engine/rng-next)."
+  [seed]
+  (mod (+ (* 1103515245 (long seed)) 12345) 2147483648))
+
 (defn draw-d20
-  "Pure LCG (same constants as depthcrawl.engine/rng-next):
-   seed -> [roll 1..20 next-seed]. Explicit threading keeps every
+  "seed -> [roll 1..20 next-seed]. Explicit threading keeps every
    roll deterministic and testable; rand-int is unverified in APE."
   [seed]
-  (let [next-seed (mod (+ (* 1103515245 (long seed)) 12345) 2147483648)]
+  (let [next-seed (rng-step seed)]
     [(inc (mod next-seed 20)) next-seed]))
 
 (defn draw-dice

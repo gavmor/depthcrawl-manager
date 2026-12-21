@@ -171,6 +171,8 @@
           (char-dispatch! {:type :party/select :id id}))))
     (when (button "New Planned character")
       (char-dispatch! {:type :party/new :mode :planned}))
+    (when (button "Randomize Agent")
+      (char-dispatch! {:type :party/randomize-agent}))
     (when (button "New Creation-in-Play character")
       (char-dispatch! {:type :party/new :mode :in-play}))
     (when ch

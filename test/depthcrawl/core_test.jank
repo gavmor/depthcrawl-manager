@@ -3,7 +3,8 @@
             [depthcrawl.engine :as engine]
             [depthcrawl.loader :as loader]
             [depthcrawl.character :as character]
-            [depthcrawl.validation :as validation]))
+            [depthcrawl.validation :as validation]
+            [depthcrawl.gen :as gen]))
 
 (defn check [label expected actual]
   (println (if (= expected actual) "ok  " "FAIL") label
@@ -52,9 +53,8 @@
         blank (character/new-draft dataset :char-x :planned)
         blank-errors (character/validate-planned-draft dataset blank)
         ;; faction single-limit + derived trait + mandatory talent
-        fp (-> planned
-               (party-event dataset {:type :char/select-faction
-                                     :faction-id :faction-01}))
+        fp (party-event dataset planned {:type :char/select-faction
+                                         :faction-id :faction-01})
         fp2 (party-event dataset fp {:type :char/select-faction
                                      :faction-id :faction-02})
         ;; in-play lifecycle
@@ -174,6 +174,49 @@
              (:complications test2)])
      (check "char lcg deterministic" (validation/draw-d20 42)
             (validation/draw-d20 42))
+     (check "gen combinators" [[1 2] 3 true]
+            [(first (gen/run-gen (gen/gen-sequence
+                                  [(gen/gen-unit 1) (gen/gen-unit 2)])
+                                 42))
+             (first (gen/run-gen (gen/gen-map inc (gen/gen-unit 2)) 42))
+             (let [[xs _] (gen/run-gen (gen/gen-shuffle [1 2 3 4 5]) 42)]
+               (= [1 2 3 4 5] (sort xs)))])
+     (check "gen planned 100 seeds valid" 100
+            (count (filter (fn [seed]
+                             (= :valid
+                                (first (first
+                                        (character/random-planned-character
+                                         dataset seed {})))))
+                           (range 1 101))))
+     (check "gen planned construction" true
+            (every? (fn [seed]
+                      (let [ch (second (first
+                                        (character/random-planned-character
+                                         dataset seed {})))
+                            faction (character/faction-def
+                                     dataset (:faction-id ch))]
+                        (and (= (:mandatory-talent faction)
+                                (first (:talents ch)))
+                             (= (:primary-skill ch)
+                                (:skill (first (:focuses ch))))
+                             (= #{8 7 6 5 4}
+                                (set (map (fn [[_ d]] (:rating d))
+                                          (:drives ch))))
+                             (every? (fn [[_ d]]
+                                       (or (< (:rating d) 6)
+                                           (not (character/blank?
+                                                 (:statement d)))))
+                                     (:drives ch))
+                             (= 3 (count (distinct
+                                          (map (fn [t]
+                                                 [(:id t) (:param t)])
+                                               (:talents ch))))))))
+                    (range 1 101)))
+     (check "gen party randomize" [:valid :play-ready]
+            (let [p (character/party-step dataset (character/new-party)
+                                          {:type :party/randomize-agent})]
+              [(first (:last-result p))
+               (:status (active p))]))
      (check "char party roundtrip" [true :play-ready]
             [(:valid? (character/validate-party dataset roundtrip))
              (:status (active roundtrip))])]))

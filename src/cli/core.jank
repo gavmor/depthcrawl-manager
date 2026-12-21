@@ -217,6 +217,26 @@
                    (:advancement-points (active finalized))])
       (assert-eq! "character skill roller" [16 3 true]
                   [(:target roll) (:successes roll) (:passed? roll)])
+      (let [generated (map (fn [seed]
+                             (first (character/random-planned-character
+                                     ds seed {})))
+                           (range 1 101))
+            valid (filter (fn [r] (= :valid (first r))) generated)]
+        (assert-eq! "generated planned 100 seeds all valid" 100
+                    (count valid))
+        (assert-eq! "generated play-ready + sum28" true
+                    (every? (fn [r]
+                              (let [ch (second r)]
+                                (and (= :play-ready (:status ch))
+                                     (= 28 (reduce + 0
+                                                   (vals (:skills ch))))
+                                     (every? (fn [rating] (<= rating 8))
+                                             (vals (:skills ch)))
+                                     (:tangible? (first (:assets ch))))))
+                            valid))
+        (assert-eq! "generated deterministic" true
+                    (= (character/random-planned-character ds 7 {})
+                       (character/random-planned-character ds 7 {}))))
       (spit "party-check.edn" (character/party->edn finalized))
       (let [loaded (loader/read-edn (slurp "party-check.edn"))]
         (assert-eq! "party edn roundtrip" [true :play-ready]
