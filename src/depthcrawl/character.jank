@@ -1,9 +1,11 @@
 (ns depthcrawl.character
-  "ADR-006 facade/router: segregated character modules behind one
-   command dispatch. Public names re-exported for existing callers;
-   new code should dispatch via step."
+  "ADR-006/008 facade/router: segregated character modules
+   behind one command dispatch. Public names re-exported for
+   existing callers; new code should dispatch via step."
   (:require [depthcrawl.kernel :as v]
+            [depthcrawl.character.rules :as rules]
             [depthcrawl.character.creation :as creation]
+            [depthcrawl.character.advancement :as advancement]
             [depthcrawl.character.resolution :as resolution]
             [depthcrawl.character.pools :as pools]
             [depthcrawl.character.drives :as drives]))
@@ -31,9 +33,17 @@
 (def finalize-planned-character creation/finalize-planned-character)
 (def start-in-play creation/start-in-play)
 (def maybe-complete-character creation/maybe-complete-character)
-(def advancement-eligible? creation/advancement-eligible?)
-(def earn-advancement creation/earn-advancement)
-(def spend-advancement creation/spend-advancement)
+(def advancement-eligible? rules/advancement-eligible?)
+(def complete? rules/complete?)
+(def earn-advancement advancement/earn-points)
+(def spend-advancement advancement/spend-points)
+(def advancement-step advancement/step)
+(def earn-triggers advancement/earn-triggers)
+(def next-skill-cost advancement/next-skill-cost)
+(def next-focus-cost advancement/next-focus-cost)
+(def next-talent-cost advancement/next-talent-cost)
+(def retrain-talent-cost advancement/retrain-talent-cost)
+(def advancement-invariants-hold? advancement/invariants-hold?)
 (def set-field creation/set-field)
 (def select-faction creation/select-faction)
 (def clear-faction creation/clear-faction)
@@ -92,6 +102,12 @@
   (if (= :valid (first result))
     (assoc (second result) :last-result [:valid ok-tag])
     (assoc party :last-result result)))
+
+(defn- advancement-event [dataset party event]
+  (let [result (advancement/step dataset party event)]
+    (if (= :valid (first result))
+      (assoc (second result) :last-result [:valid (:type event)])
+      (assoc party :last-result result))))
 
 (defn party-step
   "Pure roster transitions; shell renders and persists."
@@ -195,6 +211,12 @@
               (assoc :last-result [:valid :drive-recovered]))
           (assoc party :last-result result)))
 
+      :advancement/earn (advancement-event dataset party event)
+      :advancement/new-session
+      (advancement-event dataset party event)
+      :advancement/spend (advancement-event dataset party event)
+      :advancement/retrain (advancement-event dataset party event)
+
       :test/setup
       (assoc party
              :skill-test-setup (merge (:skill-test-setup party)
@@ -272,10 +294,10 @@
           :char/start-in-play
           (creation/with-result party (creation/start-in-play dataset ch))
           :char/earn-advancement
-          (creation/with-result party (creation/earn-advancement dataset ch
+          (creation/with-result party (advancement/earn-points dataset ch
                                                (:points event)))
           :char/spend-advancement
-          (creation/with-result party (creation/spend-advancement dataset ch
+          (creation/with-result party (advancement/spend-points dataset ch
                                                 (:points event)))
           :char/skill-test
           (let [setup (or (:skill-test-setup party) {})
@@ -365,7 +387,10 @@
     (let [next (party-step dataset party cmd)
           result (:last-result next)]
       (if (= :invalid (first result))
-        [:invalid {:errors (second result) :state next}]
+        (let [errors (second result)]
+          [:invalid (cond-> {:errors errors :state next}
+                      (:code errors) (assoc :code (:code errors)
+                                            :msg (:msg errors)))])
         [:valid next]))
     [:invalid {:code :cmd/malformed :state party
                :msg "Command must be a map with keyword :type."}]))

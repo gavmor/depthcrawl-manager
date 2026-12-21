@@ -74,6 +74,23 @@
              "  Complications "
              (or (:active-complications ch) 0))
         :advancement-points (:advancement-points ch)
+        ;; ADR-008 advancement slice: AP + next costs precomputed
+        ;; here so panes never read write state or recompute rules
+        :ap (or (:advancement-points ch) 0)
+        :prior-skill-advances (or (:prior-skill-advances ch) 0)
+        :advanced-skills (set (:advanced-skills ch))
+        :impressed-group-this-session?
+        (boolean (:impressed-group-this-session? ch))
+        :can-impress-group?
+        (not (:impressed-group-this-session? ch))
+        :advancement-eligible?
+        (boolean (and dataset
+                      (character/advancement-eligible?
+                       dataset ch)))
+        :next-skill-cost (character/next-skill-cost ch)
+        :next-focus-cost (character/next-focus-cost ch)
+        :next-talent-cost (character/next-talent-cost ch)
+        :retrain-talent-cost (character/retrain-talent-cost ch)
         :active-complications (or (:active-complications ch) 0)
         :skills (:skills ch)
         :primary-skill (:primary-skill ch)
@@ -108,6 +125,7 @@
         :concept (:concept ch)
         :reputation-trait (:reputation-trait ch)
         :ambition (:ambition ch)
+        :ambition-drive (:ambition-drive ch)
         :declared-traits (:declared-traits ch)
         :traits (when dataset
                   (character/effective-traits dataset ch))
@@ -270,14 +288,17 @@
                 :else nil)
           :opposing-shift-targets
           (when (:pending-opposing-shift? c)
-            (vec (kernel/neighbors
-                  (:zones c)
-                  (get (:asset-zones c) :opposing-asset))))
+            (if-let [zone (get (:zones c)
+                               (get (:asset-zones c)
+                                    :opposing-asset))]
+              (vec (kernel/neighbors zone))
+              []))
           :enemy-shift-targets
           (when (:pending-enemy-shift? c)
-            (vec (kernel/neighbors
-                  (:zones c)
-                  (get (:asset-zones c) :asset-1))))
+            (if-let [zone (get (:zones c)
+                               (get (:asset-zones c) :asset-1))]
+              (vec (kernel/neighbors zone))
+              []))
           :approach (or (:conflict-approach ui) :subtly)
           :extra-zone? extra?
           :move-options
@@ -466,10 +487,12 @@
 
 (defn invariants-hold?
   "Momentum 0..6, Threat >= 0, every character's drive ratings a
-   permutation of 8 7 6 5 4 (when fully assigned). Conflict
-   (3.3): a Minor never enters :pending-defeat, pending defeat
-   implies resist-eligible and not yet resisted, defeat track
-   progress never negative."
+   permutation of 8 7 6 5 4 (when fully assigned), and ADR-008
+   progression invariants per character (AP >= 0, skills 4..8,
+   advanced count <= prior advances). Conflict (3.3): a Minor
+   never enters :pending-defeat, pending defeat implies
+   resist-eligible and not yet resisted, defeat track progress
+   never negative."
   [party]
   (let [{:keys [momentum threat]} (:pools party)
         conflict (:conflict party)]
@@ -493,4 +516,6 @@
                    (let [ratings (mapv :rating (vals (:drives ch)))]
                      (or (some nil? ratings)
                          (= [4 5 6 7 8] (vec (sort ratings))))))
+                 (vals (:characters party)))
+         (every? character/advancement-invariants-hold?
                  (vals (:characters party))))))

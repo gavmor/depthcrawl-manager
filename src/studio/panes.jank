@@ -67,11 +67,6 @@
                (char-cmd {:type :char/finalize}))
           (btn "Start Creation in Play"
                (char-cmd {:type :char/start-in-play}))))
-      (components/row!
-       #(btn "Earn 1 Advancement"
-             (char-cmd {:type :char/earn-advancement :points 1}))
-       #(btn "Spend 1 Advancement"
-             (char-cmd {:type :char/spend-advancement :points 1})))
       (separator)
       (text (labels/label :validation))
       (if (empty? (:validation-errors ch))
@@ -239,6 +234,90 @@
          (:reputation-trait ch) (field-cmd :reputation-trait))
     (fld "Ambition (linked to the 8 drive)" "##ambition"
          (:ambition ch) (field-cmd :ambition))))
+
+(defn- draw-advancement!
+  "ADR-008 advancement controls: renders only the projected
+   character slice (AP + next costs precomputed in projections)
+   and emits :advancement/* commands. Retraining needs a
+   sacrifice picker and stays command/scenario-driven for now;
+   its talent cost is projected on the slice."
+  [slice emit!]
+  (let [{:keys [btn]} (controls emit!)
+        ch (:active slice) cdata (:options slice)
+        char-id (:id ch)
+        earn (fn [trigger]
+               (char-cmd {:type :advancement/earn
+                          :char-id char-id :trigger trigger}))
+        spend (fn [extra]
+                (char-cmd (merge {:type :advancement/spend
+                                  :char-id char-id}
+                                 extra)))]
+    (separator)
+    (text (str "Advancement: " (:ap ch) " AP"
+               "  next Skill " (:next-skill-cost ch)
+               " / Focus " (:next-focus-cost ch)
+               " / Talent " (:next-talent-cost ch)
+               " (retrain Talent " (:retrain-talent-cost ch) ")"
+               (when-not (:advancement-eligible? ch)
+                 "  [locked until creation complete]")))
+    (text "Earn AP:")
+    (components/row!
+     #(btn "Pain +1" (earn :pain))
+     #(btn "Failure +1" (earn :failure))
+     #(btn "Peril +1" (earn :peril)))
+    (components/row!
+     #(btn "Ambition minor +1" (earn :ambition-minor))
+     #(btn "Ambition major +3" (earn :ambition-major))
+     #(btn (if (:can-impress-group? ch)
+             "Impress group +1"
+             "Impress group (done this session)")
+           (earn :impress-group))
+     #(btn "New session"
+           (char-cmd {:type :advancement/new-session
+                      :char-id char-id})))
+    (text "Spend AP:")
+    (doseq [skill (:skills cdata)]
+      (let [rating (get (:skills ch) (:id skill))]
+        (when (and rating (< rating 8)
+                   (not (contains? (:advanced-skills ch)
+                                   (:id skill))))
+          (btn (str "Raise " (:label skill) " " rating "->"
+                    (inc rating) " (" (:next-skill-cost ch)
+                    " AP)")
+               (spend {:upgrade :skill
+                       :skill (:id skill)})))
+        (when (and rating (>= rating 6))
+          (btn (str "Add " (:label skill) " focus ("
+                    (:next-focus-cost ch) " AP)")
+               (spend {:upgrade :focus :skill (:id skill)
+                       :focus (str (:label skill)
+                                   " focus")})))))
+    (doseq [talent (:talents cdata)]
+      (when-not (some #(= (:id talent) (:id %)) (:talents ch))
+        (btn (str "Buy talent " (:label talent) " ("
+                  (:next-talent-cost ch) " AP)")
+             (spend {:upgrade :talent
+                     :talent {:id (:id talent)
+                              :param (case (:param-type talent)
+                                       :skill (:primary-skill ch)
+                                       :drive (:ambition-drive ch)
+                                       :category
+                                       (first (:categories
+                                               talent))
+                                       nil)}}))))
+    (doseq [[idx asset] (map-indexed vector (:assets ch))]
+      (cond
+        (and (not (:permanent? asset))
+             (not (:temporary? asset)))
+        (btn (str "Make " (:label asset) " permanent (3 AP)")
+             (spend {:upgrade :asset-permanent
+                     :asset-idx idx}))
+        (:permanent? asset)
+        (btn (str "Raise " (:label asset) " Quality to "
+                  (inc (or (:quality asset) 0)) " ("
+                  (* 2 (inc (or (:quality asset) 0))) " AP)")
+             (spend {:upgrade :asset-quality
+                     :asset-idx idx}))))))
 
 (defn- spend-cmd [ui effect & [extra]]
   (char-cmd (merge {:type :char/spend-determination
@@ -601,6 +680,7 @@
              (draw-focuses-talents! slice emit!)
              (draw-drives! slice emit!)
              (draw-assets! slice emit!)
+             (draw-advancement! slice emit!)
              (draw-determination! slice emit!)
              (draw-roller! slice emit!)
              (draw-extended! slice emit!)

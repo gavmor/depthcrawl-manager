@@ -7,8 +7,9 @@
    state shape, start-conflict, move-asset, shift-asset-one-zone,
    and section 3.3: attack, target-asset, keep-initiative,
    resist-defeat, lasting-defeat.
-   Depends downward only: depthcrawl.kernel (graph primitives
-   neighbors/adjacent?/valid-path?/move-token, result-bind) and
+   Depends downward only: depthcrawl.kernel (GraphNode protocol
+   node-id/neighbors, adjacent?/valid-path?/move-token,
+   result-bind) and
    depthcrawl.character's public resolution API
    (resolve-skill-test, roll-skill-test, test-blocker,
    adjust-momentum). character.jank has zero knowledge of zones
@@ -18,7 +19,8 @@
 
    :conflict shape:
    {:type :dueling|:skirmish|:warfare|:espionage|:intrigue
-    :zones {zone-id #{adjacent-zone-ids}}
+    :zones {zone-id ConflictZone}  ; ADR-007 GraphNode type,
+                                    ; {:id :domain :adjacent-ids}
     :asset-zones {asset-id zone-id}
     :assets {asset-id {:owner id :quality n :defensive? bool
                        :wielded? bool}}
@@ -34,6 +36,7 @@
     :pending-opposing-shift? false :pending-enemy-shift? false
     :extra-action-granted? false}"
   (:require [depthcrawl.kernel :as v]
+            [depthcrawl.kernel :as kernel]
             [depthcrawl.character :as character]))
 
 (def conflict-domains
@@ -54,6 +57,44 @@
    :boldly (fn [state]
              (assoc-in state [:conflict :pending-opposing-shift?]
                        true))})
+
+;; ---------- GraphNode type: ConflictZone (ADR-007) ----------
+;; defrecord/extend-type are unavailable in pinned jank (see
+;; kernel.jank); make-conflict-zone tags the map and this
+;; namespace registers the type with the kernel protocol
+;; registry -- the extend-type analogue. Raw adjacency sets or
+;; plain maps are not zones: construction goes through the
+;; factory (zone-graph hydrates an adjacency spec concisely).
+
+(defn make-conflict-zone
+  "ConflictZone factory: {:id :domain :adjacent-ids} + auxiliary
+   entries preserved. :adjacent-ids coerced to a set."
+  [{:keys [id domain adjacent-ids] :as spec}]
+  (kernel/tag-graph-node
+   :conflict-zone
+   (assoc spec :id id :domain domain
+          :adjacent-ids (set adjacent-ids))))
+
+(defn conflict-zone? [node]
+  (= :conflict-zone (kernel/graph-node-type node)))
+
+(defn zone-graph
+  "Hydrate {zone-id #{adjacent-ids}} adjacency spec into
+   {zone-id ConflictZone} for domain. The concise fixture/
+   seeding constructor: (map make-conflict-zone specs) shape."
+  [domain adjacency]
+  (into {}
+        (map (fn [[id adjacent-ids]]
+               [id (make-conflict-zone
+                    {:id id :domain domain
+                     :adjacent-ids adjacent-ids})])
+             adjacency)))
+
+(kernel/register-graph-node!
+ :conflict-zone
+ {:node-id (fn [n] (kernel/declared-field n :id))
+  :neighbors (fn [n] (kernel/declared-field n :adjacent-ids))
+  :hydrate make-conflict-zone})
 
 (defn- normalize-asset [asset]
   {:owner (:owner asset)
@@ -106,21 +147,27 @@
                          (:defeat-tracks conflict))))))
 
 (defn start-conflict
-  "Initialize a conflict from a domain type, zone adjacency map,
-   and initial asset positions. Optional :assets (quality /
-   defensive? / wielded? / owner) and :combatants (side / tier /
-   skill / zone) seed section 3.3 attacks; assets default to
-   quality 0 from :asset-zones keys. Any adjacency map works, so
-   engine.jank can seed one straight from a crawl location.
+  "Initialize a conflict from a domain type, a zone graph
+   {zone-id ConflictZone} (ADR-007; build via zone-graph /
+   make-conflict-zone -- plain maps and raw adjacency sets are
+   rejected, no fallback), and initial asset positions.
+   Optional :assets (quality / defensive? / wielded? / owner)
+   and :combatants (side / tier / skill / zone) seed section 3.3
+   attacks; assets default to quality 0 from :asset-zones keys.
+   engine.jank seeds zones straight from crawl DepthNodes.
    [:valid state] / [:invalid {:code :msg}]."
   [state {:keys [type zones asset-zones assets combatants]}]
   (cond
     (not (contains? conflict-domains type))
     [:invalid {:code :conflict/unknown-domain
                :msg "Unsupported Conflict domain."}]
-    (not (and (map? zones) (seq zones)))
+    (not (and (map? zones) (seq zones)
+              (every? (fn [[id zone]]
+                        (and (conflict-zone? zone)
+                             (= id (kernel/node-id zone))))
+                      zones)))
     [:invalid {:code :conflict/invalid-zones
-               :msg "Conflict needs a non-empty zone adjacency map."}]
+               :msg "Conflict needs a non-empty {id ConflictZone} graph (zone-graph / make-conflict-zone); plain maps have no fallback."}]
     (not (every? (fn [[_ zone]] (contains? zones zone))
                  (or asset-zones {})))
     [:invalid {:code :conflict/invalid-asset-zones
@@ -138,7 +185,11 @@
                                   [id (normalize-combatant combatant)])
                                 (or combatants {})))
           conflict {:type type
-                    :zones zones
+                    :zones (into {}
+                                 (map (fn [[id zone]]
+                                        [id (assoc zone
+                                                   :domain type)])
+                                      zones))
                     :asset-zones (or asset-zones {})
                     :assets assets
                     :combatants combatants
@@ -170,7 +221,7 @@
 
 (defn shortest-path
   "Breadth-first path (excluding start, including target) through
-   the zone graph via kernel/neighbors, or nil if unreachable.
+   the zone graph via GraphNode neighbors, or nil if unreachable.
    Shell helper for picking a legal move destination."
   [zones from-id to-id]
   (loop [queue [[from-id []]] seen #{from-id}]
@@ -180,7 +231,8 @@
         (if (= node to-id)
           path
           (let [fresh (filter (fn [n] (not (contains? seen n)))
-                              (v/neighbors zones node))]
+                              (kernel/neighbors
+                               (get zones node)))]
             (recur (into (vec (rest queue))
                          (map (fn [n] [n (conj path n)]) fresh))
                    (into seen fresh))))))))

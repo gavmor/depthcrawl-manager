@@ -371,11 +371,14 @@
                                 :determination] 2)
           det (fn [p] (:determination (active p)))
           spend (fn [p spec] (character/spend-determination ds p spec))
-          zones {:guard #{:mid} :mid #{:guard :core} :core #{:mid}}]
+          zones (conflict/zone-graph
+                 :skirmish
+                 {:guard #{:mid} :mid #{:guard :core}
+                  :core #{:mid}})]
       ;; ADR-005 graph primitives direct
       (assert-eq! "ADR-005 neighbors/adjacent/path"
                   [#{:mid} true true false]
-                  [(kernel/neighbors zones :guard)
+                  [(kernel/neighbors (get zones :guard))
                    (kernel/adjacent? zones :mid :core)
                    (kernel/valid-path? zones :guard [:mid :core])
                    (kernel/valid-path? zones :guard [:core])])
@@ -552,9 +555,11 @@
                      (get-in illegal-state [:pools :momentum])]))
       (let [intrigue (second (conflict/start-conflict
                               rich {:type :intrigue
-                                    :zones {:salon #{:courtier}
-                                            :courtier #{:salon :hall}
-                                            :hall #{:courtier}}
+                                    :zones (conflict/zone-graph
+                                            :intrigue
+                                            {:salon #{:courtier}
+                                             :courtier #{:salon :hall}
+                                             :hall #{:courtier}})
                                     :asset-zones {:rumor :salon
                                                   :rival :courtier}}))
             bold (conflict/move-asset
@@ -565,9 +570,58 @@
         (assert-eq! "ADR-004 boldly opposing shift pending" true
                     (get-in (second bold)
                             [:conflict :pending-opposing-shift?]))))
+  ;; ADR-007 GraphNode dispatch + ADR-008 advancement direct
+  (let [ds (loader/load-dataset "datasets/dune.edn")
+        node (engine/make-depth-node {:id :a :tier 1
+                                      :exits #{:b}})
+        poi (engine/make-point-poi {:id :hub :label "Hub"
+                                   :routes #{:a}})
+        zone (conflict/make-conflict-zone
+              {:id :mid :domain :skirmish
+               :adjacent-ids #{:guard}})]
+    (assert-eq! "ADR-007 uniform dispatch"
+                [[:a :hub :mid] [#{:b} #{:a} #{:guard}]]
+                [[(kernel/node-id node) (kernel/node-id poi)
+                  (kernel/node-id zone)]
+                 [(kernel/neighbors node)
+                  (kernel/neighbors poi)
+                  (kernel/neighbors zone)]])
+    (assert-eq! "ADR-007 plain map rejected, factory equality"
+                [:graph/unsupported-node true true]
+                [(try (kernel/neighbors {:id :guard
+                                         :adjacent-ids #{:mid}})
+                      :no-throw
+                      (catch cpp/jank.runtime.object_ref e
+                        (:code (ex-data e))))
+                 (= zone (conflict/make-conflict-zone
+                          {:id :mid :domain :skirmish
+                           :adjacent-ids [:guard]}))
+                 (kernel/graph-node?
+                  (dissoc (assoc node :note "x") :note))])
+    (let [party (character/party-step
+                 ds (character/new-party)
+                 {:type :party/randomize-agent})
+          rich (assoc-in party
+                         [:characters (:active-id party)
+                          :advancement-points] 20)
+          blocked (character/party-step
+                   ds rich {:type :advancement/spend
+                            :upgrade :drive :drive :duty})
+          earned (character/party-step
+                  ds rich {:type :advancement/earn
+                           :trigger :ambition-major})]
+      (assert-eq! "ADR-008 drive AP blocked, ambition earns"
+                  [:advancement/drives-forbidden 20 23]
+                  [(:code (second (:last-result blocked)))
+                   (get-in blocked
+                           [:characters (:active-id blocked)
+                            :advancement-points])
+                   (get-in earned
+                           [:characters (:active-id earned)
+                            :advancement-points])])))
   (doseq [[n ok] (scenarios/run-all (loader/load-dataset "datasets/dune.edn"))]
     (assert-eq! n true ok))
-  (println "ADR-006 unified step + scenario catalog checks passed.")
+  (println "ADR-006 unified step + scenario catalog checks passed; ADR-007 GraphNode + ADR-008 advancement checks passed.")
   (println "All Iteration 1+2 + Epic 6 + Character + ADR-002 checks passed; ADR-003/004/005 checks passed."))
 
 (defn -main [& args]

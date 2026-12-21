@@ -1,0 +1,176 @@
+(ns depthcrawl.character.rules
+  "ADR-008 shared character-rules leaf: stateless invariants and
+   dataset accessors used by both creation and advancement.
+   Sits strictly beneath both siblings (kernel only below), so
+   neither creation nor advancement imports the other and no
+   cycle is possible. Extracted from character/creation.jank,
+   which re-exports these names for existing callers."
+  (:require [depthcrawl.kernel :as v]))
+
+;; ---------- dataset accessors ----------
+
+(defn char-data [dataset] (:character dataset))
+(defn skill-ids [dataset] (mapv :id (:skills (char-data dataset))))
+(defn drive-ids [dataset] (mapv :id (:drives (char-data dataset))))
+(defn creation-rules [dataset] (:creation (char-data dataset)))
+
+(defn- find-by-id [coll id]
+  (first (filter #(= id (:id %)) coll)))
+
+(defn archetype-def [dataset id]
+  (find-by-id (:archetypes (char-data dataset)) id))
+(defn faction-def [dataset id]
+  (find-by-id (:factions (char-data dataset)) id))
+(defn talent-def [dataset id]
+  (find-by-id (:talents (char-data dataset)) id))
+
+;; ---------- small predicates / error shape ----------
+
+(defn blank? [x]
+  (or (nil? x)
+      (and (string? x)
+           (loop [i 0]
+             (cond (>= i (count x)) true
+                   (= \space (nth x i)) (recur (inc i))
+                   :else false)))
+      (and (vector? x) (empty? x))))
+
+(defn non-empty-str? [v]
+  (and (string? v) (not (blank? v))))
+
+(defn err [code msg] {:code code :msg msg})
+(defn invalid [field code msg] [:invalid {field [(err code msg)]}])
+
+(defn skill-within-cap?
+  ([rating] (skill-within-cap? rating 8))
+  ([rating max-rating]
+   (and (integer? rating) (<= 4 rating max-rating))))
+
+(defn focus-eligible?
+  "A new Focus needs its Skill rated 6+ (section 3.4)."
+  [ch skill]
+  (>= (get-in ch [:skills skill] 0) 6))
+
+;; ---------- talent / focus / asset entry validity ----------
+
+(defn talent-key [t] [(:id t) (:param t)])
+
+(defn talent-param-valid? [dataset ch talent]
+  (let [def (talent-def dataset (:id talent))
+        param (:param talent)]
+    (cond
+      (nil? def) false
+      (= :skill (:param-type def))
+      (and (contains? (set (skill-ids dataset)) param)
+           (or (nil? (:min-skill def))
+               (let [rating (get (:skills ch) param)]
+                 (and (integer? rating) (>= rating (:min-skill def))))))
+      (= :drive (:param-type def))
+      (contains? (set (drive-ids dataset)) param)
+      (= :category (:param-type def))
+      (boolean (some #(= param %) (:categories def)))
+      :else (nil? param))))
+
+(defn talent-allowed?
+  "Duplicate rule shared by creation and advancement: the same
+   talent instance (id + param) twice is forbidden unless the
+   dataset definition sets :allow-duplicates?."
+  [dataset ch talent]
+  (let [allow-dups? (boolean
+                     (:allow-duplicates?
+                      (talent-def dataset (:id talent))))]
+    (or allow-dups?
+        (not (some #(= (talent-key %) (talent-key talent))
+                   (:talents ch))))))
+
+(defn talents-valid? [dataset ch talents]
+  (let [strict (filter (fn [t]
+                         (not (:allow-duplicates?
+                               (talent-def dataset (:id t)))))
+                       talents)]
+    (and (every? #(talent-param-valid? dataset ch %) talents)
+         (= (count strict)
+            (count (distinct (map talent-key strict)))))))
+
+(defn focus-entry-valid? [dataset f]
+  (and (contains? (set (skill-ids dataset)) (:skill f))
+       (not (blank? (:label f)))))
+
+(defn asset-entry-valid? [a]
+  (and (not (blank? (:label a)))
+       (or (= true (:tangible? a)) (= false (:tangible? a)))))
+
+(defn mandatory-talent-satisfied? [dataset ch]
+  (if-let [faction (faction-def dataset (:faction-id ch))]
+    (boolean (some #(= (talent-key %) (talent-key (:mandatory-talent faction)))
+                   (:talents ch)))
+    true))
+
+;; ---------- progression shape (ADR-008) ----------
+
+(defn normalize-progression
+  "Default the section 3.4 progression fields and per-asset
+   Quality/permanence on a character map (pre-ADR-008 saves
+   migrate on load). Idempotent; existing values preserved."
+  [ch]
+  (-> ch
+      (assoc :prior-skill-advances
+             (or (:prior-skill-advances ch) 0)
+             :advanced-skills (set (:advanced-skills ch))
+             :impressed-group-this-session?
+             (boolean (:impressed-group-this-session? ch)))
+      (assoc :assets
+             (mapv (fn [a]
+                     (assoc a
+                            :quality (or (:quality a) 0)
+                            :permanent? (boolean (:permanent? a))
+                            :temporary? (boolean (:temporary? a))))
+                   (:assets ch)))))
+
+;; ---------- creation-complete gate ----------
+
+(defn complete?
+  "Creation-complete gate for Advancement (ADR-008): status
+   :complete (Creation in Play finished) or :play-ready (Planned
+   Creation finished -- the same finished state under its
+   planned name) AND the creation invariants still hold in
+   their advancement-relaxed form: exact draft counts/totals
+   (4 focuses, 3 talents, skills totalling 28) become floors,
+   because Advancement legitimately grows past them, while
+   caps (skills 4-8), entry validity, drive permutation and
+   statements, and required text keep holding. A :draft or
+   :in-play character is never complete."
+  [dataset ch]
+  (let [rules (get-in (creation-rules dataset) [:planned])]
+    (and (boolean (some #(= (:status ch) %)
+                        [:complete :play-ready]))
+         (non-empty-str? (:name ch))
+         (non-empty-str? (:concept ch))
+         (non-empty-str? (:reputation-trait ch))
+         (non-empty-str? (:ambition ch))
+         (or (nil? (:faction-id ch))
+             (some? (faction-def dataset (:faction-id ch))))
+         (mandatory-talent-satisfied? dataset ch)
+         (some? (archetype-def dataset (:archetype-id ch)))
+         (every? (fn [s]
+                   (skill-within-cap? (get (:skills ch) s)
+                                      (:skill-max rules)))
+                 (skill-ids dataset))
+         (>= (count (:focuses ch)) (:focus-count rules))
+         (every? #(focus-entry-valid? dataset %) (:focuses ch))
+         (>= (count (:talents ch)) (:talent-count rules))
+         (talents-valid? dataset ch (:talents ch))
+         (>= (count (:assets ch)) (:asset-count rules))
+         (every? asset-entry-valid? (:assets ch))
+         (= (set (:drive-ratings rules))
+            (set (map (fn [[_ d]] (:rating d)) (:drives ch))))
+         (every? (fn [[_ d]]
+                   (or (not (integer? (:rating d)))
+                       (< (:rating d) 6)
+                       (not (blank? (:statement d)))))
+                 (:drives ch)))))
+
+(defn advancement-eligible?
+  "Advancement unlocks exactly at creation-complete (ADR-008)."
+  [dataset ch]
+  (complete? dataset ch))

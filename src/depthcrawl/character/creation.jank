@@ -1,36 +1,32 @@
 (ns depthcrawl.character.creation
-  "ADR-006: draft lifecycle, slot-filling, procedural generation, party roster."
+  "ADR-006/008: draft lifecycle, slot-filling, procedural
+   generation, party roster. Shared stateless invariants live
+   in character/rules.jank (ADR-008 leaf) and are re-exported
+   here for existing callers; Advancement lives in
+   character/advancement.jank."
   (:require [depthcrawl.kernel :as v]
+            [depthcrawl.character.rules :as rules]
             [depthcrawl.gen :as gen]))
 
-;; ---------- dataset accessors ----------
+;; ---------- shared rules leaf re-exports (ADR-008) ----------
 
-(defn char-data [dataset] (:character dataset))
-(defn skill-ids [dataset] (mapv :id (:skills (char-data dataset))))
-(defn drive-ids [dataset] (mapv :id (:drives (char-data dataset))))
-(defn creation-rules [dataset] (:creation (char-data dataset)))
-
-(defn- find-by-id [coll id]
-  (first (filter #(= id (:id %)) coll)))
-
-(defn archetype-def [dataset id]
-  (find-by-id (:archetypes (char-data dataset)) id))
-(defn faction-def [dataset id]
-  (find-by-id (:factions (char-data dataset)) id))
-(defn talent-def [dataset id]
-  (find-by-id (:talents (char-data dataset)) id))
-
-(defn blank? [x]
-  (or (nil? x)
-      (and (string? x)
-           (loop [i 0]
-             (cond (>= i (count x)) true
-                   (= \space (nth x i)) (recur (inc i))
-                   :else false)))
-      (and (vector? x) (empty? x))))
-
-(defn err [code msg] {:code code :msg msg})
-(defn invalid [field code msg] [:invalid {field [(err code msg)]}])
+(def char-data rules/char-data)
+(def skill-ids rules/skill-ids)
+(def drive-ids rules/drive-ids)
+(def creation-rules rules/creation-rules)
+(def archetype-def rules/archetype-def)
+(def faction-def rules/faction-def)
+(def talent-def rules/talent-def)
+(def blank? rules/blank?)
+(def err rules/err)
+(def invalid rules/invalid)
+(def talent-key rules/talent-key)
+(def talent-param-valid? rules/talent-param-valid?)
+(def talents-valid? rules/talents-valid?)
+(def focus-entry-valid? rules/focus-entry-valid?)
+(def asset-entry-valid? rules/asset-entry-valid?)
+(def mandatory-talent-satisfied? rules/mandatory-talent-satisfied?)
+(def advancement-eligible? rules/advancement-eligible?)
 
 ;; ---------- draft construction ----------
 
@@ -61,6 +57,8 @@
    :assets [] :reputation-trait "" :ambition "" :ambition-drive nil
    :profile {:description "" :background ""}
    :determination nil :advancement-points nil
+   :prior-skill-advances 0 :advanced-skills #{}
+   :impressed-group-this-session? false
    :declared-traits [] :active-complications 0
    :gm-edit-mode? false})
 
@@ -78,43 +76,6 @@
   (let [rated (filter (fn [[_ d]] (integer? (:rating d))) (:drives ch))]
     (when (seq rated)
       (first (first (sort-by (fn [[_ d]] (- (:rating d))) rated))))))
-
-;; ---------- talent / focus / asset entry validity ----------
-
-(defn talent-param-valid? [dataset ch talent]
-  (let [def (talent-def dataset (:id talent))
-        param (:param talent)]
-    (cond
-      (nil? def) false
-      (= :skill (:param-type def))
-      (and (contains? (set (skill-ids dataset)) param)
-           (or (nil? (:min-skill def))
-               (let [rating (get (:skills ch) param)]
-                 (and (integer? rating) (>= rating (:min-skill def))))))
-      (= :drive (:param-type def))
-      (contains? (set (drive-ids dataset)) param)
-      (= :category (:param-type def))
-      (boolean (some #(= param %) (:categories def)))
-      :else (nil? param))))
-
-(defn- talent-key [t] [(:id t) (:param t)])
-
-(defn- talents-valid? [dataset ch talents]
-  (and (every? #(talent-param-valid? dataset ch %) talents)
-       (= (count talents) (count (distinct (map talent-key talents))))))
-
-(defn- focus-entry-valid? [dataset f]
-  (and (contains? (set (skill-ids dataset)) (:skill f))
-       (not (blank? (:label f)))))
-
-(defn- asset-entry-valid? [a]
-  (and (not (blank? (:label a))) (or (= true (:tangible? a)) (= false (:tangible? a)))))
-
-(defn- mandatory-talent-satisfied? [dataset ch]
-  (if-let [faction (faction-def dataset (:faction-id ch))]
-    (boolean (some #(= (talent-key %) (talent-key (:mandatory-talent faction)))
-                   (:talents ch)))
-    true))
 
 ;; ---------- accumulating validation ----------
 
@@ -272,9 +233,10 @@
     :crossed-out :active))
 
 (defn normalize-character
-  "Migrate a character map to the ADR-003 shape: every drive gets
+  "Migrate a character map to the current shape: every drive gets
    an explicit :status, Determination clamps to 0..3, declared
-   traits / active complications default. Idempotent."
+   traits / active complications default, ADR-008 progression
+   fields and asset Quality/permanence default. Idempotent."
   [ch]
   (-> ch
       (assoc :drives
@@ -285,7 +247,8 @@
                            (:drives ch))))
       (assoc :determination (clamp-determination (:determination ch))
              :declared-traits (vec (:declared-traits ch))
-             :active-complications (or (:active-complications ch) 0))))
+             :active-complications (or (:active-complications ch) 0))
+      (rules/normalize-progression)))
 
 (defn gain-determination
   "Determination gains clamp at the 0..3 cap."
@@ -324,32 +287,6 @@
             :determination (or (:determination ch) 1)
             :advancement-points (or (:advancement-points ch) 0)))
     ch))
-
-(defn advancement-eligible? [dataset ch]
-  (and (boolean (some #(= (:status ch) %) [:complete :play-ready]))
-       (empty? (validate-planned-draft dataset ch))))
-
-(defn earn-advancement [dataset ch points]
-  (if (advancement-eligible? dataset ch)
-    [:valid (update ch :advancement-points
-                    (fn [p] (+ (or p 0) (long points))))]
-    [:blocked {:advancement
-               [(err :advancement-locked
-                     "Advancement locked until creation is complete")]}]))
-
-(defn spend-advancement [dataset ch points]
-  (cond
-    (not (advancement-eligible? dataset ch))
-    [:blocked {:advancement
-               [(err :advancement-locked
-                     "Advancement locked until creation is complete")]}]
-    (< (or (:advancement-points ch) 0) (long points))
-    [:blocked {:advancement
-               [(err :advancement-insufficient
-                     "Not enough Advancement Points")]}]
-    :else
-    [:valid (update ch :advancement-points
-                    (fn [p] (- (or p 0) (long points))))]))
 
 ;; ---------- slot filling / lock-once-set ----------
 
@@ -718,11 +655,51 @@
    :extended-tests {} :conflict nil :scene-traits []
    :last-result nil :last-skill-test nil})
 
+(defn- hydrate-conflict
+  "EDN load boundary for ADR-007 graph nodes: plain-map (or
+   legacy adjacency-set) zones become ConflictZones again via
+   the kernel registry; already-tagged zones pass through. If
+   the conflict namespace was never loaded the factory is
+   unregistered and zones stay plain -- dispatch then fails
+   loudly rather than falling back."
+  [conflict]
+  (if (and conflict (map? (:zones conflict)))
+    (assoc conflict
+           :zones (into {}
+                        (map (fn [[id zone]]
+                               [id (cond
+                                     (v/graph-node? zone) zone
+                                     (map? zone)
+                                     (try (v/hydrate-node
+                                           :conflict-zone
+                                           (assoc zone
+                                                  :id (or (:id zone)
+                                                          id)
+                                                  :domain
+                                                  (or (:domain zone)
+                                                      (:type conflict))))
+                                          (catch cpp/jank.runtime.object_ref _
+                                            zone))
+                                     :else
+                                     (try (v/hydrate-node
+                                           :conflict-zone
+                                           {:id id
+                                            :domain (:type conflict)
+                                            :adjacent-ids zone})
+                                          (catch cpp/jank.runtime.object_ref _
+                                            zone)))])
+                             (:zones conflict))))
+    conflict))
+
 (defn normalize-party
-  "Migrate a loaded party to the current shape (ADR-003/004/005):
-   characters normalized (drive :status, Determination clamp),
-   setup/extended/conflict keys defaulted. Idempotent; unknown
-   keys (e.g. a saved :conflict) pass through untouched."
+  "Migrate a loaded party to the current shape (ADR-003/004/005/
+   007/008): characters normalized (drive :status, Determination
+   clamp, progression defaults), setup/extended keys defaulted,
+   and saved conflict zones re-hydrated into ConflictZones --
+   EDN prints graph nodes as plain maps (metadata does not
+   print), so the load boundary rebuilds them through the
+   kernel-registered factory. Legacy adjacency-set zones
+   hydrate too. Idempotent."
   [party]
   (let [base (new-party)]
     (-> party
@@ -735,7 +712,8 @@
                :skill-test-setup (merge (:skill-test-setup base)
                                         (:skill-test-setup party))
                :extended-tests (or (:extended-tests party) {})
-               :scene-traits (vec (:scene-traits party))))))
+               :scene-traits (vec (:scene-traits party))
+               :conflict (hydrate-conflict (:conflict party))))))
 
 (defn validate-party [dataset party]
   (let [chars (:characters party)

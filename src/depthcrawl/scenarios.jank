@@ -31,8 +31,10 @@
         started (conflict/start-conflict
                  party
                  {:type :skirmish
-                  :zones {:guard #{:mid} :mid #{:guard :core}
-                          :core #{:mid}}
+                  :zones (conflict/zone-graph
+                          :skirmish
+                          {:guard #{:mid} :mid #{:guard :core}
+                           :core #{:mid}})
                   :asset-zones {:blade :guard :shield :mid
                                 :cover :mid}
                   :assets {:blade {:owner :hero :quality 1
@@ -56,6 +58,30 @@
    :defense-dice [15 16]
    :test-spec {:char-id :hero :skill :battle :drive :duty
                :dice [2 3]}})
+
+;; Section 3.4 fixture (ADR-008): a creation-complete PC seeded
+;; from a generated Planned character (deterministic), with
+;; progression overrides. Actual character shape: focuses
+;; [{:skill :label}], talents [{:id :param}], assets
+;; [{:id :label :tangible? :quality :permanent? :temporary?}].
+(defn- seed-complete-pc [dataset id overrides]
+  (let [[result _seed] (character/random-planned-character
+                        dataset 42 {:id id})
+        ch (character/normalize-character
+            (merge (second result)
+                   {:status :complete
+                    :faction-id nil
+                    :advancement-points 0
+                    :prior-skill-advances 0
+                    :advanced-skills #{}
+                    :impressed-group-this-session? false}
+                   overrides))]
+    (-> (character/new-party)
+        (assoc :characters {id ch}
+               :order [id]
+               :active-id id))))
+
+(defn- pc [party] (get (:characters party) :pc-1))
 
 (def catalog
   [{:name "scenario: entrance depth 0"
@@ -198,6 +224,183 @@
                      ;; 6 cap-blocked bank, -2 bonus point,
                      ;; +1 banked surplus, -2 resist (1+Quality 1)
                      (= 3 (get-in s [:pools :momentum])))))}
+
+   {:name "epic5/earn-ap-triggers"
+    :context :character
+    :init (fn [ds] (seed-complete-pc ds :pc-1
+                                     {:advancement-points 2}))
+    :cmds [{:type :advancement/earn :char-id :pc-1
+            :trigger :pain}
+           {:type :advancement/earn :char-id :pc-1
+            :trigger :failure}
+           {:type :advancement/earn :char-id :pc-1
+            :trigger :peril}
+           {:type :advancement/earn :char-id :pc-1
+            :trigger :ambition-minor}
+           {:type :advancement/earn :char-id :pc-1
+            :trigger :ambition-major}
+           {:type :advancement/earn :char-id :pc-1
+            :trigger :impress-group}
+           ;; second Impressing the Group this session fails
+           {:cmd {:type :advancement/earn :char-id :pc-1
+                  :trigger :impress-group}
+            :expect-invalid? true
+            :expect-code :advancement/already-impressed-group}
+           ;; new session re-arms it; earn once more (+1)
+           {:type :advancement/new-session :char-id :pc-1}
+           {:type :advancement/earn :char-id :pc-1
+            :trigger :impress-group}]
+    :expect (fn [p]
+              (and (= 11 (:advancement-points (pc p)))
+                   ;; 2 + 1+1+1+1+3+1, +1 after new session
+                   (true? (:impressed-group-this-session?
+                           (pc p)))
+                   (projections/invariants-hold? p)
+                   (= 11 (:ap (projections/character-sheet p)))
+                   (false? (:can-impress-group?
+                            (projections/character-sheet p)))))}
+   {:name "epic5/spend-ap-upgrades"
+    :context :character
+    :init (fn [ds]
+            (seed-complete-pc
+             ds :pc-1
+             {:advancement-points 30
+              :prior-skill-advances 0
+              :skills {:battle 5 :communicate 5 :discipline 5
+                       :move 6 :understand 5}
+              :focuses [{:skill :move :label "Stealth"}
+                        {:skill :move :label "Acrobatics"}
+                        {:skill :move :label "Climbing"}
+                        {:skill :discipline
+                         :label "Desert Survival"}]
+              :talents [{:id :bold :param :battle}
+                        {:id :cautious :param :discipline}
+                        {:id :resilience :param :move}]
+              :assets [{:id :crysknife :label "Crysknife"
+                        :tangible? true :quality 0
+                        :permanent? false :temporary? false}
+                       {:id :ornithopter :label "Ornithopter"
+                        :tangible? true :quality 1
+                        :permanent? true :temporary? false}
+                       {:id :contact :label "Contact"
+                        :tangible? false :quality 0
+                        :permanent? true
+                        :temporary? false}]}))
+    :cmds [;; 10 AP (10 + 0 prior advances)
+           {:type :advancement/spend :char-id :pc-1
+            :upgrade :skill :skill :move}
+           ;; 4 AP (1 x 4 focuses)
+           {:type :advancement/spend :char-id :pc-1
+            :upgrade :focus :skill :move :focus "Parkour"}
+           ;; 9 AP (3 x 3 talents)
+           {:type :advancement/spend :char-id :pc-1
+            :upgrade :talent
+            :talent {:id :advisor :param :understand}}
+           ;; 3 AP
+           {:type :advancement/spend :char-id :pc-1
+            :upgrade :asset-permanent :asset-id :crysknife}
+           ;; 4 AP (2 x new Quality 2)
+           {:type :advancement/spend :char-id :pc-1
+            :upgrade :asset-quality
+            :asset-id :ornithopter}]
+    :expect (fn [p]
+              (let [ch (pc p)
+                    sheet (projections/character-sheet p)]
+                (and (= 0 (:advancement-points ch))
+                     (= 7 (get-in ch [:skills :move]))
+                     (= 1 (:prior-skill-advances ch))
+                     (= #{:move} (:advanced-skills ch))
+                     (= 5 (count (:focuses ch)))
+                     (boolean
+                      (some #(= "Parkour" (:label %))
+                            (:focuses ch)))
+                     (= 4 (count (:talents ch)))
+                     (boolean
+                      (some #(= :advisor (:id %))
+                            (:talents ch)))
+                     (true? (:permanent?
+                             (first (:assets ch))))
+                     (= 2 (:quality (second (:assets ch))))
+                     ;; projections: next costs after growth
+                     (= 0 (:ap sheet))
+                     (= 11 (:next-skill-cost sheet))
+                     (= 5 (:next-focus-cost sheet))
+                     (= 12 (:next-talent-cost sheet))
+                     (= 6 (:retrain-talent-cost sheet))
+                     (projections/invariants-hold? p))))}
+   {:name "epic5/retrain-talent"
+    :context :character
+    :init (fn [ds]
+            (seed-complete-pc
+             ds :pc-1
+             {:advancement-points 9
+              :talents [{:id :bold :param :battle}
+                        {:id :cautious :param :discipline}
+                        {:id :resilience :param :move}]}))
+    :cmds [{:type :advancement/retrain :char-id :pc-1
+            :upgrade :talent
+            :talent {:id :advisor :param :understand}
+            :sacrifice-talent :bold}]
+    :expect (fn [p]
+              (and ;; 9 - ceil(9/2) = 9 - 5
+                   (= 4 (:advancement-points (pc p)))
+                   (= #{:cautious :resilience :advisor}
+                      (set (map :id (:talents (pc p)))))
+                   (projections/invariants-hold? p)))}
+   {:name "epic5/retrain-skill"
+    :context :character
+    :init (fn [ds]
+            (seed-complete-pc
+             ds :pc-1
+             {:advancement-points 16
+              :prior-skill-advances 0
+              :skills {:battle 5 :communicate 5
+                       :discipline 6 :move 6
+                       :understand 4}}))
+    :cmds [;; cannot sacrifice a Skill at the minimum of 4
+           {:cmd {:type :advancement/retrain :char-id :pc-1
+                  :upgrade :skill :skill :move
+                  :sacrifice-skill :understand}
+            :expect-invalid? true
+            :expect-code :advancement/invalid-sacrifice}
+           ;; retrain Move 6->7 sacrificing Discipline 6->5:
+           ;; ceil(10/2) = 5 AP; raised Skill consumes its slot
+           {:type :advancement/retrain :char-id :pc-1
+            :upgrade :skill :skill :move
+            :sacrifice-skill :discipline}
+           ;; Move cannot advance a second time
+           {:cmd {:type :advancement/spend :char-id :pc-1
+                  :upgrade :skill :skill :move}
+            :expect-invalid? true
+            :expect-code :advancement/skill-already-advanced}
+           ;; Discipline kept its slot; 10 + 1 = 11 AP
+           {:type :advancement/spend :char-id :pc-1
+            :upgrade :skill :skill :discipline}]
+    :expect (fn [p]
+              (let [ch (pc p)]
+                (and ;; 16 - 5 - 11
+                     (= 0 (:advancement-points ch))
+                     (= 7 (get-in ch [:skills :move]))
+                     (= 6 (get-in ch [:skills :discipline]))
+                     (= 2 (:prior-skill-advances ch))
+                     (= #{:move :discipline}
+                        (:advanced-skills ch))
+                     (projections/invariants-hold? p))))}
+   {:name "epic5/block-drive-ap"
+    :context :character
+    :init (fn [ds] (seed-complete-pc ds :pc-1
+                                     {:advancement-points 20}))
+    :cmds [{:cmd {:type :advancement/spend :char-id :pc-1
+                  :upgrade :drive :drive :duty}
+            :expect-invalid? true
+            :expect-code :advancement/drives-forbidden}
+           {:cmd {:type :advancement/retrain :char-id :pc-1
+                  :upgrade :drive :drive :duty}
+            :expect-invalid? true
+            :expect-code :advancement/drives-forbidden}]
+    :expect (fn [p]
+              (and (= 20 (:advancement-points (pc p)))
+                   (projections/invariants-hold? p)))}
 ])
 
 (defn- step-for [context]

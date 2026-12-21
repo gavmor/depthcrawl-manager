@@ -1,0 +1,443 @@
+(ns depthcrawl.character.advancement
+  "ADR-008: Character Advancement and Retraining (section 3.4),
+   segregated from creation; both depend downward on
+   character/rules.jank only. Unified step contract over party
+   state: (step dataset party cmd) -> [:valid party] |
+   [:invalid {:code :msg}]. Commands :advancement/earn,
+   :advancement/new-session, :advancement/spend,
+   :advancement/retrain; the character facade routes them here.
+
+   Character shape (actual, adapted from the ADR sketch):
+   :focuses [{:skill :label}], :talents [{:id :param}],
+   :assets [{:label :tangible? :quality :permanent?
+   :temporary?}] -- AP math is the ADR's exactly.
+   Progression fields: :advancement-points,
+   :prior-skill-advances, :advanced-skills,
+   :impressed-group-this-session?. Drives can never be bought
+   with AP (Drive Challenges/Recovery only, ADR-003)."
+  (:require [depthcrawl.kernel :as kernel]
+            [depthcrawl.character.rules :as rules]))
+
+;; ---------- costs (section 3.4 formulas) ----------
+
+(defn skill-cost
+  "Standard Skill advance: 10 + prior Skill advances."
+  [ch]
+  (+ 10 (or (:prior-skill-advances ch) 0)))
+
+(defn focus-cost
+  "Standard Focus: 1 x current Focus count."
+  [ch]
+  (* 1 (count (:focuses ch))))
+
+(defn talent-cost
+  "Standard Talent: 3 x current Talent count."
+  [ch]
+  (* 3 (count (:talents ch))))
+
+(defn retrain-cost
+  "Retraining: half the standard cost, rounded up."
+  [standard-cost]
+  (quot (inc standard-cost) 2))
+
+(def next-skill-cost skill-cost)
+(def next-focus-cost focus-cost)
+(def next-talent-cost talent-cost)
+
+(defn retrain-talent-cost [ch]
+  (retrain-cost (talent-cost ch)))
+
+(defn- cost-for [mode standard-cost]
+  (if (= :retrain mode)
+    (retrain-cost standard-cost)
+    standard-cost))
+
+;; ---------- invariants ----------
+
+(defn invariants-hold?
+  "Per-character progression invariants (ADR-008): AP never
+   negative, Skill ratings within 4..8 (blank draft slots
+   exempt), advanced-Skill count never exceeds prior advances."
+  [ch]
+  (and (or (nil? (:advancement-points ch))
+           (>= (:advancement-points ch) 0))
+       (every? (fn [[_ rating]]
+                 (or (nil? rating)
+                     (rules/skill-within-cap? rating)))
+               (:skills ch))
+       (<= (count (:advanced-skills ch))
+           (or (:prior-skill-advances ch) 0))))
+
+;; ---------- legacy point adjustments (GM +/-) ----------
+
+(defn earn-points
+  "Direct AP adjustment (pre-ADR-008 :char/earn-advancement),
+   still gated on creation-complete."
+  [dataset ch points]
+  (if (rules/complete? dataset ch)
+    [:valid (update ch :advancement-points
+                    (fn [p] (+ (or p 0) (long points))))]
+    [:blocked {:advancement
+               [(rules/err :advancement-locked
+                           "Advancement locked until creation is complete")]}]))
+
+(defn spend-points
+  "Direct AP adjustment (pre-ADR-008 :char/spend-advancement),
+   still gated on creation-complete and sufficient AP."
+  [dataset ch points]
+  (cond
+    (not (rules/complete? dataset ch))
+    [:blocked {:advancement
+               [(rules/err :advancement-locked
+                           "Advancement locked until creation is complete")]}]
+    (< (or (:advancement-points ch) 0) (long points))
+    [:blocked {:advancement
+               [(rules/err :advancement-insufficient
+                           "Not enough Advancement Points")]}]
+    :else
+    [:valid (update ch :advancement-points
+                    (fn [p] (- (or p 0) (long points))))]))
+
+;; ---------- earning ----------
+
+(def earn-triggers
+  "AP earning triggers (section 3.4): Adversity (Pain, Failure
+   at Difficulty 3+, Peril when the GM spends 4+ Threat at
+   once), Ambition minor/major, Impressing the Group (once per
+   session). Guards ride in the command when asserted
+   (:difficulty / :threat-spent); absent means the table event
+   is taken as given."
+  {:pain           {:points 1}
+   :failure        {:points 1 :min-difficulty 3}
+   :peril          {:points 1 :min-threat-spent 4}
+   :ambition-minor {:points 1}
+   :ambition-major {:points 3}
+   :impress-group  {:points 1 :once-per-session? true}})
+
+(defn- invalid [code msg] [:invalid {:code code :msg msg}])
+
+(defn- char-id-of [party cmd]
+  (or (:char-id cmd) (:active-id party)))
+
+(defn- require-complete-pc
+  "[:valid ch] / [:invalid err]: character exists and is
+   creation-complete (rules/complete?). :in-play and :draft
+   characters can neither earn nor spend AP."
+  [dataset party cmd]
+  (let [char-id (char-id-of party cmd)
+        ch (get (:characters party) char-id)]
+    (cond
+      (nil? ch)
+      (invalid :advancement/unknown-character
+               "No such character for Advancement.")
+      (not (rules/complete? dataset ch))
+      (invalid :advancement/not-complete
+               "Advancement locked until creation is complete.")
+      :else [:valid ch])))
+
+(defn- put-character [party ch]
+  (assoc-in party [:characters (:id ch)] ch))
+
+(defn- earn [dataset party cmd]
+  (kernel/result-bind
+   (require-complete-pc dataset party cmd)
+   (fn [ch]
+     (let [trigger (get earn-triggers (:trigger cmd))]
+       (cond
+         (nil? trigger)
+         (invalid :advancement/unknown-trigger
+                  (str "Unknown AP trigger: " (:trigger cmd)))
+         (and (:once-per-session? trigger)
+              (:impressed-group-this-session? ch))
+         (invalid :advancement/already-impressed-group
+                  "Impressing the Group earns AP once per session.")
+         (and (:min-difficulty trigger)
+              (some? (:difficulty cmd))
+              (< (:difficulty cmd) (:min-difficulty trigger)))
+         (invalid :advancement/trigger-not-met
+                  "Failure earns AP only at Difficulty 3+.")
+         (and (:min-threat-spent trigger)
+              (some? (:threat-spent cmd))
+              (< (:threat-spent cmd) (:min-threat-spent trigger)))
+         (invalid :advancement/trigger-not-met
+                  "Peril earns AP only when the GM spends 4+ Threat at once.")
+         :else
+         [:valid (put-character
+                  party
+                  (cond-> (update ch :advancement-points
+                                  (fn [p]
+                                    (+ (or p 0)
+                                       (:points trigger))))
+                    (:once-per-session? trigger)
+                    (assoc :impressed-group-this-session?
+                           true)))])))))
+
+(defn- new-session [party cmd]
+  (let [reset (fn [ch]
+                (assoc ch :impressed-group-this-session? false))]
+    (if (:char-id cmd)
+      (let [ch (get (:characters party) (:char-id cmd))]
+        (if ch
+          [:valid (put-character party (reset ch))]
+          (invalid :advancement/unknown-character
+                   "No such character for Advancement.")))
+      [:valid (assoc party
+                     :characters
+                     (into {}
+                           (map (fn [[id ch]] [id (reset ch)])
+                                (:characters party))))])))
+
+;; ---------- upgrade evaluation (eval-upgrade defmulti) ----------
+;; Each method validates caps/prerequisites/sacrifice and
+;; returns [:valid {:cost n :ch next-ch}] before any AP moves,
+;; so an invalid request never deducts points. mode is :spend
+;; or :retrain; Retraining halves the cost (rounded up) and
+;; demands a sacrifice.
+
+(defn- eval-dispatch [_dataset _ch cmd _mode] (:upgrade cmd))
+
+(defmulti eval-upgrade
+  "Section 3.4 upgrade evaluation, dispatch on :upgrade."
+  #'eval-dispatch)
+
+(defmethod eval-upgrade :default [_dataset _ch cmd _mode]
+  (invalid :advancement/unknown-upgrade
+           (str "Unknown upgrade: " (:upgrade cmd))))
+
+(defmethod eval-upgrade :drive [_dataset _ch _cmd _mode]
+  (invalid :advancement/drives-forbidden
+           "Drives cannot be bought with Advancement Points; use Drive Challenges and Recovery."))
+
+(defmethod eval-upgrade :skill [dataset ch cmd mode]
+  (let [skill (:skill cmd)
+        rating (get (:skills ch) skill)
+        sacrifice (:sacrifice-skill cmd)
+        sacrifice-rating (get (:skills ch) sacrifice)]
+    (cond
+      (not (contains? (set (rules/skill-ids dataset)) skill))
+      (invalid :advancement/unknown-skill
+               (str "Unknown skill: " skill))
+      (not (rules/skill-within-cap? rating))
+      (invalid :advancement/skill-at-max
+               "Skill rating is already at the maximum of 8.")
+      (>= rating 8)
+      (invalid :advancement/skill-at-max
+               "Skill rating is already at the maximum of 8.")
+      (contains? (set (:advanced-skills ch)) skill)
+      (invalid :advancement/skill-already-advanced
+               "Each Skill can be advanced only once.")
+      (and (= :retrain mode)
+           (or (nil? sacrifice)
+               (= sacrifice skill)
+               (not (integer? sacrifice-rating))
+               (<= sacrifice-rating 4)))
+      (invalid :advancement/invalid-sacrifice
+               "Retraining a Skill sacrifices 1 point from another Skill rated above 4.")
+      :else
+      ;; Asymmetry (ADR-008 4.4): the raised Skill consumes its
+      ;; once-per-Skill slot and escalates future costs; the
+      ;; sacrificed Skill keeps its own advance slot.
+      [:valid {:cost (cost-for mode (skill-cost ch))
+               :ch (cond-> (-> ch
+                               (assoc-in [:skills skill]
+                                         (inc rating))
+                               (update :prior-skill-advances
+                                       (fn [n] (inc (or n 0))))
+                               (update :advanced-skills
+                                       (fn [s]
+                                         (conj (set s) skill))))
+                     (= :retrain mode)
+                     (assoc-in [:skills sacrifice]
+                               (dec sacrifice-rating)))}])))
+
+(defn- focus-entry-of [cmd]
+  (or (:focus-entry cmd)
+      (let [f (:focus cmd)]
+        (cond
+          (map? f) f
+          (keyword? f) {:skill (:skill cmd) :label (name f)}
+          (string? f) {:skill (:skill cmd) :label f}
+          :else {:skill (:skill cmd) :label nil}))))
+
+(defn- focus-matches? [entry sacrifice]
+  (cond
+    (map? sacrifice) (= [(:skill entry) (:label entry)]
+                        [(:skill sacrifice) (:label sacrifice)])
+    (keyword? sacrifice) (= (:label entry) (name sacrifice))
+    (string? sacrifice) (= (:label entry) sacrifice)
+    :else false))
+
+(defn- remove-first [coll pred]
+  (loop [before [] after (seq coll)]
+    (cond
+      (nil? after) nil
+      (pred (first after))
+      (vec (concat before (rest after)))
+      :else (recur (conj before (first after))
+                   (next after)))))
+
+(defmethod eval-upgrade :focus [dataset ch cmd mode]
+  (let [entry (focus-entry-of cmd)
+        sacrifice (:sacrifice-focus cmd)
+        remaining (when (= :retrain mode)
+                    (remove-first (:focuses ch)
+                                  #(focus-matches? % sacrifice)))]
+    (cond
+      (not (rules/focus-entry-valid? dataset entry))
+      (invalid :advancement/invalid-focus
+               "A Focus needs a known Skill and a label.")
+      (not (rules/focus-eligible? ch (:skill entry)))
+      (invalid :advancement/skill-too-low
+               "A new Focus needs its Skill rated 6+.")
+      (some #(focus-matches? % entry) (:focuses ch))
+      (invalid :advancement/duplicate-focus
+               "That Focus is already known.")
+      (and (= :retrain mode) (nil? remaining))
+      (invalid :advancement/invalid-sacrifice
+               "Retraining a Focus sacrifices an existing Focus.")
+      :else
+      [:valid {:cost (cost-for mode (focus-cost ch))
+               :ch (assoc ch :focuses
+                          (conj (if (= :retrain mode)
+                                  remaining
+                                  (vec (:focuses ch)))
+                                entry))}])))
+
+(defn- talent-entry-of [cmd]
+  (let [t (:talent cmd)]
+    (cond
+      (map? t) t
+      (keyword? t) {:id t :param (:param cmd)}
+      :else {:id nil :param nil})))
+
+(defn- talent-matches? [entry sacrifice]
+  (cond
+    (map? sacrifice) (= (rules/talent-key entry)
+                        (rules/talent-key sacrifice))
+    (keyword? sacrifice) (= (:id entry) sacrifice)
+    :else false))
+
+(defmethod eval-upgrade :talent [dataset ch cmd mode]
+  (let [entry (talent-entry-of cmd)
+        sacrifice (:sacrifice-talent cmd)
+        remaining (when (= :retrain mode)
+                    (remove-first (:talents ch)
+                                  #(talent-matches? % sacrifice)))]
+    (cond
+      (nil? (rules/talent-def dataset (:id entry)))
+      (invalid :advancement/unknown-talent
+               (str "Unknown talent: " (:id entry)))
+      (not (rules/talent-param-valid? dataset ch entry))
+      (invalid :advancement/invalid-talent-param
+               "Talent parameter is not valid for this character.")
+      (not (rules/talent-allowed? dataset ch entry))
+      (invalid :advancement/duplicate-talent
+               "That Talent is already known.")
+      (and (= :retrain mode) (nil? remaining))
+      (invalid :advancement/invalid-sacrifice
+               "Retraining a Talent sacrifices an existing Talent.")
+      :else
+      [:valid {:cost (cost-for mode (talent-cost ch))
+               :ch (assoc ch :talents
+                          (conj (if (= :retrain mode)
+                                  remaining
+                                  (vec (:talents ch)))
+                                entry))}])))
+
+(defn- asset-idx-of [ch cmd]
+  (cond
+    (some? (:asset-idx cmd)) (:asset-idx cmd)
+    (some? (:asset-id cmd))
+    (loop [idx 0 assets (seq (:assets ch))]
+      (cond
+        (nil? assets) nil
+        (or (= (:id (first assets)) (:asset-id cmd))
+            (= (:label (first assets)) (:asset-id cmd)))
+        idx
+        :else (recur (inc idx) (next assets))))
+    :else nil))
+
+(defmethod eval-upgrade :asset-permanent [_dataset ch cmd mode]
+  (let [idx (asset-idx-of ch cmd)
+        asset (when (some? idx) (get (:assets ch) idx))]
+    (cond
+      (= :retrain mode)
+      (invalid :advancement/not-retrainable
+               "Making an Asset permanent cannot be retrained.")
+      (nil? asset)
+      (invalid :advancement/unknown-asset
+               "No such Asset.")
+      (:temporary? asset)
+      (invalid :advancement/temporary-asset
+               "A single-scene temporary Asset cannot be made permanent.")
+      (:permanent? asset)
+      (invalid :advancement/already-permanent
+               "That Asset is already permanent.")
+      :else
+      [:valid {:cost 3
+               :ch (assoc-in ch [:assets idx :permanent?] true)}])))
+
+(defmethod eval-upgrade :asset-quality [_dataset ch cmd mode]
+  (let [idx (asset-idx-of ch cmd)
+        asset (when (some? idx) (get (:assets ch) idx))
+        new-quality (inc (or (:quality asset) 0))]
+    (cond
+      (= :retrain mode)
+      (invalid :advancement/not-retrainable
+               "Asset Quality cannot be retrained.")
+      (nil? asset)
+      (invalid :advancement/unknown-asset
+               "No such Asset.")
+      (not (:permanent? asset))
+      (invalid :advancement/requires-permanent-asset
+               "Quality can only increase on a permanent Asset.")
+      :else
+      [:valid {:cost (* 2 new-quality)
+               :ch (assoc-in ch [:assets idx :quality]
+                             new-quality)}])))
+
+(defn- spend-ap
+  "Deduct cost from the evaluated character, or fail without
+   touching anything."
+  [party {:keys [cost ch]}]
+  (if (< (or (:advancement-points ch) 0) cost)
+    (invalid :advancement/insufficient-ap
+             "Not enough Advancement Points.")
+    [:valid (put-character
+             party
+             (update ch :advancement-points
+                     (fn [p] (- (or p 0) cost))))]))
+
+(defn- apply-advancement [dataset party cmd mode]
+  (kernel/result-bind
+   (require-complete-pc dataset party cmd)
+   (fn [ch]
+     (kernel/result-bind
+      (eval-upgrade dataset ch cmd mode)
+      (fn [evaluated] (spend-ap party evaluated))))))
+
+;; ---------- unified step (defmulti on :type) ----------
+
+(defn- step-dispatch [_dataset _party cmd] (:type cmd))
+
+(defmulti step
+  "ADR-008 unified contract over party state. Commands:
+   :advancement/earn, :advancement/new-session,
+   :advancement/spend, :advancement/retrain."
+  #'step-dispatch)
+
+(defmethod step :advancement/earn [dataset party cmd]
+  (earn dataset party cmd))
+
+(defmethod step :advancement/new-session [_dataset party cmd]
+  (new-session party cmd))
+
+(defmethod step :advancement/spend [dataset party cmd]
+  (apply-advancement dataset party cmd :spend))
+
+(defmethod step :advancement/retrain [dataset party cmd]
+  (apply-advancement dataset party cmd :retrain))
+
+(defmethod step :default [_dataset _party cmd]
+  (invalid :advancement/unknown-command
+           (str "Unknown advancement command: " (:type cmd))))

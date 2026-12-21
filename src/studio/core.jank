@@ -247,9 +247,11 @@
         :start (party-result!
                 (conflict/start-conflict
                  party {:type (:domain cmd)
-                        :zones {:guard #{:mid}
-                                :mid #{:guard :core}
-                                :core #{:mid}}
+                        :zones (conflict/zone-graph
+                                (:domain cmd)
+                                {:guard #{:mid}
+                                 :mid #{:guard :core}
+                                 :core #{:mid}})
                         :asset-zones {:asset-1 :guard
                                       :opposing-asset :mid}
                         :assets {:asset-1 {:owner :hero

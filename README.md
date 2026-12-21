@@ -16,10 +16,12 @@ archetype/faction entries are still **placeholders**.
 src/depthcrawl/schema.jank        dataset contract + validation
 src/depthcrawl/engine.jank        pure (step dataset state event)
 src/depthcrawl/kernel.jank    accumulating validation + LCG d20
-                                  + result-bind + graph primitives (ADR-005)
-src/depthcrawl/character.jank     facade/router over character/{creation,resolution,
-                                  pools,drives} (ADR-001/002/003/006)
-src/depthcrawl/conflict.jank      conflict zones, movement, attack sequence (ADR-004/005, 3.3)
+                                  + result-bind + GraphNode protocol
+                                  registry (ADR-005/007)
+src/depthcrawl/character.jank     facade/router over character/{rules,creation,
+                                  advancement,resolution,pools,drives}
+                                  (ADR-001/002/003/006/008)
+src/depthcrawl/conflict.jank      ConflictZones, movement, attack sequence (ADR-004/005/007, 3.3)
 src/depthcrawl/gen.jank           State[RNG,A] generator combinators
 src/depthcrawl/loader.jank       EDN dataset loader (read-eval off)
 src/depthcrawl/scenarios.jank     single-source scenario catalog (tests + CLI checks)
@@ -233,7 +235,8 @@ Unified command contract: every bounded context exposes
 `step(dataset, state, cmd) -> [:valid next-state] | [:invalid errors]`
 (engine, character, conflict). `kernel.jank` is the Shared Kernel
 (validation, LCG/State combinators, graph primitives; domain-agnostic).
-Character core is segregated into `character/creation`,
+Character core is segregated into `character/rules` (shared
+invariants leaf), `character/creation`, `character/advancement`,
 `character/resolution`, `character/pools`, `character/drives` behind
 the `character.jank` facade/router. Scenario checks are single-sourced
 in `depthcrawl.scenarios`, run by both tests and CLI `checks`.
@@ -253,5 +256,70 @@ closure control factories (`action-btn`, `input-fn`, `combo-fn`,
 pane; panes in `studio/panes.jank` are split at sub-slice
 boundaries and call `ui.*` directly -- no spec interpreter.
 Static copy lives in `studio/labels.jank` lookup maps. The scenario
-catalog currently holds 6 scenarios; migrating the remaining
-duplicated CLI/test assertions is outstanding.
+catalog currently holds 15 scenarios (including the five section 3.4
+advancement entries); migrating the remaining duplicated CLI/test
+assertions is outstanding.
+
+## Graph node types (ADR-007)
+
+Depthcrawl nodes, Pointcrawl POIs, and Conflict Zones are distinct
+GraphNode types -- `DepthNode` (`:id :tier :exits :hazard`, engine),
+`PointPOI` (`:id :label :routes :faction`, engine, hydrated from the
+dataset macro hubs/routes), `ConflictZone` (`:id :domain
+:adjacent-ids`, conflict) -- constructed only through
+`make-depth-node` / `make-point-poi` / `make-conflict-zone`
+(`conflict/zone-graph` hydrates an adjacency spec) and traversed
+uniformly via `kernel/node-id`, `kernel/neighbors`,
+`kernel/adjacent?`, `kernel/valid-path?`, `kernel/move-token` over
+`{id node}` maps. Generated crawl nodes are DepthNodes whose `:exits`
+carry parent and map links; seeding a conflict builds ConflictZones
+from them. There is no plain-map fallback: dispatch on an
+unconstructed map throws, `start-conflict` rejects plain-map or
+raw-adjacency zones, and dissoc'ing a declared field fails loudly
+(update via `assoc`); auxiliary keys assoc/dissoc freely.
+
+**Runtime verdict:** the pinned jank (cljn-cosmo 0.3.2) resolves
+neither `defprotocol` nor `defrecord` (verified in CI on a probe
+branch: `analyze/unresolved-symbol` for both), so the protocol is a
+kernel registry: factories tag nodes in metadata
+(`{:graph-node/type ...}`), each owning namespace registers its
+type(s) at load (the `extend-protocol`/`extend-type` analogue), and
+dispatch throws on untagged maps. Metadata does not print, so EDN
+party save/load yields plain maps that `normalize-party` re-hydrates
+into ConflictZones through the registered factory (legacy
+adjacency-set zones hydrate too). Known delta from real records:
+`=` ignores metadata, so a node equals a plain map with the same
+entries -- `kernel/graph-node?` and dispatch are the type test. When
+jank gains records/protocols, the factories and registrations are
+the only seams to swap.
+
+## Advancement and retraining (ADR-008, section 3.4)
+
+`character/advancement.jank` owns post-creation progression behind
+the unified `step` contract (`:advancement/earn`,
+`:advancement/new-session`, `:advancement/spend`,
+`:advancement/retrain`, routed by the character facade), with
+`defmulti` dispatch on command and on `:upgrade`. Shared invariants
+(dataset accessors, entry validity, the creation-complete gate) live
+in the `character/rules.jank` leaf beneath both creation and
+advancement. Only creation-complete characters (`:complete`, or
+`:play-ready` for Planned) earn or spend AP; `:draft`/`:in-play`
+are locked out. Earn triggers: Pain +1, Failure +1 (Difficulty 3+),
+Peril +1 (GM spends 4+ Threat at once), Ambition minor +1 / major
++3, Impressing the Group +1 once per session (reset by
+`:advancement/new-session`). Spend formulas: Skill `10 + prior
+advances` (max 8, once per Skill), Focus `1 x focus count` (Skill
+6+), Talent `3 x talent count` (duplicate rule respects dataset
+`:allow-duplicates?`), Asset permanent 3 (not temporary), Asset
+Quality `2 x new Quality` (permanent Assets only). Retraining
+costs half, rounded up, plus a sacrifice (Skill point above 4,
+Focus, or Talent); Assets are not retrainable. Skill retraining is
+asymmetric: the raised Skill consumes its once-per-Skill slot and
+escalates future costs, the sacrificed Skill keeps its slot.
+Drives can never be bought with AP. Projections precompute `:ap`,
+`:next-skill-cost`, `:next-focus-cost`, `:next-talent-cost`,
+`:retrain-talent-cost`, and `:can-impress-group?` on the character
+sheet slice; the studio advancement pane emits earn/spend commands
+from that slice (retraining stays command/scenario-driven pending a
+sacrifice picker). Aggregate invariants assert AP >= 0, skills
+4..8, and advanced count <= prior advances after every scenario.

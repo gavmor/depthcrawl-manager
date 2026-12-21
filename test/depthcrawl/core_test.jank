@@ -277,7 +277,9 @@
         det (fn [p] (:determination (active p)))
         spend (fn [p spec]
                 (character/spend-determination dataset p spec))
-        zones {:guard #{:mid} :mid #{:guard :core} :core #{:mid}}
+        zones (conflict/zone-graph
+               :dueling
+               {:guard #{:mid} :mid #{:guard :core} :core #{:mid}})
         dueling (second (conflict/start-conflict
                          (assoc-in finalized [:pools :momentum] 2)
                          {:type :dueling :zones zones
@@ -285,7 +287,7 @@
                                         :enemy-shield :mid}}))]
     [;; --- ADR-005 graph primitives, direct ---
      (check "adr005 neighbors/adjacent" [#{:mid} true false]
-            [(kernel/neighbors zones :guard)
+            [(kernel/neighbors (get zones :guard))
              (kernel/adjacent? zones :mid :core)
              (kernel/adjacent? zones :guard :core)])
      (check "adr005 valid-path multi-step" [true false true]
@@ -668,10 +670,12 @@
                             (conflict/start-conflict
                              finalized
                              {:type :intrigue
-                              :zones {:salon #{:courtier}
-                                      :courtier #{:salon :hall}
-                                      :hall #{:courtier :vault}
-                                      :vault #{:hall}}
+                              :zones (conflict/zone-graph
+                                      :intrigue
+                                      {:salon #{:courtier}
+                                       :courtier #{:salon :hall}
+                                       :hall #{:courtier :vault}
+                                       :vault #{:hall}})
                               :asset-zones {:rumor :salon
                                             :rival :courtier}}))
                   moved (second
@@ -796,9 +800,11 @@
                            (conflict/start-conflict
                             party
                             {:type :skirmish
-                             :zones {:guard #{:mid}
-                                     :mid #{:guard :core}
-                                     :core #{:mid}}
+                             :zones (conflict/zone-graph
+                                     :skirmish
+                                     {:guard #{:mid}
+                                      :mid #{:guard :core}
+                                      :core #{:mid}})
                              :asset-zones {:blade :guard
                                            :shield :mid}
                              :assets {:blade {:owner :hero
@@ -842,9 +848,11 @@
                            (conflict/start-conflict
                             party
                             {:type :skirmish
-                             :zones {:guard #{:mid}
-                                     :mid #{:guard :core}
-                                     :core #{:mid}}
+                             :zones (conflict/zone-graph
+                                     :skirmish
+                                     {:guard #{:mid}
+                                      :mid #{:guard :core}
+                                      :core #{:mid}})
                              :asset-zones {:blade :guard}
                              :assets {:blade {:owner :hero
                                               :quality 1}}
@@ -881,9 +889,11 @@
                            (conflict/start-conflict
                             party
                             {:type :skirmish
-                             :zones {:guard #{:mid}
-                                     :mid #{:guard :core}
-                                     :core #{:mid}}
+                             :zones (conflict/zone-graph
+                                     :skirmish
+                                     {:guard #{:mid}
+                                      :mid #{:guard :core}
+                                      :core #{:mid}})
                              :asset-zones {:blade :guard}
                              :assets {:blade {:owner :hero
                                               :quality 1}}
@@ -929,7 +939,8 @@
                            (conflict/start-conflict
                             (character/new-party)
                             {:type :intrigue
-                             :zones {:a #{:b} :b #{:a}}
+                             :zones (conflict/zone-graph
+                                     :intrigue {:a #{:b} :b #{:a}})
                              :asset-zones {}
                              :combatants
                              {:foe {:side :enemy :tier :notable
@@ -1266,6 +1277,273 @@
                       s2 (step! abs s1 {:type :lead/uncover :source :detail})]
                   [(:progress s1) (:progress s2) (some? (:active-lead s2))]))]]
 
+(defn adr78-checks [dataset]
+  (let [depth-node (engine/make-depth-node
+                    {:id :a :tier 1 :exits #{:b} :hazard nil})
+        poi (engine/make-point-poi
+             {:id :hub :label "Hub" :routes #{:a}
+              :faction :arrakis})
+        zone (conflict/make-conflict-zone
+              {:id :mid :domain :skirmish
+               :adjacent-ids #{:guard :core}})
+        throws-code (fn [f]
+                      (try (f) :no-throw
+                           (catch cpp/jank.runtime.object_ref e
+                             (:code (ex-data e)))))
+        ev (fn [p e] (party-event dataset p e))
+        finalized (ev (planned-party dataset)
+                      {:type :char/finalize})
+        ;; complete PC with AP for direct advancement guards
+        rich (update finalized :characters
+                     (fn [cs]
+                       (into {}
+                             (map (fn [[id ch]]
+                                    [id (assoc ch
+                                               :status :complete
+                                               :advancement-points 30)])
+                                  cs))))
+        ap (fn [p] (:advancement-points (active p)))
+        code (fn [p] (:code (second (:last-result p))))]
+    [;; --- ADR-007 uniform protocol dispatch ---
+     (check "adr007 uniform node-id/neighbors"
+            [[:a :hub :mid] [#{:b} #{:a} #{:guard :core}]]
+            [[(kernel/node-id depth-node)
+              (kernel/node-id poi)
+              (kernel/node-id zone)]
+             [(kernel/neighbors depth-node)
+              (kernel/neighbors poi)
+              (kernel/neighbors zone)]])
+     (check "adr007 valid-path/move-token all graph types"
+            [true true true :valid]
+            [(kernel/valid-path?
+              {:a depth-node
+               :b (engine/make-depth-node
+                   {:id :b :tier 1 :exits #{:a}})}
+              :a [:b])
+             (kernel/valid-path?
+              {:hub poi
+               :a (engine/make-point-poi
+                   {:id :a :label "A" :routes #{:hub}})}
+              :hub [:a])
+             (kernel/valid-path?
+              (conflict/zone-graph
+               :skirmish
+               {:guard #{:mid} :mid #{:guard :core}
+                :core #{:mid}})
+              :guard [:mid :core])
+             (first (kernel/move-token
+                     {:hub poi
+                      :a (engine/make-point-poi
+                          {:id :a :label "A"
+                           :routes #{:hub}})}
+                     {:token :hub} :token [:a]))])
+     (check "adr007 strict no plain-map fallback"
+            [:graph/unsupported-node :graph/unsupported-node
+             false :conflict/invalid-zones
+             :conflict/invalid-zones]
+            [(throws-code
+              #(kernel/neighbors {:id :guard
+                                  :adjacent-ids #{:mid}}))
+             (throws-code
+              #(kernel/node-id {:id :a :exits #{:b}}))
+             (kernel/graph-node? {:id :a :exits #{:b}})
+             (:code (second (conflict/start-conflict
+                             finalized
+                             {:type :skirmish
+                              :zones {:guard {:id :guard
+                                              :adjacent-ids
+                                              #{:mid}}}
+                              :asset-zones {}})))
+             (:code (second (conflict/start-conflict
+                             finalized
+                             {:type :skirmish
+                              :zones {:guard #{:mid}}
+                              :asset-zones {}})))])
+     (check "adr007 assoc/dissoc auxiliary preservation"
+            [true #{:b} true #{:b} :graph/missing-field]
+            (let [aux (assoc depth-node :note "surveyed")]
+              [(kernel/graph-node? aux)
+               (kernel/neighbors aux)
+               (kernel/graph-node? (dissoc aux :note))
+               (kernel/neighbors (dissoc aux :note))
+               (throws-code
+                #(kernel/neighbors (dissoc depth-node
+                                           :exits)))]))
+     (check "adr007 factory equality"
+            [true true true]
+            [(= depth-node
+                (engine/make-depth-node
+                 {:id :a :tier 1 :exits [:b] :hazard nil}))
+             (= poi
+                (engine/make-point-poi
+                 {:id :hub :label "Hub" :routes [:a]
+                  :faction :arrakis}))
+             (= zone
+                (conflict/make-conflict-zone
+                 {:id :mid :domain :skirmish
+                  :adjacent-ids [:guard :core]}))])
+     (check "adr007 generated nodes are DepthNodes with exits"
+            [true 0 #{2} #{1}]
+            (let [s1 (act dataset (engine/initial-state dataset)
+                          :entrance quiet)
+                  s2 (act dataset s1 :go-deeper quiet)
+                  n1 (get (:nodes s2) 1)
+                  n2 (get (:nodes s2) 2)]
+              [(and (engine/depth-node? n1)
+                    (engine/depth-node? n2))
+               (:tier n1)
+               (kernel/neighbors n1)
+               (kernel/neighbors n2)]))
+     (check "adr007 point-pois hydrated from dataset"
+            [true true]
+            (let [pois (engine/point-pois dataset)
+                  some-poi (first (vals pois))]
+              [(and (seq pois)
+                    (every? engine/point-poi? (vals pois)))
+               (every? (fn [[id poi]]
+                         (every? (fn [route]
+                                   (contains?
+                                    (kernel/neighbors
+                                     (get pois route))
+                                    id))
+                                 (kernel/neighbors poi)))
+                       pois)]))
+     (check "adr007 EDN save/load hydrates conflict zones"
+            [true #{:mid} true]
+            (let [started (second
+                           (conflict/start-conflict
+                            finalized
+                            {:type :skirmish
+                             :zones (conflict/zone-graph
+                                     :skirmish
+                                     {:guard #{:mid}
+                                      :mid #{:guard}})
+                             :asset-zones {:blade :guard}}))
+                  loaded (character/normalize-party
+                          (loader/read-edn
+                           (character/party->edn started)))
+                  zones (get-in loaded [:conflict :zones])
+                  legacy (character/normalize-party
+                          (assoc-in started
+                                    [:conflict :zones]
+                                    {:guard #{:mid}
+                                     :mid #{:guard}}))]
+              [(every? conflict/conflict-zone? (vals zones))
+               (kernel/neighbors (get zones :guard))
+               (every? conflict/conflict-zone?
+                       (vals (get-in legacy
+                                     [:conflict :zones])))]))
+     ;; --- ADR-008 gates and guards (scenarios cover formulas) ---
+     (check "adr008 complete-only gate"
+            [:advancement/not-complete :valid 1]
+            (let [draft (ev (character/new-party)
+                            {:type :party/new :mode :planned})
+                  blocked (ev draft {:type :advancement/earn
+                                     :trigger :pain})
+                  earned (ev finalized
+                             {:type :advancement/earn
+                              :trigger :pain})]
+              [(code blocked)
+               (first (:last-result earned))
+               (ap earned)]))
+     (check "adr008 earn trigger guards"
+            [:advancement/trigger-not-met
+             :advancement/trigger-not-met
+             :advancement/unknown-trigger]
+            [(code (ev rich {:type :advancement/earn
+                             :trigger :failure :difficulty 2}))
+             (code (ev rich {:type :advancement/earn
+                             :trigger :peril
+                             :threat-spent 3}))
+             (code (ev rich {:type :advancement/earn
+                             :trigger :luck}))])
+     (check "adr008 spend guards"
+            [:advancement/skill-at-max
+             :advancement/skill-too-low
+             :advancement/duplicate-focus
+             :advancement/duplicate-talent
+             :advancement/insufficient-ap
+             :advancement/unknown-upgrade
+             :advancement/unknown-command]
+            [(code (ev rich {:type :advancement/spend
+                             :upgrade :skill :skill :battle}))
+             (code (ev rich {:type :advancement/spend
+                             :upgrade :focus :skill :move
+                             :focus "Sneaking"}))
+             (code (ev rich {:type :advancement/spend
+                             :upgrade :focus :skill :battle
+                             :focus "Duelling"}))
+             (code (ev rich {:type :advancement/spend
+                             :upgrade :talent
+                             :talent {:id :bold
+                                      :param :battle}}))
+             (code (ev (assoc-in rich
+                                 [:characters
+                                  (:active-id rich)
+                                  :advancement-points] 2)
+                       {:type :advancement/spend
+                        :upgrade :skill
+                        :skill :communicate}))
+             (code (ev rich {:type :advancement/spend
+                             :upgrade :starship}))
+             (code (ev rich {:type :advancement/bogus}))])
+     (check "adr008 asset guards + not-retrainable"
+            [:advancement/temporary-asset
+             :advancement/requires-permanent-asset
+             :advancement/not-retrainable
+             :advancement/not-retrainable]
+            (let [with-assets
+                  (assoc-in rich
+                            [:characters (:active-id rich)
+                             :assets]
+                            [{:label "Temp" :tangible? true
+                              :quality 0 :permanent? false
+                              :temporary? true}
+                             {:label "Loaned" :tangible? true
+                              :quality 0 :permanent? false
+                              :temporary? false}])]
+              [(code (ev with-assets
+                         {:type :advancement/spend
+                          :upgrade :asset-permanent
+                          :asset-idx 0}))
+               (code (ev with-assets
+                         {:type :advancement/spend
+                          :upgrade :asset-quality
+                          :asset-idx 1}))
+               (code (ev with-assets
+                         {:type :advancement/retrain
+                          :upgrade :asset-permanent
+                          :asset-idx 1}))
+               (code (ev with-assets
+                         {:type :advancement/retrain
+                          :upgrade :asset-quality
+                          :asset-idx 1}))]))
+     (check "adr008 retrain focus half rounded up + sacrifice"
+            [28 4 false true]
+            (let [retrained
+                  (ev rich {:type :advancement/retrain
+                            :upgrade :focus :skill :battle
+                            :focus "Marksmanship"
+                            :sacrifice-focus "Duelling"})
+                  ch (active retrained)]
+              [;; focus cost 4, retrain ceil(4/2)=2; 30-2
+               (ap retrained)
+               (count (:focuses ch))
+               (boolean (some #(= "Duelling" (:label %))
+                              (:focuses ch)))
+               (boolean (some #(= "Marksmanship" (:label %))
+                              (:focuses ch)))]))
+     (check "adr008 invariants + projections after spend"
+            [true 20 11]
+            (let [spent (ev rich {:type :advancement/spend
+                                  :upgrade :skill
+                                  :skill :communicate})
+                  sheet (projections/character-sheet
+                         dataset spent)]
+              [(projections/invariants-hold? spent)
+               (:ap sheet)
+               (:next-skill-cost sheet)]))]))
+
 (defn label-projection-checks [dataset]
   (let [session (engine/initial-state dataset)
         party (party-event dataset (character/new-party)
@@ -1290,9 +1568,11 @@
              (string? (get-in view [:character :active
                                      :status-line]))])]))
 
-    (let [all (into (into (into (into results (character-checks dataset))
-                          (label-projection-checks dataset))
-                          (adr345-checks dataset))
+    (let [all (into (into (into (into (into results
+                                            (character-checks dataset))
+                                      (label-projection-checks dataset))
+                                (adr345-checks dataset))
+                          (adr78-checks dataset))
                     (map (fn [[n ok]] (check n true ok))
                          (scenarios/run-all dataset)))]
       (println (if (every? true? all) "ALL PASS" "FAILURES"))

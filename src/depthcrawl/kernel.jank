@@ -1,7 +1,7 @@
 (ns depthcrawl.kernel
   "Bottom layer (ADR-001): generic pure validation combinators,
-   clamp, and the deterministic LCG d20 draw. No domain knowledge,
-   no side effects. Accumulating validation: every predicate is
+   clamp, the deterministic LCG d20 draw, and the GraphNode
+   protocol registry (ADR-007). No domain knowledge. Accumulating validation: every predicate is
    evaluated and all errors are collected, never fail-fast.")
 
 (defn clamp [n lo hi]
@@ -119,40 +119,122 @@
   [pred err]
   (fn [x] (if (pred x) [:valid x] [:invalid err])))
 
-;; ---------- graph & token primitives (ADR-005) ----------
-;; One adjacency mechanism for Depthcrawl/Pointcrawl nodes and
-;; Conflict Zones alike: adj-map {node-id #{neighbor-ids}},
-;; token-map {token-id node-id}. Callers above this layer use only
-;; these four functions; representation changes stay here.
+;; ---------- GraphNode protocol & token primitives (ADR-007) ----------
+;; ADR-007 specifies defprotocol GraphNode + defrecord types with
+;; external extend-protocol/extend-type and no plain-map fallback.
+;; The pinned jank (cljn-cosmo 0.3.2) does not resolve defprotocol
+;; or defrecord (verified in CI, probe branch
+;; probe/adr007-protocol-support: analyze/unresolved-symbol), so
+;; this is the honest fallback with the same dispatch contract:
+;;   - a node is a map tagged in metadata {:graph-node/type <tag>}
+;;     by its owning module's factory (make-depth-node etc.);
+;;   - each owning namespace registers its type(s) here at load,
+;;     the extend-protocol/extend-type analogue;
+;;   - node-id/neighbors dispatch on the tag and throw on a plain
+;;     map -- there is deliberately no map fallback;
+;;   - assoc/dissoc of auxiliary keys preserves metadata (and so
+;;     dispatch), while dissoc of a declared field is caught by
+;;     the registered impl's field check, mirroring record dissoc
+;;     degeneration;
+;;   - metadata does not print, so EDN save/load yields plain maps
+;;     that hydration (hydrate-node, via the registered factory)
+;;     re-tags at the load boundary.
+;; Known delta from real records: = ignores metadata, so a node
+;; equals a plain map with the same entries; graph-node? and
+;; dispatch are the type test. When jank gains defrecord/
+;; defprotocol, factories + registrations are the only seams to
+;; swap.
+
+(defonce ^:private graph-node-registry (atom {}))
+
+(defn register-graph-node!
+  "extend-protocol/extend-type analogue: owning namespace
+   registers {:node-id f :neighbors f :hydrate f} for type-tag.
+   :hydrate rebuilds a tagged node from a plain EDN map."
+  [type-tag impl]
+  (swap! graph-node-registry assoc type-tag impl)
+  type-tag)
+
+(defn tag-graph-node
+  "Attach the GraphNode type tag (factory use only)."
+  [type-tag node]
+  (with-meta node {:graph-node/type type-tag}))
+
+(defn graph-node-type [node]
+  (:graph-node/type (meta node)))
+
+(defn graph-node?
+  "True if node carries a registered GraphNode type tag."
+  [node]
+  (contains? @graph-node-registry (graph-node-type node)))
+
+(defn- graph-impl [node]
+  (or (get @graph-node-registry (graph-node-type node))
+      (throw (ex-info
+              "GraphNode dispatch: unsupported node (plain maps have no fallback; construct via make-depth-node/make-point-poi/make-conflict-zone)"
+              {:code :graph/unsupported-node :node node}))))
+
+(defn node-id
+  "GraphNode protocol: the unique id of this node."
+  [node]
+  ((:node-id (graph-impl node)) node))
 
 (defn neighbors
-  "Set of adjacent node ids for node-id in adj-map."
-  [adj-map node-id]
-  (get adj-map node-id #{}))
+  "GraphNode protocol: set of adjacent node ids."
+  [node]
+  ((:neighbors (graph-impl node)) node))
+
+(defn declared-field
+  "Registered-impl helper: read a declared record field, failing
+   loudly if it was dissoc'd away (record degeneration guard)."
+  [node field]
+  (if (contains? node field)
+    (get node field)
+    (throw (ex-info (str "GraphNode declared field missing: " field
+                         " (update via assoc, never dissoc)")
+                    {:code :graph/missing-field :field field
+                     :node node}))))
+
+(defn hydrate-node
+  "Rebuild a tagged node of type-tag from a plain map (EDN load
+   boundary) via the registered factory. Throws if unregistered."
+  [type-tag plain]
+  (let [impl (get @graph-node-registry type-tag)]
+    (if (and impl (:hydrate impl))
+      ((:hydrate impl) plain)
+      (throw (ex-info (str "No GraphNode factory registered for "
+                           type-tag)
+                      {:code :graph/unregistered-type
+                       :type type-tag})))))
 
 (defn adjacent?
-  "True if to-id is directly reachable from from-id in adj-map."
-  [adj-map from-id to-id]
-  (contains? (neighbors adj-map from-id) to-id))
+  "True if to-id is directly reachable from from-id in node-map
+   {id GraphNode}. A missing from-id is not adjacent; a present
+   plain map fails dispatch loudly."
+  [node-map from-id to-id]
+  (let [node (get node-map from-id)]
+    (and (some? node)
+         (contains? (neighbors node) to-id))))
 
 (defn valid-path?
   "True if stepping from start-id through every node in path
-   follows edges in adj-map. Empty path is trivially valid here;
-   move-token rejects it as a movement."
-  [adj-map start-id path]
+   follows edges in node-map {id GraphNode}. Empty path is
+   trivially valid here; move-token rejects it as a movement."
+  [node-map start-id path]
   (loop [cur start-id rem path]
     (if (empty? rem)
       true
       (let [nxt (first rem)]
-        (if (adjacent? adj-map cur nxt)
+        (if (adjacent? node-map cur nxt)
           (recur nxt (rest rem))
           false)))))
 
 (defn move-token
-  "Move token-id in token-map along path if valid under adj-map.
-   [:valid next-token-map] / [:invalid {:code :msg}]. Pure check:
-   an illegal path consumes nothing in the caller."
-  [adj-map token-map token-id path]
+  "Move token-id in token-map along path if valid under node-map
+   {id GraphNode}. [:valid next-token-map] / [:invalid {:code
+   :msg}]. Pure check: an illegal path consumes nothing in the
+   caller."
+  [node-map token-map token-id path]
   (let [cur (get token-map token-id)]
     (cond
       (nil? cur)
@@ -161,7 +243,7 @@
       (empty? path)
       [:invalid {:code :graph/empty-path
                  :msg "Movement path cannot be empty."}]
-      (not (valid-path? adj-map cur path))
+      (not (valid-path? node-map cur path))
       [:invalid {:code :graph/not-adjacent
                  :msg "Target nodes must be adjacent."}]
       :else

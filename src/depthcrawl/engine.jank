@@ -3,7 +3,9 @@
 
    Story 2 expedition state:
    {:world :depth :progress :current-node-id
-    :nodes {id {:id :depth :location :detail :event}}
+    :nodes {id DepthNode}  ; ADR-007 GraphNode, declared
+                            ; :id :tier :exits :hazard plus
+                            ; :depth :location :detail :event
     :last-turn {...}}
    Node table values are resolve-roll results (dice/raw/bonus/key/entry).
 
@@ -49,7 +51,84 @@
 
    ADR-005 handoff: engine may seed a Conflict (depthcrawl.conflict)
    from a crawl location; conflict never depends on engine."
-  (:require [depthcrawl.conflict :as conflict]))
+  (:require [depthcrawl.kernel :as kernel]
+            [depthcrawl.conflict :as conflict]))
+
+;; ---------- GraphNode types: DepthNode / PointPOI (ADR-007) ----------
+;; defrecord is unavailable in pinned jank (see kernel.jank);
+;; factories tag maps {:graph-node/type ...} and this namespace
+;; registers both types with the kernel protocol registry --
+;; the extend-protocol analogue. Declared fields mirror the ADR
+;; records; generated crawl nodes carry their extra fields
+;; (:depth :location :detail :event ...) as auxiliary entries,
+;; preserved by assoc/dissoc like record extmap entries.
+
+(defn make-depth-node
+  "DepthNode factory: {:id :tier :exits :hazard} + auxiliary
+   entries preserved. :exits coerced to a set."
+  [spec]
+  (kernel/tag-graph-node
+   :depth-node
+   (assoc spec
+          :tier (:tier spec)
+          :exits (set (:exits spec))
+          :hazard (:hazard spec))))
+
+(defn make-point-poi
+  "PointPOI factory: {:id :label :routes :faction} + auxiliary
+   entries preserved. :routes coerced to a set."
+  [spec]
+  (kernel/tag-graph-node
+   :point-poi
+   (assoc spec
+          :label (:label spec)
+          :routes (set (:routes spec))
+          :faction (:faction spec))))
+
+(kernel/register-graph-node!
+ :depth-node
+ {:node-id (fn [n] (kernel/declared-field n :id))
+  :neighbors (fn [n] (kernel/declared-field n :exits))
+  :hydrate make-depth-node})
+
+(kernel/register-graph-node!
+ :point-poi
+ {:node-id (fn [n] (kernel/declared-field n :id))
+  :neighbors (fn [n] (kernel/declared-field n :routes))
+  :hydrate make-point-poi})
+
+(defn depth-node? [node]
+  (= :depth-node (kernel/graph-node-type node)))
+
+(defn point-poi? [node]
+  (= :point-poi (kernel/graph-node-type node)))
+
+(defn point-pois
+  "Pointcrawl graph {hub-id PointPOI} derived from the dataset
+   macro hubs/routes: each hub is a POI, routes are the macro
+   route endpoints. Dataset data stays plain EDN; POIs are
+   constructed (hydrated) here at the boundary."
+  [dataset]
+  (let [hubs (get-in dataset [:macro :hubs])
+        routes (get-in dataset [:macro :routes])]
+    (into {}
+          (map (fn [[hub-id hub]]
+                 [hub-id
+                  (make-point-poi
+                   {:id hub-id
+                    :label (:label hub)
+                    :faction (:world-id hub)
+                    :routes (reduce
+                             (fn [acc route]
+                               (if (contains? (:endpoints route)
+                                              hub-id)
+                                 (into acc
+                                       (disj (:endpoints route)
+                                             hub-id))
+                                 acc))
+                             #{}
+                             routes)})])
+               hubs))))
 
 (defn initial-state [dataset]
   {:world (first (:world-order dataset))
@@ -143,7 +222,16 @@
 (defn- generate [dataset state action depth dice & [opts]]
   (let [depth (cap-depth dataset depth)
         id (:next-node-id state)
-        node {:id id :depth depth :expedition-id (:expedition-seq state)
+        enc (encounter dataset state depth 6 dice)
+        node (make-depth-node
+              {:id id :depth depth :tier depth
+               :exits (if (and (:current-node-id state)
+                               (not (:unconnected? opts)))
+                        #{(:current-node-id state)}
+                        #{})
+               :hazard (when (:encounter-triggered? enc)
+                         (get-in enc [:encounter :entry :title]))
+               :expedition-id (:expedition-seq state)
               :domain (or (:domain opts) (:domain state))
               :subnetwork? (boolean (:subnetwork? opts))
               :parent-id (if (:unconnected? opts) nil
@@ -155,7 +243,7 @@
                                     depth (:det dice))
               :event (resolve-roll dataset (:world state) :events
                                    depth (:evt dice)
-                                   (:evt-follow-ups dice))}]
+                                   (:evt-follow-ups dice))})]
     (-> state
         (assoc :depth depth :current-node-id id
                :domain (or (:domain opts) (:domain state))
@@ -166,8 +254,18 @@
                                   :domain (or (:domain opts) (:domain state))
               :subnetwork? (boolean (:subnetwork? opts))}
                                  (:turn-extra opts)
-                                 (encounter dataset state depth 6 dice)))
+                                 enc))
         (update :nodes assoc id node)
+        (update :nodes
+                (fn [nodes]
+                  (let [parent-id (:parent-id node)]
+                    (if (and parent-id (get nodes parent-id))
+                      (update nodes parent-id
+                              (fn [parent]
+                                (update parent :exits
+                                        (fn [exits]
+                                          (conj (set exits) id)))))
+                      nodes))))
         (update :node-order conj id)
         (update :progress (fn [p] (max 0 (+ p (get opts :progress-delta 0)))))
         (#(maybe-builder % (get (:nodes %) id))))))
@@ -237,39 +335,36 @@
 ;; ---------- conflict seeding (ADR-005 handoff) ----------
 
 (defn node-adjacency
-  "Zone adjacency map {node-id #{neighbor-ids}} derived from the
-   crawl graph: parent links plus explicit map links. Same shape
-   conflict zones use, via the shared graph primitives."
+  "Derived adjacency view {node-id #{neighbor-ids}} of the crawl
+   graph, read through the GraphNode protocol (DepthNode :exits
+   already carry parent links and explicit map links)."
   [state]
-  (let [parent-edges (keep (fn [[id node]]
-                             (when (:parent-id node)
-                               [id (:parent-id node)]))
-                           (:nodes state))
-        link-edges (map vec
-                        (get-in state [:worlds-state (:world state)
-                                       :links] #{}))
-        add-edge (fn [adj [a b]]
-                   (-> adj
-                       (update a (fn [ns] (conj (or ns #{}) b)))
-                       (update b (fn [ns] (conj (or ns #{}) a)))))]
-    (reduce add-edge
-            (into {} (map (fn [id] [id #{}]) (keys (:nodes state))))
-            (concat parent-edges link-edges))))
+  (into {}
+        (map (fn [[id node]] [id (kernel/neighbors node)])
+             (:nodes state))))
 
 (defn seed-conflict
-  "Seed a Conflict from the current crawl location: zones are the
-   visited-node graph, the party token starts at the current
-   node. spec may override :conflict-type (default :skirmish;
-   not :type, which is the step event's own tag), :zones, and
-   :asset-zones. [:valid state] / [:invalid err] from
-   conflict/start-conflict."
+  "Seed a Conflict from the current crawl location: zones are
+   ConflictZones built from the visited DepthNodes, the party
+   token starts at the current node. spec may override
+   :conflict-type (default :skirmish; not :type, which is the
+   step event's own tag), :zones, and :asset-zones.
+   [:valid state] / [:invalid err] from conflict/start-conflict."
   [state spec]
-  (conflict/start-conflict
-   state
-   {:type (or (:conflict-type spec) :skirmish)
-    :zones (or (:zones spec) (node-adjacency state))
-    :asset-zones (or (:asset-zones spec)
-                     {:party (:current-node-id state)})}))
+  (let [type (or (:conflict-type spec) :skirmish)]
+    (conflict/start-conflict
+     state
+     {:type type
+      :zones (or (:zones spec)
+                 (into {}
+                       (map (fn [[id node]]
+                              [id (conflict/make-conflict-zone
+                                   {:id id :domain type
+                                    :adjacent-ids
+                                    (kernel/neighbors node)})])
+                            (:nodes state))))
+      :asset-zones (or (:asset-zones spec)
+                       {:party (:current-node-id state)})})))
 
 (defn step* [dataset state event]
   (case (:type event)
@@ -445,7 +540,14 @@
     :map/link-nodes
     (if (and (get (:nodes state) (:node-a event)) (get (:nodes state) (:node-b event))
              (not= (:node-a event) (:node-b event)))
-      (update-in state [:worlds-state (:world state) :links] (fnil conj #{}) #{(:node-a event) (:node-b event)})
+      (-> state
+          (update-in [:worlds-state (:world state) :links]
+                     (fnil conj #{})
+                     #{(:node-a event) (:node-b event)})
+          (update-in [:nodes (:node-a event) :exits]
+                     (fn [exits] (conj (set exits) (:node-b event))))
+          (update-in [:nodes (:node-b event) :exits]
+                     (fn [exits] (conj (set exits) (:node-a event)))))
       state)
     :conflict/seed
     (let [result (seed-conflict state event)]
