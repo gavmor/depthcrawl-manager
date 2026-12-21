@@ -6,7 +6,7 @@
             [depthcrawl.loader :as loader]
             [depthcrawl.character :as character]
             [depthcrawl.conflict :as conflict]
-            [depthcrawl.kernel :as validation]
+            [depthcrawl.kernel :as kernel]
             [studio.components :as components])
   (:include "plot_bridge.hpp")
   (:include "fs_bridge.hpp")

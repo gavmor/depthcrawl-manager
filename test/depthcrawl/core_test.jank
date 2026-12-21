@@ -3,7 +3,7 @@
             [depthcrawl.engine :as engine]
             [depthcrawl.loader :as loader]
             [depthcrawl.character :as character]
-            [depthcrawl.kernel :as validation]
+            [depthcrawl.kernel :as kernel]
             [depthcrawl.conflict :as conflict]
             [depthcrawl.gen :as gen]
             [depthcrawl.scenarios :as scenarios]))

@@ -4,7 +4,7 @@
             [depthcrawl.loader :as loader]
             [depthcrawl.character :as character]
             [depthcrawl.conflict :as conflict]
-            [depthcrawl.kernel :as validation]
+            [depthcrawl.kernel :as kernel]
             [depthcrawl.scenarios :as scenarios]))
 
 (defn- usage []
