@@ -272,7 +272,7 @@
           (same-line)
           (when (button "Resolve check: failure (Depth +1)")
             (dispatch! {:type :pivot/resolve-check :outcome :failure
-                        :skill :understand :dice (roll-dice!)})))
+                        :skill :understand :dice (roll-dice!)}))))
       (separator)
       (text "Entry point")
       (doseq [ent (get-in dataset [:worlds (:world session) :entrances])]
