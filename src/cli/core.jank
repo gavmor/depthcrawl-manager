@@ -1,13 +1,15 @@
 (ns cli.core
   (:require [depthcrawl.schema :as schema]
             [depthcrawl.engine :as engine]
-            [depthcrawl.loader :as loader]))
+            [depthcrawl.loader :as loader]
+            [depthcrawl.character :as character]))
 
 (defn- usage []
   (println "usage:")
   (println "  depthcrawl validate [dataset.edn]")
   (println "  depthcrawl checks (default)")
-  (println "  depthcrawl simulate [seed] [turns] [world]"))
+  (println "  depthcrawl simulate [seed] [turns] [world]")
+  (println "  depthcrawl party [party.edn]  validate a saved roster"))
 
 (defn- roll-dice [seed die]
   (loop [seed seed keys [:loc :det :evt :enc] dice {}]
@@ -161,7 +163,66 @@
                     (get-in q3 [:nodes (:current-node-id q3) :subnetwork?]))
         (assert-eq! "resolve-check failure depth/progress" [3 2]
                     [(:depth q3) (:progress q3)]))))
-  (println "All Iteration 1+2 + Epic 6 checks passed."))
+
+    ;; Character creation (ADR-001): planned finalize, in-play
+    ;; lock + auto-complete, advancement gate, skill roller,
+    ;; party EDN roundtrip. No Momentum/Threat pools.
+    (let [ev (fn [p e] (character/party-step ds p e))
+          active (fn [p] (get (:characters p) (:active-id p)))
+          planned (-> (ev (character/new-party)
+                          {:type :party/new :mode :planned})
+                      (ev {:type :char/set-field :field :name
+                           :value "CLI Agent"})
+                      (ev {:type :char/set-field :field :concept
+                           :value "House agent"})
+                      (ev {:type :char/set-field :field :reputation-trait
+                           :value "Reliable"})
+                      (ev {:type :char/set-field :field :ambition
+                           :value "Rise"})
+                      (ev {:type :char/set-skill :skill :battle :rating 8})
+                      (ev {:type :char/set-skill :skill :communicate
+                           :rating 7})
+                      (ev {:type :char/set-skill :skill :discipline
+                           :rating 5})
+                      (ev {:type :char/add-focus
+                           :focus {:skill :battle :label "Duelling"}})
+                      (ev {:type :char/add-focus
+                           :focus {:skill :communicate :label "Talk"}})
+                      (ev {:type :char/add-talent
+                           :talent {:id :cautious :param :discipline}})
+                      (ev {:type :char/add-talent
+                           :talent {:id :specialist :param :dueling}})
+                      (ev {:type :char/set-drive-statement :drive :duty
+                           :statement "Serve"})
+                      (ev {:type :char/set-drive-statement :drive :faith
+                           :statement "Believe"})
+                      (ev {:type :char/set-drive-statement :drive :justice
+                           :statement "Judge"})
+                      (ev {:type :char/add-asset
+                           :asset {:label "Blade" :tangible? true}})
+                      (ev {:type :char/add-asset
+                           :asset {:label "Contact" :tangible? false}})
+                      (ev {:type :char/add-asset
+                           :asset {:label "Secret" :tangible? false}}))
+          finalized (ev planned {:type :char/finalize})
+          roll (character/resolve-skill-test
+                ds (active finalized)
+                {:skill :battle :drive :duty :difficulty 2
+                 :focus-label "Duelling" :dice [8 16]})]
+      (assert-eq! "character planned valid" {}
+                  (character/validate-planned-draft ds (active planned)))
+      (assert-eq! "character finalize" [:play-ready 1 0]
+                  [(:status (active finalized))
+                   (:determination (active finalized))
+                   (:advancement-points (active finalized))])
+      (assert-eq! "character skill roller" [16 3 true]
+                  [(:target roll) (:successes roll) (:passed? roll)])
+      (spit "party-check.edn" (character/party->edn finalized))
+      (let [loaded (loader/read-edn (slurp "party-check.edn"))]
+        (assert-eq! "party edn roundtrip" [true :play-ready]
+                    [(:valid? (character/validate-party ds loaded))
+                     (:status (active loaded))])))
+  (println "All Iteration 1+2 + Epic 6 + Character checks passed."))
 
 (defn -main [& args]
   (let [[cmd a b c] args dataset (loader/load-dataset (if (and (= cmd "validate") a) a "datasets/dune.edn"))]
@@ -211,6 +272,16 @@
               (print-result "events" (:event node))
               (print-result "encounters" (:encounter turn))
               (recur (inc i) seed (rest actions) state)))))
+
+      "party"
+      (let [party (loader/read-edn (slurp (or a "party.edn")))
+            check (character/validate-party dataset party)]
+        (println "party" (if (:valid? check) "valid"
+                             (str "INVALID: " (pr-str (:errors check)))))
+        (doseq [id (:order party)]
+          (let [ch (get (:characters party) id)]
+            (println " " id (:name ch) (:status ch)
+                     (:creation-mode ch)))))
 
       "checks" (run-checks!)
       nil (run-checks!)

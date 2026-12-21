@@ -1,7 +1,9 @@
 (ns depthcrawl.core-test
   (:require [depthcrawl.schema :as schema]
             [depthcrawl.engine :as engine]
-            [depthcrawl.loader :as loader]))
+            [depthcrawl.loader :as loader]
+            [depthcrawl.character :as character]
+            [depthcrawl.validation :as validation]))
 
 (defn check [label expected actual]
   (println (if (= expected actual) "ok  " "FAIL") label
@@ -15,6 +17,167 @@
 (defn act [dataset state action dice & [extra]]
   (engine/step dataset state
                (merge {:type :action :action action :dice dice} extra)))
+
+(defn- party-event [dataset party event]
+  (character/party-step dataset party event))
+(defn- active [party] (get (:characters party) (:active-id party)))
+(defn- planned-party [dataset]
+  (let [p (party-event dataset (character/new-party)
+                       {:type :party/new :mode :planned})
+        ev (fn [p e] (party-event dataset p e))]
+    (-> p
+        (ev {:type :char/set-field :field :name :value "Test Agent"})
+        (ev {:type :char/set-field :field :concept :value "House agent"})
+        (ev {:type :char/set-field :field :reputation-trait :value "Reliable"})
+        (ev {:type :char/set-field :field :ambition :value "Rise"})
+        (ev {:type :char/set-skill :skill :battle :rating 8})
+        (ev {:type :char/set-skill :skill :communicate :rating 7})
+        (ev {:type :char/set-skill :skill :discipline :rating 5})
+        (ev {:type :char/add-focus :focus {:skill :battle :label "Duelling"}})
+        (ev {:type :char/add-focus :focus {:skill :communicate :label "Negotiation"}})
+        (ev {:type :char/add-talent :talent {:id :cautious :param :discipline}})
+        (ev {:type :char/add-talent :talent {:id :specialist :param :dueling}})
+        (ev {:type :char/set-drive-statement :drive :duty :statement "Serve"})
+        (ev {:type :char/set-drive-statement :drive :faith :statement "Believe"})
+        (ev {:type :char/set-drive-statement :drive :justice :statement "Judge"})
+        (ev {:type :char/add-asset :asset {:label "Blade" :tangible? true}})
+        (ev {:type :char/add-asset :asset {:label "Contact" :tangible? false}})
+        (ev {:type :char/add-asset :asset {:label "Reputation" :tangible? false}}))))
+
+(defn character-checks [dataset]
+  (let [planned (planned-party dataset)
+        ch (active planned)
+        finalized (party-event dataset planned {:type :char/finalize})
+        fch (active finalized)
+        blank (character/new-draft dataset :char-x :planned)
+        blank-errors (character/validate-planned-draft dataset blank)
+        ;; faction single-limit + derived trait + mandatory talent
+        fp (-> planned
+               (party-event dataset {:type :char/select-faction
+                                     :faction-id :faction-01}))
+        fp2 (party-event dataset fp {:type :char/select-faction
+                                     :faction-id :faction-02})
+        ;; in-play lifecycle
+        ip0 (party-event dataset (character/new-party)
+                         {:type :party/new :mode :in-play})
+        ev (fn [p e] (party-event dataset p e))
+        ip (-> ip0
+               (ev {:type :char/set-field :field :concept :value "Wanderer"})
+               (ev {:type :char/set-drive :drive :duty :rating 8})
+               (ev {:type :char/set-drive-statement :drive :duty
+                    :statement "Serve"})
+               (ev {:type :char/add-asset
+                    :asset {:label "Secret" :tangible? false}})
+               (ev {:type :char/start-in-play}))
+        ip-ch (active ip)
+        ip-blocked (ev ip {:type :char/earn-advancement :points 1})
+        ip-locked (ev ip {:type :char/set-skill :skill :battle :rating 8})
+        ip-budget (ev ip {:type :char/set-skill :skill :discipline
+                          :rating 8})
+        ip-done (-> ip
+                    (ev {:type :char/set-field :field :name :value "Agent"})
+                    (ev {:type :char/set-field :field :reputation-trait
+                         :value "Known"})
+                    (ev {:type :char/set-field :field :ambition
+                         :value "Rise"})
+                    (ev {:type :char/set-skill :skill :discipline :rating 5})
+                    (ev {:type :char/set-skill :skill :move :rating 5})
+                    (ev {:type :char/set-skill :skill :understand :rating 5})
+                    (ev {:type :char/add-focus
+                         :focus {:skill :battle :label "Duelling"}})
+                    (ev {:type :char/add-focus
+                         :focus {:skill :communicate :label "Talk"}})
+                    (ev {:type :char/add-talent
+                         :talent {:id :cautious :param :discipline}})
+                    (ev {:type :char/add-talent
+                         :talent {:id :specialist :param :espionage}})
+                    (ev {:type :char/set-drive :drive :faith :rating 7})
+                    (ev {:type :char/set-drive-statement :drive :faith
+                         :statement "Believe"})
+                    (ev {:type :char/set-drive :drive :justice :rating 6})
+                    (ev {:type :char/set-drive-statement :drive :justice
+                         :statement "Judge"})
+                    (ev {:type :char/set-drive :drive :power :rating 5})
+                    (ev {:type :char/set-drive :drive :truth :rating 4})
+                    (ev {:type :char/add-asset
+                         :asset {:label "Blade" :tangible? true}})
+                    (ev {:type :char/add-asset
+                         :asset {:label "Contact" :tangible? false}}))
+        ip-earn (ev ip-done {:type :char/earn-advancement :points 2})
+        test1 (character/resolve-skill-test
+               dataset fch {:skill :battle :drive :duty :difficulty 2
+                            :focus-label "Duelling" :dice [8 16]})
+        test2 (character/resolve-skill-test
+               dataset fch {:skill :discipline :drive :faith
+                            :difficulty 2 :dice [1 20]})
+        roundtrip (loader/read-edn (character/party->edn finalized))]
+    [(check "char dataset counts" [5 5 20 5]
+            [(count (get-in dataset [:character :skills]))
+             (count (get-in dataset [:character :drives]))
+             (count (get-in dataset [:character :archetypes]))
+             (count (get-in dataset [:character :factions]))])
+     (check "char archetype baselines all 20" true
+            (every? (fn [a]
+                      (let [d (second (character/apply-archetype
+                                       dataset blank (:id a)))]
+                        (and (= 6 (get (:skills d) (:primary-skill a)))
+                             (= 5 (get (:skills d) (:secondary-skill a)))
+                             (= 23 (reduce + 0 (vals (:skills d)))))))
+                    (get-in dataset [:character :archetypes])))
+     (check "char planned valid" {} (character/validate-planned-draft
+                                     dataset ch))
+     (check "char finalize play-ready" [:play-ready 1 0 :duty]
+            [(:status fch) (:determination fch)
+             (:advancement-points fch) (:ambition-drive fch)])
+     (check "char validation accumulates" true
+            (< 5 (count (keys blank-errors))))
+     (check "char single faction rejected" :invalid
+            (first (:last-result fp2)))
+     (check "char faction trait derived" true
+            (boolean (some (fn [t] (= t "Faction bonus trait (placeholder)"))
+                           (character/effective-traits dataset (active fp)))))
+     (check "char faction mandatory talent error" true
+            (contains? (character/validate-planned-draft dataset (active fp))
+                       :faction-id))
+     (check "char duplicate talent rejected" :invalid
+            (first (:last-result
+                    (ev planned {:type :char/add-talent
+                                 :talent {:id :bold :param :battle}}))))
+     (check "char collaboration needs skill 6+" [false true]
+            [(character/talent-param-valid?
+              dataset ch {:id :collaboration :param :discipline})
+             (character/talent-param-valid?
+              dataset ch {:id :collaboration :param :battle})])
+     (check "char drive swap permutation" [7 8]
+            (let [s (character/swap-drive-rating ch :duty :faith)]
+              [(get-in s [:drives :duty :rating])
+               (get-in s [:drives :faith :rating])]))
+     (check "char in-play start" [:in-play 7 6 nil]
+            [(:status ip-ch) (get (:skills ip-ch) :battle)
+             (get (:skills ip-ch) :communicate)
+             (get (:skills ip-ch) :discipline)])
+     (check "char advancement blocked in-play" :blocked
+            (first (:last-result ip-blocked)))
+     (check "char in-play filled slot locked" :invalid
+            (first (:last-result ip-locked)))
+     (check "char in-play skill budget" :invalid
+            (first (:last-result ip-budget)))
+     (check "char in-play auto-complete" :complete
+            (:status (active ip-done)))
+     (check "char advancement after complete" 2
+            (:advancement-points (active ip-earn)))
+     (check "char skill test focus crit" [16 8 3 true 1]
+            [(:target test1) (:crit-threshold test1) (:successes test1)
+             (:passed? test1) (:excess-successes test1)])
+     (check "char skill test crit1 complication" [1 2 1]
+            [(:crit-threshold test2) (:successes test2)
+             (:complications test2)])
+     (check "char lcg deterministic" (validation/draw-d20 42)
+            (validation/draw-d20 42))
+     (check "char party roundtrip" [true :play-ready]
+            [(:valid? (character/validate-party dataset roundtrip))
+             (:status (active roundtrip))])]))
+
 
 (defn -main [& args]
   (let [dataset (loader/load-dataset "datasets/dune.edn")
@@ -322,6 +485,7 @@
                                               :lead? true :dice quiet})
                       s2 (engine/step abs s1 {:type :lead/uncover :source :detail})]
                   [(:progress s1) (:progress s2) (some? (:active-lead s2))]))]]
-    (println (if (every? true? results) "ALL PASS" "FAILURES"))
-    (when-not (every? true? results)
-      (throw (ex-info "test failures" {})))))
+    (let [all (into results (character-checks dataset))]
+      (println (if (every? true? all) "ALL PASS" "FAILURES"))
+      (when-not (every? true? all)
+      (throw (ex-info "test failures" {}))))))

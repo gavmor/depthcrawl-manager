@@ -1,0 +1,51 @@
+(ns depthcrawl.validation
+  "Bottom layer (ADR-001): generic pure validation combinators,
+   clamp, and the deterministic LCG d20 draw. No domain knowledge,
+   no side effects. Accumulating validation: every predicate is
+   evaluated and all errors are collected, never fail-fast.")
+
+(defn clamp [n lo hi]
+  (max lo (min hi n)))
+
+(defn errors-for
+  "Vector of error descriptors for value given [err pred] pairs.
+   A pred receives the field value; cross-field rules close over
+   the whole draft and ignore it."
+  [value err-pred-pairs]
+  (->> (partition 2 err-pred-pairs)
+       (keep (fn [[err pred]]
+               (when-not (pred value) err)))
+       vec))
+
+(defn validate
+  "validations: {field [err pred err pred ...]}. Returns
+   {field [err ...]} for failing fields only, {} when valid."
+  [target validations]
+  (reduce (fn [acc field]
+            (let [errs (errors-for (get target field)
+                                   (get validations field))]
+              (if (empty? errs)
+                acc
+                (assoc acc field errs))))
+          {}
+          (keys validations)))
+
+(defn error-count [errors]
+  (reduce + 0 (map count (vals errors))))
+
+(defn draw-d20
+  "Pure LCG (same constants as depthcrawl.engine/rng-next):
+   seed -> [roll 1..20 next-seed]. Explicit threading keeps every
+   roll deterministic and testable; rand-int is unverified in APE."
+  [seed]
+  (let [next-seed (mod (+ (* 1103515245 (long seed)) 12345) 2147483648)]
+    [(inc (mod next-seed 20)) next-seed]))
+
+(defn draw-dice
+  "seed, n -> [vector-of-n-d20-rolls next-seed]."
+  [seed n]
+  (loop [seed seed n n acc []]
+    (if (<= n 0)
+      [acc seed]
+      (let [[roll seed] (draw-d20 seed)]
+        (recur seed (dec n) (conj acc roll))))))

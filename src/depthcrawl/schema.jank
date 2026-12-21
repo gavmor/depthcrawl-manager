@@ -61,6 +61,56 @@
                                     (get-in dataset [:macro :routes]))
                             ":macro routes need :id, :endpoints set, positive :dots"))
                  errors)
+        ;; Character creation data (ADR-001), when present: 5 skills,
+        ;; 5 drives, 20 archetypes, 5 factions, parameterized talents.
+        errors (if (:character dataset)
+                 (let [c (:character dataset)
+                       skill-ids (set (map :id (:skills c)))
+                       drive-ids (set (map :id (:drives c)))]
+                   (-> errors
+                       (check (= 5 (count (:skills c)))
+                              ":character needs 5 skills")
+                       (check (= 5 (count (:drives c)))
+                              ":character needs 5 drives")
+                       (check (= 20 (count (:archetypes c)))
+                              ":character needs 20 archetypes")
+                       (check (= 5 (count (:factions c)))
+                              ":character needs 5 factions")
+                       (check (every? (fn [a]
+                                        (and (contains? skill-ids
+                                                        (:primary-skill a))
+                                             (contains? skill-ids
+                                                        (:secondary-skill a))
+                                             (not= (:primary-skill a)
+                                                   (:secondary-skill a))
+                                             (= 2 (count (:focuses a)))
+                                             (some? (:talent a))))
+                                      (:archetypes c))
+                              "archetypes need primary/secondary skills, 2 focuses, 1 talent")
+                       (check (every? (fn [f]
+                                        (and (string? (:bonus-trait f))
+                                             (some? (:mandatory-talent f))))
+                                      (:factions c))
+                              "factions need bonus trait + mandatory talent")
+                       (check (every? (fn [t]
+                                        (boolean
+                                         (some (fn [pt]
+                                                 (= pt (:param-type t)))
+                                               [nil :skill :drive
+                                                :category])))
+                                      (:talents c))
+                              "talent :param-type must be skill/drive/category/nil")
+                       (check (every? (fn [t]
+                                        (or (not= :category
+                                                  (:param-type t))
+                                            (seq (:categories t))))
+                                      (:talents c))
+                              "category talents need :categories")
+                       (check (= (count (:archetypes c))
+                                 (count (distinct
+                                         (map :id (:archetypes c)))))
+                              "archetype ids must be distinct")))
+                 errors)
         errors (reduce
                 (fn [e [world-id world]]
                   (let [e (check e (string? (:label world))

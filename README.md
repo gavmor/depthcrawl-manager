@@ -13,6 +13,8 @@ table entries are **placeholders** pending real content.
 ```
 src/depthcrawl/schema.jank        dataset contract + validation
 src/depthcrawl/engine.jank        pure (step dataset state event)
+src/depthcrawl/validation.jank    accumulating validation + LCG d20
+src/depthcrawl/character.jank     character creation pure core (ADR-001)
 src/depthcrawl/loader.jank       EDN dataset loader (read-eval off)
 datasets/dune.edn                 pure data, placeholder tables
 src/cli/core.jank                 headless validate / simulate
@@ -71,3 +73,35 @@ Progress is lead-gated: pivot arrival grants none, uncovering a
 lead grants +1 (New Lead button). Same-domain Blind
 Pivots may reroll once or accept a rival sub-network
 (node tagged `:subnetwork?`). Go Around remains mapped-route bypass, no pivot.
+
+## Character creation (ADR-001)
+
+Same binary, **Characters** mode beside Depthcrawl. Stratified
+pure core: `validation.jank` (accumulating field-keyed errors,
+LCG `draw-d20`) under `character.jank` (lifecycle
+`:draft -> :play-ready`, `:draft -> :in-play -> :complete`,
+smart constructors returning `[:valid ch]` / `[:invalid errors]` /
+`[:blocked errors]`).
+
+Planned Creation: optional single faction template (derived bonus
+trait, mandatory talent), archetype baselines (primary 6 /
+secondary 5 / others 4), skills total 28 capped 8, 4 focuses,
+3 non-duplicate parameterized talents, drives a permutation of
+8 7 6 5 4 (swap to re-rank; statements on 6-8), 3 assets with at
+least 1 tangible, reputation + ambition; Determination 1,
+Advancement 0. Creation in Play: primary 7 / secondary 6, other
+skills blank (nil), 2 focuses, 1+ talents, one drive at 8 with
+statement, 1 asset (may be intangible); filled slots lock unless
+GM edit mode, blank skill fills must keep total 28 reachable,
+Advancement locked until auto-promotion to `:complete`.
+
+Party roster with EDN save/load (`party.edn`, `read-string` with
+`*read-eval*` false; CLI `party [file]` validates a roster).
+Skill roller: 2d20 vs skill+drive, difficulty, focus widens
+critical range to the skill rating, natural 20 complication,
+optional ally assistance die in the pure API. Excess successes
+are reported only -- **no Momentum/Threat pools**.
+
+Archetype/faction entries in `datasets/dune.edn` `:character`
+are structural placeholders; talent names/parameter types are
+those named in ADR-001.

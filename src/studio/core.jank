@@ -3,7 +3,8 @@
    hydrates labels/worlds/seeking presets from the dataset,
    generates dice, sends action events to the pure engine."
   (:require [depthcrawl.engine :as engine]
-            [depthcrawl.loader :as loader])
+            [depthcrawl.loader :as loader]
+            [depthcrawl.character :as character])
   (:include "plot_bridge.hpp")
   (:include "fs_bridge.hpp")
   (:include "cstdlib")
@@ -25,6 +26,9 @@
                           ui.progress progress-bar
                           ui.input_text input-text
                           ui.combo_search combo-search
+                          ui.slider_double slider-double
+                          ui.checkbox checkbox
+                          ui.toggle toggle
                           fs.list_dir list-dir}))
 
 (defn- datasets-dir []
@@ -44,7 +48,10 @@
   (let [ds (loader/try-load-dataset (str (datasets-dir) "/dune.edn"))]
     (atom {:dataset ds :dataset-file "dune.edn" :dataset-files []
            :session (when ds (engine/initial-state ds))
-           :pivot-skill :understand
+           :pivot-skill :understand :view :depthcrawl
+           :party (character/new-party)
+           :roll-skill :battle :roll-drive :duty
+           :roll-difficulty 1 :roll-focus? false
            :seed 42 :seed-text "42" :frames 0})))
 (defn- load-dataset-file! [file]
   (when-let [ds (loader/try-load-dataset (str (datasets-dir) "/" file))]
@@ -109,6 +116,306 @@
       (doseq [[i fu] (map-indexed vector (:follow-ups r))]
         (card! (str "follow-up encounters " (inc i)) fu right-w)))))
 
+;; ---------- character mode (ADR-001) ----------
+(defn- char-dispatch! [event]
+  (swap! app-state
+         (fn [app]
+           (assoc app :party (character/party-step (:dataset app)
+                                                   (:party app)
+                                                   event)))))
+(defn- active-char []
+  (get (:characters (:party @app-state))
+       (:active-id (:party @app-state))))
+(defn- combo-id [label current-id options]
+  ;; options [{:id :label}]; returns chosen id (or current)
+  (let [current (first (filter #(= current-id (:id %)) options))
+        chosen (combo-search label (or (:label current) "None")
+                             (apply str (interpose ","
+                                                   (map :label options))))]
+    (or (:id (first (filter #(= chosen (:label %)) options)))
+        current-id)))
+(defn- field-input! [label field value]
+  (text label)
+  (set-item-width 420.0)
+  (let [entered (input-text (str "##" (name field)) (or value ""))]
+    (when (not= entered (or value ""))
+      (char-dispatch! {:type :char/set-field :field field
+                       :value entered}))))
+(defn- save-party! []
+  (try (spit "party.edn" (character/party->edn (:party @app-state)))
+       (catch cpp/std.exception _ nil)
+       (catch cpp/jank.runtime.object_ref _ nil)))
+(defn- load-party! []
+  (try (char-dispatch! {:type :party/load
+                        :party (loader/read-edn (slurp "party.edn"))})
+       (catch cpp/std.exception _ nil)
+       (catch cpp/jank.runtime.object_ref _ nil)))
+
+(defn- draw-character! [inner-w inner-h]
+  (let [dataset (:dataset @app-state)
+        party (:party @app-state)
+        ch (active-char)
+        rail-w 340.0
+        right-w (- inner-w rail-w 8.0)
+        cdata (:character dataset)]
+    (set-cursor 8.0 68.0)
+    (begin-pane "char-rail" rail-w (- inner-h 60.0) true
+                (nth rail-bg 0) (nth rail-bg 1) (nth rail-bg 2))
+    (text "Party roster")
+    (doseq [id (:order party)]
+      (let [c (get (:characters party) id)]
+        (when (button (str (when (= id (:active-id party)) "[")
+                           (if (empty? (:name c)) "(unnamed)" (:name c))
+                           " -- " (name (:status c))
+                           (when (= id (:active-id party)) "]")))
+          (char-dispatch! {:type :party/select :id id}))))
+    (when (button "New Planned character")
+      (char-dispatch! {:type :party/new :mode :planned}))
+    (when (button "New Creation-in-Play character")
+      (char-dispatch! {:type :party/new :mode :in-play}))
+    (when ch
+      (when (button "Remove active")
+        (char-dispatch! {:type :party/remove :id (:id ch)})))
+    (separator)
+    (when (button "Save party.edn") (save-party!))
+    (same-line)
+    (when (button "Load party.edn") (load-party!))
+    (separator)
+    (when ch
+      (text (str "Status: " (name (:status ch))
+                 "  (" (name (:creation-mode ch)) ")"))
+      (text (str "Determination " (:determination ch)
+                 "  Advancement " (:advancement-points ch)))
+      (let [gm (checkbox "GM edit mode (unlock filled slots)"
+                         (boolean (:gm-edit-mode? ch)))]
+        (when (not= gm (boolean (:gm-edit-mode? ch)))
+          (char-dispatch! {:type :char/gm-edit :on? gm})))
+      (when (= :draft (:status ch))
+        (if (= :planned (:creation-mode ch))
+          (when (button "Finalize Planned character")
+            (char-dispatch! {:type :char/finalize}))
+          (when (button "Start Creation in Play")
+            (char-dispatch! {:type :char/start-in-play}))))
+      (when (button "Earn 1 Advancement")
+        (char-dispatch! {:type :char/earn-advancement :points 1}))
+      (same-line)
+      (when (button "Spend 1 Advancement")
+        (char-dispatch! {:type :char/spend-advancement :points 1}))
+      (separator)
+      (text "Validation (all errors)")
+      (let [errors (if (and (= :draft (:status ch))
+                            (= :in-play (:creation-mode ch)))
+                     (character/validate-in-play-start dataset ch)
+                     (character/validate-planned-draft dataset ch))]
+        (if (empty? errors)
+          (text-colored (nth teal 0) (nth teal 1) (nth teal 2)
+                        "No errors -- Planned rules satisfied")
+          (doseq [[field errs] errors]
+            (doseq [e errs]
+              (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
+                            (str (name field) ": " (:msg e)))))))
+      (when-let [result (:last-result party)]
+        (separator)
+        (text (str "Last result: " (pr-str result)))))
+    (end-pane)
+    (set-cursor (+ 16.0 rail-w) 68.0)
+    (begin-pane "char-form" right-w (- inner-h 60.0) true
+                (nth white 0) (nth white 1) (nth white 2))
+    (if-not ch
+      (text "Create a character to begin.")
+      (do
+        (field-input! "Name" :name (:name ch))
+        (field-input! "Concept" :concept (:concept ch))
+        (text "Faction template (optional, one only)")
+        (set-item-width 420.0)
+        (let [options (into [{:id nil :label "None"}] (:factions cdata))
+              chosen (combo-id "##faction" (:faction-id ch) options)]
+          (when (not= chosen (:faction-id ch))
+            (if chosen
+              (char-dispatch! {:type :char/select-faction
+                               :faction-id chosen})
+              (char-dispatch! {:type :char/clear-faction}))))
+        (text "Archetype (placeholder data)")
+        (set-item-width 420.0)
+        (let [chosen (combo-id "##archetype" (:archetype-id ch)
+                               (:archetypes cdata))]
+          (when (not= chosen (:archetype-id ch))
+            (char-dispatch! {:type :char/apply-archetype
+                             :archetype-id chosen})))
+        (text (str "Traits (derived): "
+                   (apply str (interpose ", "
+                                         (character/effective-traits
+                                          dataset ch)))))
+        (separator)
+        (text "Skills (Planned total 28, each 4-8)")
+        (doseq [skill (:skills cdata)]
+          (let [rating (get (:skills ch) (:id skill))]
+            (text (str (:label skill) ": " (or rating "blank")
+                       (when (= (:id skill) (:primary-skill ch))
+                         " (primary)")
+                       (when (= (:id skill) (:secondary-skill ch))
+                         " (secondary)")))
+            (if rating
+              (do (set-item-width 300.0)
+                  (let [v (slider-double (str "##skill-" (name (:id skill)))
+                                         (double rating) 4.0 8.0)
+                        r (long (+ v 0.5))]
+                    (when (not= r rating)
+                      (char-dispatch! {:type :char/set-skill
+                                       :skill (:id skill) :rating r}))))
+              (when (button (str "Fill " (:label skill) " at 5"))
+                (char-dispatch! {:type :char/set-skill
+                                 :skill (:id skill) :rating 5})))))
+        (separator)
+        (text "Focuses")
+        (doseq [[idx f] (map-indexed vector (:focuses ch))]
+          (set-item-width 200.0)
+          (let [chosen (combo-id (str "##focus-skill-" idx)
+                                 (:skill f) (:skills cdata))]
+            (when (not= chosen (:skill f))
+              (char-dispatch! {:type :char/set-focus :idx idx
+                               :focus (assoc f :skill chosen)})))
+          (same-line)
+          (set-item-width 260.0)
+          (let [entered (input-text (str "##focus-label-" idx)
+                                    (:label f))]
+            (when (not= entered (:label f))
+              (char-dispatch! {:type :char/set-focus :idx idx
+                               :focus (assoc f :label entered)})))
+          (same-line)
+          (when (button (str "Remove focus " (inc idx)))
+            (char-dispatch! {:type :char/remove-focus :idx idx})))
+        (when (button "Add focus")
+          (char-dispatch! {:type :char/add-focus
+                           :focus {:skill :battle :label "New focus"}}))
+        (separator)
+        (text "Talents (parameterized; duplicates by id+param rejected)")
+        (doseq [[idx t] (map-indexed vector (:talents ch))]
+          (set-item-width 260.0)
+          (let [chosen (combo-id (str "##talent-" idx) (:id t)
+                                 (:talents cdata))]
+            (when (not= chosen (:id t))
+              (char-dispatch! {:type :char/set-talent :idx idx
+                               :talent {:id chosen :param nil}})))
+          (same-line)
+          (let [def (character/talent-def dataset (:id t))
+                options (case (:param-type def)
+                          :skill (:skills cdata)
+                          :drive (:drives cdata)
+                          :category (mapv (fn [c] {:id c :label (name c)})
+                                          (:categories def))
+                          [{:id nil :label "None"}])]
+            (set-item-width 200.0)
+            (let [chosen (combo-id (str "##talent-param-" idx)
+                                   (:param t) options)]
+              (when (not= chosen (:param t))
+                (char-dispatch! {:type :char/set-talent :idx idx
+                                 :talent (assoc t :param chosen)}))))
+          (same-line)
+          (when (button (str "Remove talent " (inc idx)))
+            (char-dispatch! {:type :char/remove-talent :idx idx})))
+        (when (button "Add talent")
+          (char-dispatch! {:type :char/add-talent
+                           :talent {:id :talent-placeholder-01
+                                    :param nil}}))
+        (separator)
+        (text "Drives (ratings 8 7 6 5 4; statements on 6-8)")
+        (doseq [drive (:drives cdata)]
+          (let [d (get (:drives ch) (:id drive))]
+            (text (str (:label drive) ": " (or (:rating d) "blank")))
+            (when (nil? (:rating d))
+              (doseq [r [8 7 6 5 4]]
+                (when (button (str "Set " (:label drive) " " r))
+                  (char-dispatch! {:type :char/set-drive
+                                   :drive (:id drive) :rating r}))
+                (same-line)))
+            (set-item-width 420.0)
+            (let [entered (input-text (str "##drive-stmt-"
+                                           (name (:id drive)))
+                                      (:statement d))]
+              (when (not= entered (:statement d))
+                (char-dispatch! {:type :char/set-drive-statement
+                                 :drive (:id drive)
+                                 :statement entered})))))
+        (text "Swap drive ratings (keeps the permutation):")
+        (doseq [[a b] (partition 2 1 (map :id (:drives cdata)))]
+          (when (button (str "Swap " (name a) " / " (name b)))
+            (char-dispatch! {:type :char/swap-drives :a a :b b}))
+          (same-line))
+        (separator)
+        (text "Assets (3 total, at least 1 tangible)")
+        (doseq [[idx a] (map-indexed vector (:assets ch))]
+          (set-item-width 300.0)
+          (let [entered (input-text (str "##asset-" idx) (:label a))]
+            (when (not= entered (:label a))
+              (char-dispatch! {:type :char/set-asset :idx idx
+                               :asset (assoc a :label entered)})))
+          (same-line)
+          (let [tang (checkbox (str "Tangible##asset-" idx)
+                               (boolean (:tangible? a)))]
+            (when (not= tang (boolean (:tangible? a)))
+              (char-dispatch! {:type :char/set-asset :idx idx
+                               :asset (assoc a :tangible? tang)})))
+          (same-line)
+          (when (button (str "Remove asset " (inc idx)))
+            (char-dispatch! {:type :char/remove-asset :idx idx})))
+        (when (button "Add asset")
+          (char-dispatch! {:type :char/add-asset
+                           :asset {:label "New asset"
+                                   :tangible? false}}))
+        (separator)
+        (field-input! "Reputation trait" :reputation-trait
+                      (:reputation-trait ch))
+        (field-input! "Ambition (linked to the 8 drive)" :ambition
+                      (:ambition ch))
+        (separator)
+        (text "Skill roller (2d20 vs skill+drive, LCG dice)")
+        (set-item-width 200.0)
+        (let [chosen (combo-id "##roll-skill" (:roll-skill @app-state)
+                               (:skills cdata))]
+          (when (not= chosen (:roll-skill @app-state))
+            (swap! app-state assoc :roll-skill chosen)))
+        (same-line)
+        (set-item-width 200.0)
+        (let [chosen (combo-id "##roll-drive" (:roll-drive @app-state)
+                               (:drives cdata))]
+          (when (not= chosen (:roll-drive @app-state))
+            (swap! app-state assoc :roll-drive chosen)))
+        (text (str "Difficulty " (:roll-difficulty @app-state)))
+        (when (button "Difficulty -")
+          (swap! app-state update :roll-difficulty
+                 (fn [d] (max 0 (dec d)))))
+        (same-line)
+        (when (button "Difficulty +")
+          (swap! app-state update :roll-difficulty inc))
+        (same-line)
+        (let [f (toggle "Focus applies" (boolean (:roll-focus? @app-state)))]
+          (when (not= f (boolean (:roll-focus? @app-state)))
+            (swap! app-state assoc :roll-focus? f)))
+        (when (button "Roll skill test")
+          (char-dispatch! {:type :char/skill-test
+                           :skill (:roll-skill @app-state)
+                           :drive (:roll-drive @app-state)
+                           :difficulty (:roll-difficulty @app-state)
+                           :focus? (:roll-focus? @app-state)}))
+        (when-let [r (:last-skill-test party)]
+          (if (:valid? r)
+            (text-colored (nth teal 0) (nth teal 1) (nth teal 2)
+                          (str "Dice " (pr-str (:dice r))
+                               " vs target " (:target r)
+                               " crit<=" (:crit-threshold r)
+                               ": " (:successes r) " successes, "
+                               (if (:passed? r) "PASSED" "failed")
+                               " (difficulty " (:difficulty r)
+                               ", excess " (:excess-successes r)
+                               ", complications "
+                               (:complications r) ")"))
+            (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
+                          (str "Skill test invalid: "
+                               (pr-str (:errors r))))))))
+    (end-pane)))
+
+
 (defn draw-frame! []
   (when (= 0 (:frames @app-state))
     (set-light-style!)
@@ -143,7 +450,18 @@
                            (str "   domain " (name (:domain session))))
                          (when (:active-lead session) "   lead held")
                          "   pinned " (count (:pinned-cards session))))
+      (same-line)
+      (when (button (if (= :depthcrawl (:view @app-state))
+                      "[Depthcrawl]" "Depthcrawl"))
+        (swap! app-state assoc :view :depthcrawl))
+      (same-line)
+      (when (button (if (= :character (:view @app-state))
+                      "[Characters]" "Characters"))
+        (swap! app-state assoc :view :character))
       (end-pane)
+      (if (= :character (:view @app-state))
+        (draw-character! inner-w inner-h)
+        (do
       ;; left rail
       (set-cursor 8.0 68.0)
       (begin-pane "rail" rail-w (- inner-h 60.0) true
@@ -247,7 +565,10 @@
         (text "Skill:")
         (when (button (if (= :understand pivot-skill)
                         "[Understand]" "Understand"))
-          (swap! app-state assoc :pivot-skill :understand))
+          (swap! app-state assoc :pivot-skill :understand :view :depthcrawl
+           :party (character/new-party)
+           :roll-skill :battle :roll-drive :duty
+           :roll-difficulty 1 :roll-focus? false))
         (same-line)
         (when (button (if (= :communicate pivot-skill)
                         "[Communicate]" "Communicate"))
@@ -411,7 +732,7 @@
               (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
                             "Encounter triggered")
               (card! "encounters" (:encounter turn) right-w))))
-      (end-pane))
+      (end-pane))))
     (end-root)))
 
 (defn -main [& args]

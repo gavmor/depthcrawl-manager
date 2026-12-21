@@ -1182,5 +1182,186 @@
     }
 
   }
+
+  ;; Character creation (ADR-001). Archetypes/factions are structural
+  ;; placeholders pending real content; talent names/parameter types
+  ;; are those named in ADR-001. No Momentum/Threat pools.
+  :character {
+    :skills [
+      {:id :battle :label "Battle"}
+      {:id :communicate :label "Communicate"}
+      {:id :discipline :label "Discipline"}
+      {:id :move :label "Move"}
+      {:id :understand :label "Understand"}
+    ]
+    :drives [
+      {:id :duty :label "Duty"}
+      {:id :faith :label "Faith"}
+      {:id :justice :label "Justice"}
+      {:id :power :label "Power"}
+      {:id :truth :label "Truth"}
+    ]
+    :creation {
+      :planned {:skill-total 28 :skill-min 4 :skill-max 8
+                :focus-count 4 :talent-count 3 :asset-count 3
+                :drive-ratings [8 7 6 5 4]}
+      :in-play {:primary-skill-rating 7 :secondary-skill-rating 6
+                :focus-count 2 :talent-min 1 :asset-count 1}
+    }
+    :archetypes [
+      {:id :archetype-01 :label "Archetype 01 (placeholder)" :placeholder? true
+       :primary-skill :battle :secondary-skill :communicate
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :battle :label "Focus (placeholder)"}
+                 {:skill :communicate :label "Focus (placeholder)"}]
+       :talent {:id :bold :param :battle}}
+      {:id :archetype-02 :label "Archetype 02 (placeholder)" :placeholder? true
+       :primary-skill :communicate :secondary-skill :discipline
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :communicate :label "Focus (placeholder)"}
+                 {:skill :discipline :label "Focus (placeholder)"}]
+       :talent {:id :cautious :param :communicate}}
+      {:id :archetype-03 :label "Archetype 03 (placeholder)" :placeholder? true
+       :primary-skill :discipline :secondary-skill :move
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :discipline :label "Focus (placeholder)"}
+                 {:skill :move :label "Focus (placeholder)"}]
+       :talent {:id :cool-under-pressure :param :discipline}}
+      {:id :archetype-04 :label "Archetype 04 (placeholder)" :placeholder? true
+       :primary-skill :move :secondary-skill :understand
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :move :label "Focus (placeholder)"}
+                 {:skill :understand :label "Focus (placeholder)"}]
+       :talent {:id :resilience :param :move}}
+      {:id :archetype-05 :label "Archetype 05 (placeholder)" :placeholder? true
+       :primary-skill :understand :secondary-skill :battle
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :understand :label "Focus (placeholder)"}
+                 {:skill :battle :label "Focus (placeholder)"}]
+       :talent {:id :advisor :param :understand}}
+      {:id :archetype-06 :label "Archetype 06 (placeholder)" :placeholder? true
+       :primary-skill :battle :secondary-skill :communicate
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :battle :label "Focus (placeholder)"}
+                 {:skill :communicate :label "Focus (placeholder)"}]
+       :talent {:id :talent-placeholder-01 :param nil}}
+      {:id :archetype-07 :label "Archetype 07 (placeholder)" :placeholder? true
+       :primary-skill :communicate :secondary-skill :discipline
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :communicate :label "Focus (placeholder)"}
+                 {:skill :discipline :label "Focus (placeholder)"}]
+       :talent {:id :bold :param :communicate}}
+      {:id :archetype-08 :label "Archetype 08 (placeholder)" :placeholder? true
+       :primary-skill :discipline :secondary-skill :move
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :discipline :label "Focus (placeholder)"}
+                 {:skill :move :label "Focus (placeholder)"}]
+       :talent {:id :cautious :param :discipline}}
+      {:id :archetype-09 :label "Archetype 09 (placeholder)" :placeholder? true
+       :primary-skill :move :secondary-skill :understand
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :move :label "Focus (placeholder)"}
+                 {:skill :understand :label "Focus (placeholder)"}]
+       :talent {:id :cool-under-pressure :param :move}}
+      {:id :archetype-10 :label "Archetype 10 (placeholder)" :placeholder? true
+       :primary-skill :understand :secondary-skill :battle
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :understand :label "Focus (placeholder)"}
+                 {:skill :battle :label "Focus (placeholder)"}]
+       :talent {:id :resilience :param :understand}}
+      {:id :archetype-11 :label "Archetype 11 (placeholder)" :placeholder? true
+       :primary-skill :battle :secondary-skill :communicate
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :battle :label "Focus (placeholder)"}
+                 {:skill :communicate :label "Focus (placeholder)"}]
+       :talent {:id :advisor :param :battle}}
+      {:id :archetype-12 :label "Archetype 12 (placeholder)" :placeholder? true
+       :primary-skill :communicate :secondary-skill :discipline
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :communicate :label "Focus (placeholder)"}
+                 {:skill :discipline :label "Focus (placeholder)"}]
+       :talent {:id :talent-placeholder-01 :param nil}}
+      {:id :archetype-13 :label "Archetype 13 (placeholder)" :placeholder? true
+       :primary-skill :discipline :secondary-skill :move
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :discipline :label "Focus (placeholder)"}
+                 {:skill :move :label "Focus (placeholder)"}]
+       :talent {:id :bold :param :discipline}}
+      {:id :archetype-14 :label "Archetype 14 (placeholder)" :placeholder? true
+       :primary-skill :move :secondary-skill :understand
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :move :label "Focus (placeholder)"}
+                 {:skill :understand :label "Focus (placeholder)"}]
+       :talent {:id :cautious :param :move}}
+      {:id :archetype-15 :label "Archetype 15 (placeholder)" :placeholder? true
+       :primary-skill :understand :secondary-skill :battle
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :understand :label "Focus (placeholder)"}
+                 {:skill :battle :label "Focus (placeholder)"}]
+       :talent {:id :cool-under-pressure :param :understand}}
+      {:id :archetype-16 :label "Archetype 16 (placeholder)" :placeholder? true
+       :primary-skill :battle :secondary-skill :communicate
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :battle :label "Focus (placeholder)"}
+                 {:skill :communicate :label "Focus (placeholder)"}]
+       :talent {:id :resilience :param :battle}}
+      {:id :archetype-17 :label "Archetype 17 (placeholder)" :placeholder? true
+       :primary-skill :communicate :secondary-skill :discipline
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :communicate :label "Focus (placeholder)"}
+                 {:skill :discipline :label "Focus (placeholder)"}]
+       :talent {:id :advisor :param :communicate}}
+      {:id :archetype-18 :label "Archetype 18 (placeholder)" :placeholder? true
+       :primary-skill :discipline :secondary-skill :move
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :discipline :label "Focus (placeholder)"}
+                 {:skill :move :label "Focus (placeholder)"}]
+       :talent {:id :talent-placeholder-01 :param nil}}
+      {:id :archetype-19 :label "Archetype 19 (placeholder)" :placeholder? true
+       :primary-skill :move :secondary-skill :understand
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :move :label "Focus (placeholder)"}
+                 {:skill :understand :label "Focus (placeholder)"}]
+       :talent {:id :bold :param :move}}
+      {:id :archetype-20 :label "Archetype 20 (placeholder)" :placeholder? true
+       :primary-skill :understand :secondary-skill :battle
+       :role-trait "Role trait (placeholder)"
+       :focuses [{:skill :understand :label "Focus (placeholder)"}
+                 {:skill :battle :label "Focus (placeholder)"}]
+       :talent {:id :cautious :param :understand}}
+    ]
+    :factions [
+      {:id :faction-01 :label "Faction 01 (placeholder)" :placeholder? true
+       :bonus-trait "Faction bonus trait (placeholder)"
+       :mandatory-talent {:id :advisor :param :communicate}}
+      {:id :faction-02 :label "Faction 02 (placeholder)" :placeholder? true
+       :bonus-trait "Faction bonus trait (placeholder)"
+       :mandatory-talent {:id :bold :param :battle}}
+      {:id :faction-03 :label "Faction 03 (placeholder)" :placeholder? true
+       :bonus-trait "Faction bonus trait (placeholder)"
+       :mandatory-talent {:id :cautious :param :discipline}}
+      {:id :faction-04 :label "Faction 04 (placeholder)" :placeholder? true
+       :bonus-trait "Faction bonus trait (placeholder)"
+       :mandatory-talent {:id :resilience :param :move}}
+      {:id :faction-05 :label "Faction 05 (placeholder)" :placeholder? true
+       :bonus-trait "Faction bonus trait (placeholder)"
+       :mandatory-talent {:id :talent-placeholder-01 :param nil}}
+    ]
+    :talents [
+      {:id :advisor :label "Advisor" :param-type :skill}
+      {:id :bold :label "Bold" :param-type :skill}
+      {:id :cautious :label "Cautious" :param-type :skill}
+      {:id :collaboration :label "Collaboration" :param-type :skill :min-skill 6}
+      {:id :cool-under-pressure :label "Cool Under Pressure" :param-type :skill}
+      {:id :resilience :label "Resilience" :param-type :skill}
+      {:id :to-fight-someone-is-to-know-them :label "To Fight Someone Is to Know Them" :param-type :skill}
+      {:id :the-reason-i-fight :label "The Reason I Fight" :param-type :drive}
+      {:id :specialist :label "Specialist" :param-type :category
+       :categories [:dueling :warfare :espionage :intrigue]}
+      {:id :talent-placeholder-01 :label "Talent (placeholder)" :placeholder? true}
+      {:id :talent-placeholder-02 :label "Talent (placeholder)" :placeholder? true}
+      {:id :talent-placeholder-03 :label "Talent (placeholder)" :placeholder? true}
+    ]
+  }
   :rules {:die-sides 20 :dice-per-roll 2 :max-depth 6}
 }
