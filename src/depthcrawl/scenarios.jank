@@ -102,7 +102,7 @@
     :init (fn [_] (character/new-party))
     :cmds [{:type :conflict/bogus}]
     :expect (fn [r] (= :invalid (first r)))}
-   {:name "scenario: 3.3 attack minor vs notable"
+   {:name "epic5/attack-minor-vs-notable"
     :context :conflict
     :init (fn [_] (conflict-fixture 4))
     :cmds [{:type :conflict/attack
@@ -119,8 +119,21 @@
                                    :notable-foe :requirement]))
                    ;; +1 Difficulty from the defensive asset
                    (= 1 (get-in s [:conflict :last-attack
-                                   :difficulty]))))}
-   {:name "scenario: 3.3 target asset wielded vs unwielded"
+                                   :difficulty]))
+                   ;; view: tracks + defense bonus projected
+                   (let [view (projections/conflict-pane s)
+                         notable (first
+                                  (filter
+                                   #(= :notable-foe (:id %))
+                                   (:combatants view)))]
+                     (and (= 3 (:defeat-progress notable))
+                          (= 6 (:defeat-requirement notable))
+                          (= 1 (:effective-defense-bonus
+                                notable))
+                          (= 2 (:resist-defeat-cost notable))
+                          (false? (:can-resist-defeat?
+                                   notable))))))}
+   {:name "epic5/target-asset-wielded-vs-unwielded"
     :context :conflict
     :init (fn [_] (conflict-fixture 4))
     :cmds [{:type :conflict/target-asset
@@ -140,31 +153,32 @@
                    (not (contains?
                          (get-in s [:conflict :asset-zones])
                          :shield))))}
-   {:name "scenario: 3.3 keep initiative lock"
+   {:name "epic5/keep-initiative-lock"
     :context :conflict
     :init (fn [_] (conflict-fixture 4))
     :cmds [{:type :conflict/attack
             :spec (assoc attack-spec :target-id :minor-foe)}
            {:type :conflict/keep-initiative
-            :spec {:side :pc :mode :extra-action}}]
+            :spec {:side :pc :mode :extra-action}}
+           ;; second Keep before enemy acts: invalid, unchanged
+           {:cmd {:type :conflict/keep-initiative
+                  :spec {:side :pc :mode :extra-action}}
+            :expect-invalid? true
+            :expect-code :conflict/keep-initiative-locked}
+           {:type :conflict/enemy-turn}]
     :expect (fn [s]
-              (and (= :pc (get-in s [:conflict :last-kept-side]))
-                   (= 1 (get-in s [:conflict
-                                   :next-action-diff-mod]))
-                   (false? (get-in s [:conflict
-                                      :can-keep-initiative?]))
-                   ;; second Keep before enemy acts is invalid
-                   (= :conflict/keep-initiative-locked
-                      (:code (second
-                              (conflict/keep-initiative
-                               s {:side :pc
-                                  :mode :extra-action}))))
-                   ;; enemy acting clears the lock
-                   (nil? (get-in (second
-                                  (conflict/end-turn
-                                   s {:side :enemy}))
-                                 [:conflict :last-kept-side]))))}
-   {:name "scenario: 3.3 resist and lasting defeat"
+              (let [view (projections/conflict-pane s)]
+                (and ;; enemy turn cleared the lock symmetrically
+                     (nil? (get-in s [:conflict :last-kept-side]))
+                     (true? (get-in s [:conflict
+                                       :can-keep-initiative?]))
+                     (= 1 (get-in s [:conflict
+                                     :next-action-diff-mod]))
+                     ;; view assertions
+                     (nil? (:last-kept-side view))
+                     (true? (:can-keep-initiative? view))
+                     (= 1 (:next-action-diff-mod view)))))}
+   {:name "epic5/resist-and-lasting-defeat"
     :context :conflict
     :init (fn [_] (conflict-fixture 6))
     :cmds [{:type :conflict/attack
@@ -193,17 +207,36 @@
     :conflict conflict/step))
 
 (defn run-scenario
-  "Fold cmds through the context step; returns [name pass?]."
+  "Fold cmds through the context step; returns [name pass?].
+   A cmd entry may be {:cmd {...} :expect-invalid? true
+   :expect-code :kw}: the step must return :invalid (with that
+   code when given) and folding continues on the unchanged
+   state. Any other :invalid stops the fold and :expect
+   receives the result (legacy unknown-command scenario)."
   [dataset {:keys [name context init cmds expect]}]
   (let [step (step-for context)
-        result (reduce (fn [state cmd]
-                         (let [r (step dataset state cmd)]
-                           (if (= :valid (first r))
-                             (second r)
-                             (reduced r))))
-                       (init dataset)
-                       cmds)]
-    [name (boolean (expect result))]))
+        result (reduce
+                (fn [acc entry]
+                  (let [wrapped? (contains? entry :cmd)
+                        cmd (if wrapped? (:cmd entry) entry)
+                        r (step dataset (:state acc) cmd)]
+                    (cond
+                      (and wrapped? (:expect-invalid? entry))
+                      (assoc acc :ok?
+                             (and (:ok? acc)
+                                  (= :invalid (first r))
+                                  (or (nil? (:expect-code entry))
+                                      (= (:expect-code entry)
+                                         (:code (second r))))))
+                      (= :valid (first r))
+                      (assoc acc :state (second r))
+                      :else
+                      (reduced (assoc acc :result r)))))
+                {:state (init dataset) :ok? true}
+                cmds)]
+    [name (boolean (and (:ok? result)
+                        (expect (or (:result result)
+                                    (:state result)))))]))
 
 (defn run-all [dataset]
   (mapv #(run-scenario dataset %) catalog))
