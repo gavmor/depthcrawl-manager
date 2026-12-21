@@ -6,7 +6,7 @@
 (defn- usage []
   (println "usage:")
   (println "  depthcrawl validate")
-  (println "  depthcrawl checks (default)"
+  (println "  depthcrawl checks (default)")
   (println "  depthcrawl simulate [seed] [turns] [world]"))
 
 (defn- roll-dice [seed die]
