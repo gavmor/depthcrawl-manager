@@ -105,7 +105,7 @@
 
 (defn- roll-dice! []
   (let [die (get-in @app-state [:dataset :rules :die-sides])]
-    (loop [seed (:seed ui) keys [:loc :det :evt :enc] dice {}]
+    (loop [seed (:seed @app-state) keys [:loc :det :evt :enc] dice {}]
       (if (empty? keys)
         (let [[check seed] (engine/rng-next seed die)
               [disp seed] (engine/rng-next seed die)
@@ -164,7 +164,7 @@
               :event {:type :char/set-field :field field
                       :value entered}}))))
 (defn- save-party! []
-  (try (spit "party.edn" (character/party->edn (:party ui)))
+  (try (spit "party.edn" (character/party->edn (:party @app-state)))
        (catch cpp/std.exception _ nil)
        (catch cpp/jank.runtime.object_ref _ nil)))
 (defn- load-party! []
