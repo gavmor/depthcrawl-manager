@@ -30,15 +30,18 @@ the active dataset.
 ./depthcrawl-studio.com
 ```
 
-## Turn loop (scenario 1)
+## Expedition loop (stories 1-3)
 
-Roll all: each of locations/details/encounters/events rolls 2d20
-(explicit dice pairs in the event; shells generate dice).
-Resolved key = clamp(raw + depth x depth-mult, min, max):
-locations/details/encounters depth-mult 2, keys 2..52;
-events depth-mult 0 (flat), keys 2..40. Entries are
-`{:title :read-aloud :notes}`; studio shows result cards with
-roll math, a distinct read-aloud pane, and muted GM notes.
+Actions: Entrance (depth 0), Go deeper (+1), Go around (same),
+Stay (no generation, no progress), Go back to a visited node,
+Getting Lost (progress-1, depth shift quot(dec disp,5),
+unconnected node). Generating actions roll location/detail/event
+2d20 each, resolved clamp(raw + depth x depth-mult, min, max):
+locations/details/encounters depth-mult 2 keys 2..52, events
+flat keys 2..40. Encounter check 1d20 triggers at <=6 on
+generating actions, <=3 on Stay/Go back; encounter card only
+when triggered. Entries `{:title :read-aloud :notes}` shown as
+cards with roll math, read-aloud pane, muted GM notes.
 
-Still provisional: Advance increments progress and depth;
-progress bar fills over 10.
+Seeking: presets are dataset data (Standard (5-6), target 5);
+Progress X/Y with +1 Discovery / -1 and a reached badge.

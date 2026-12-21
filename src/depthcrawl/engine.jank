@@ -1,21 +1,39 @@
 (ns depthcrawl.engine
   "Pure engine: (step dataset state event) -> new state.
-   Scenario 1: each table rolls 2d20 (explicit dice pair in the
-   event; shells generate dice). Resolved key =
-   clamp(raw + depth * depth-mult, spec-min, spec-max).
-   Locations/details/encounters depth-mult 2, max 52;
-   events depth-mult 0 (flat), max 40.
-   Still provisional: :advance-progress increments progress+depth.")
+
+   Story 2 expedition state:
+   {:world :depth :progress :current-node-id
+    :nodes {id {:id :depth :location :detail :event}}
+    :last-turn {...}}
+   Node table values are resolve-roll results (dice/raw/bonus/key/entry).
+
+   Actions (event {:type :action :action <kw> :dice {...}}):
+   - :entrance  depth 0, generate node, encounter threshold 6
+   - :go-deeper depth+1, generate node, threshold 6
+   - :go-around same depth, generate node, threshold 6
+   - :stay      same node, no generation, threshold 3, no progress
+   - :go-back   target node (:target-node-id), no generation,
+                threshold 3; depth becomes target node's depth
+   Dice explicit: {:loc [d d] :det [d d] :evt [d d]
+                   :enc-check 1d20 :enc [d d]}
+   Encounter resolves only when 1 <= enc-check <= threshold.
+   Progress increments on generating actions only (provisional).
+
+   Story 3: :getting-lost -- progress-1 (floor 0), depth shift
+   quot(dec disp-roll,5) for 1d20 displacement roll, generates an
+   unconnected node (:parent-id nil :unconnected? true).
+   Nodes generally carry :parent-id (previous current node).
+   Seeking: state :seeking {:preset :target}; presets are dataset
+   data; adjust-progress floors at 0; reached when progress>=target.")
 
 (defn initial-state [dataset]
   {:world (first (sort (keys (:worlds dataset))))
-   :depth 1 :progress 0 :current-turn nil :log []})
+   :depth 0 :progress 0 :current-node-id nil :nodes {}
+   :last-turn nil :next-node-id 1
+   :seeking (let [preset (first (:seeking-presets dataset))]
+              {:preset (:id preset) :target (:target preset)})})
 
-(defn resolve-roll
-  "dataset kind depth [d1 d2] -> result map with roll math + entry.
-   World taken from state via 5-arity; 4-arity needs :world in opts
-   -- use the 5-arity in practice."
-  [dataset world kind depth dice]
+(defn resolve-roll [dataset world kind depth dice]
   (let [{:keys [min max depth-mult]} (get-in dataset [:table-specs kind])
         raw (reduce + dice)
         bonus (* (long depth) (long depth-mult))
@@ -24,31 +42,90 @@
      :depth-bonus bonus :key key :clamped? (not= key (+ raw bonus))
      :entry (get-in dataset [:worlds world :tables kind key])}))
 
-(defn rng-next
-  "Deterministic LCG for shells: seed -> [roll-1..die-sides new-seed]."
-  [seed die-sides]
+(defn rng-next [seed die-sides]
   (let [next-seed (mod (+ (* 1103515245 (long seed)) 12345) 2147483648)]
     [(inc (mod next-seed (long die-sides))) next-seed]))
+
+(defn- encounter [dataset state depth threshold dice]
+  (let [check (:enc-check dice)
+        triggered? (and (integer? check) (<= 1 check threshold))]
+    {:enc-threshold threshold :enc-check check
+     :encounter-triggered? triggered?
+     :encounter (when triggered?
+                   (resolve-roll dataset (:world state) :encounters
+                                 depth (:enc dice)))}))
+
+(defn depth-shift [disp-roll] (quot (dec (long disp-roll)) 5))
+
+(defn seeking-reached? [state]
+  (and (:target (:seeking state))
+       (>= (:progress state) (:target (:seeking state)))))
+
+(defn- generate [dataset state action depth dice & [opts]]
+  (let [id (:next-node-id state)
+        node {:id id :depth depth
+              :parent-id (if (:unconnected? opts) nil
+                             (:current-node-id state))
+              :unconnected? (boolean (:unconnected? opts))
+              :location (resolve-roll dataset (:world state) :locations
+                                      depth (:loc dice))
+              :detail (resolve-roll dataset (:world state) :details
+                                    depth (:det dice))
+              :event (resolve-roll dataset (:world state) :events
+                                   depth (:evt dice))}]
+    (-> state
+        (assoc :depth depth :current-node-id id
+               :next-node-id (inc id)
+               :last-turn (merge {:action action :node-id id :depth depth
+                                  :generated? true}
+                                 (encounter dataset state depth 6 dice)))
+        (update :nodes assoc id node)
+        (update :progress (fn [p] (max 0 (+ p (get opts :progress-delta 1))))))))
+
+(defn- no-generate [dataset state action depth node-id dice]
+  (assoc state :depth depth :current-node-id node-id
+         :last-turn (merge {:action action :node-id node-id :depth depth
+                            :generated? false}
+                           (encounter dataset state depth 3 dice))))
 
 (defn step [dataset state event]
   (case (:type event)
     :select-world
     (if (contains? (:worlds dataset) (:world event))
-      (assoc state :world (:world event)) state)
+      (assoc (initial-state dataset) :world (:world event)) state)
 
-    :turn/roll-all
-    (let [results (into {}
-                        (map (fn [kind]
-                               [kind (resolve-roll dataset (:world state) kind
-                                                   (:depth state)
-                                                   (get-in event [:dice kind]))])
-                             [:locations :details :encounters :events]))
-          turn {:world (:world state) :depth (:depth state)
-                :results results}]
-      (-> state (assoc :current-turn turn) (update :log conj turn)))
+    :action
+    (case (:action event)
+      :entrance (generate dataset state :entrance 0 (:dice event))
+      :go-deeper (generate dataset state :go-deeper
+                           (inc (:depth state)) (:dice event))
+      :go-around (generate dataset state :go-around
+                           (:depth state) (:dice event))
+      :getting-lost
+      (generate dataset state :getting-lost
+                (+ (:depth state) (depth-shift (:disp (:dice event))))
+                (:dice event)
+                {:unconnected? true :progress-delta -1})
+      :stay (no-generate dataset state :stay (:depth state)
+                         (:current-node-id state) (:dice event))
+      :go-back (let [target (get (:nodes state) (:target-node-id event))]
+                 (if target
+                   (no-generate dataset state :go-back (:depth target)
+                                (:id target) (:dice event))
+                   state))
+      state)
 
-    :advance-progress
-    (-> state (update :progress inc) (update :depth inc))
+    :seeking/select-preset
+    (let [preset (first (filter #(= (:preset event) (:id %))
+                                (:seeking-presets dataset)))]
+      (if preset
+        (assoc state :seeking {:preset (:id preset)
+                               :target (:target preset)})
+        state))
 
-    :reset (initial-state dataset)
+    :seeking/adjust-progress
+    (update state :progress
+            (fn [p] (max 0 (+ p (long (:delta event))))))
+
+    :reset (assoc (initial-state dataset) :world (:world state))
     state))

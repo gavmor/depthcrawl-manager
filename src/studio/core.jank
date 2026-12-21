@@ -1,7 +1,7 @@
 (ns studio.core
   "Depthcrawl Manager studio. Imperative shell: holds the atom,
-   hydrates every label/world/title from the active dataset, and
-   sends events to the pure engine. No setting names hardcoded."
+   hydrates labels/worlds/seeking presets from the dataset,
+   generates dice, sends action events to the pure engine."
   (:require [depthcrawl.engine :as engine]
             [depthcrawl.datasets.dune :as dune])
   (:include "plot_bridge.hpp")
@@ -21,13 +21,7 @@
                           ui.separator separator
                           ui.progress progress-bar
                           ui.input_text input-text
-                          ui.combo_search combo-search
-                          ui.begin_table_ex begin-table
-                          ui.table_setup_column setup-column
-                          ui.table_headers_row headers-row
-                          ui.table_next_row table-next-row
-                          ui.table_next_column table-next-column
-                          ui.end_table end-table}))
+                          ui.combo_search combo-search}))
 
 (defonce app-state
   (atom {:dataset dune/dataset
@@ -38,6 +32,7 @@
 (def white [1.0 1.0 1.0])
 (def ink [0.12 0.14 0.18])
 (def teal [0.024 0.588 0.412])
+(def amber [0.851 0.467 0.024])
 
 (defn- dispatch! [event]
   (swap! app-state
@@ -47,18 +42,52 @@
 (defn- world-label [dataset world]
   (get-in dataset [:worlds world :label]))
 
+(defn- roll-dice! []
+  (let [die (get-in @app-state [:dataset :rules :die-sides])]
+    (loop [seed (:seed @app-state) keys [:loc :det :evt :enc] dice {}]
+      (if (empty? keys)
+        (let [[check seed] (engine/rng-next seed die)
+              [disp seed] (engine/rng-next seed die)]
+          (swap! app-state assoc :seed seed :seed-text (str seed))
+          (assoc dice :enc-check check :disp disp))
+        (let [[d1 seed] (engine/rng-next seed die)
+              [d2 seed] (engine/rng-next seed die)]
+          (recur seed (rest keys) (assoc dice (first keys) [d1 d2])))))))
+
+(defn- action! [action & [extra]]
+  (dispatch! (merge {:type :action :action action :dice (roll-dice!)}
+                    extra)))
+
+(defn- card! [label r right-w]
+  (when r
+    (let [entry (:entry r)]
+      (text-colored (nth ink 0) (nth ink 1) (nth ink 2)
+                    (str label " -- " (:title entry)
+                         "   [2d20 " (pr-str (:dice r)) " = " (:raw r)
+                         " + depth-bonus " (:depth-bonus r)
+                         " -> key " (:key r)
+                         (when (:clamped? r) " clamped") "]"))
+      (begin-pane (str "read-aloud-" label) (- right-w 24.0) 54.0
+                  false 0.93 0.97 0.94)
+      (text-colored (nth teal 0) (nth teal 1) (nth teal 2)
+                    (str "Read aloud: " (:read-aloud entry)))
+      (end-pane)
+      (text-colored 0.45 0.48 0.52 (str "GM notes: " (:notes entry)))
+      (separator))))
+
 (defn draw-frame! []
   (when (= 0 (:frames @app-state)) (set-light-style!))
   (swap! app-state update :frames inc)
-  (let [{:keys [dataset session seed seed-text]} @app-state
+  (let [{:keys [dataset session seed-text]} @app-state
         labels (:ui/labels dataset)
         vw (viewport-w) vh (viewport-h)
         inner-w (- vw 16.0) inner-h (- vh 16.0)
-        rail-w 320.0
+        rail-w 340.0
         right-w (- inner-w rail-w 8.0)
-        turn (:current-turn session)]
+        node (get (:nodes session) (:current-node-id session))
+        turn (:last-turn session)
+        target (get-in session [:seeking :target])]
     (when (begin-root "Depthcrawl Manager")
-      ;; header
       (begin-pane "header" inner-w 52.0 false
                   (nth rail-bg 0) (nth rail-bg 1) (nth rail-bg 2))
       (text-colored (nth ink 0) (nth ink 1) (nth ink 2)
@@ -67,11 +96,13 @@
                          (world-label dataset (:world session))
                          "   " (:depth labels) " " (:depth session)
                          "   " (:progress labels) " " (:progress session)
-))
+                         "/" target
+                         (when (engine/seeking-reached? session)
+                           "   SEEKING REACHED")))
       (end-pane)
-      ;; left rail: controls
+      ;; left rail
       (set-cursor 8.0 68.0)
-      (begin-pane "rail" rail-w (- inner-h 60.0) false
+      (begin-pane "rail" rail-w (- inner-h 60.0) true
                   (nth rail-bg 0) (nth rail-bg 1) (nth rail-bg 2))
       (text (:world labels))
       (set-item-width 260.0)
@@ -86,68 +117,78 @@
                      (not= world (:world session)))
             (dispatch! {:type :select-world :world world}))))
       (separator)
+      (text "Seeking")
+      (set-item-width 260.0)
+      (let [presets (:seeking-presets dataset)
+            current (first (filter #(= (get-in session [:seeking :preset])
+                                       (:id %)) presets))
+            chosen (combo-search "##seeking" (:label current)
+                                 (apply str (interpose ","
+                                                       (map :label presets))))]
+        (doseq [preset presets]
+          (when (and (= chosen (:label preset))
+                     (not= (:id preset) (get-in session [:seeking :preset])))
+            (dispatch! {:type :seeking/select-preset
+                        :preset (:id preset)}))))
+      (text (str (:progress labels) " " (:progress session) "/" target
+                 (when (engine/seeking-reached? session) "  REACHED")))
+      (progress-bar (min 1.0 (/ (double (:progress session))
+                                (double (max 1 target))))
+                    (str (:progress session) " / " target))
+      (when (button "+1 Discovery")
+        (dispatch! {:type :seeking/adjust-progress :delta 1}))
+      (same-line)
+      (when (button "-1")
+        (dispatch! {:type :seeking/adjust-progress :delta -1}))
+      (separator)
       (text "Seed (deterministic)")
       (set-item-width 160.0)
       (let [entered (input-text "##seed" seed-text)]
         (when (not= entered seed-text)
           (swap! app-state assoc :seed-text entered)
-          (try (swap! app-state assoc
-                      :seed (long (cpp/std.stod entered)))
+          (try (swap! app-state assoc :seed (long (cpp/std.stod entered)))
                (catch cpp/std.exception _ nil))))
-      (when (button (:roll labels))
-        (let [die (get-in dataset [:rules :die-sides])
-              [dice next-seed]
-              (loop [seed seed kinds [:locations :details :encounters :events]
-                     dice {}]
-                (if (empty? kinds)
-                  [dice seed]
-                  (let [[d1 seed] (engine/rng-next seed die)
-                        [d2 seed] (engine/rng-next seed die)]
-                    (recur seed (rest kinds)
-                           (assoc dice (first kinds) [d1 d2])))))]
-          (swap! app-state assoc :seed next-seed :seed-text (str next-seed))
-          (dispatch! {:type :turn/roll-all :dice dice})))
+      (separator)
+      (text "Actions")
+      (when (button "Entrance") (action! :entrance))
       (same-line)
-      (when (button "Advance") (dispatch! {:type :advance-progress}))
+      (when (button "Go deeper") (action! :go-deeper))
+      (same-line)
+      (when (button "Go around") (action! :go-around))
+      (when (button "Stay") (action! :stay))
+      (same-line)
+      (when (button "Getting Lost") (action! :getting-lost))
       (same-line)
       (when (button "Reset") (dispatch! {:type :reset}))
       (separator)
-      (text (str (:progress labels) " " (:progress session)))
-      ;; provisional: progress bar fills over 10 advances
-      (progress-bar (min 1.0 (/ (double (:progress session)) 10.0))
-                    (str (:progress session) " / 10 (provisional)"))
-      (separator)
-      (if turn
-        (text (str "Turn: " (world-label dataset (:world turn))
-                   ", depth " (:depth turn) " -- cards at right"))
-        (text "No rolls yet."))
+      (text "Visited nodes (go back)")
+      (doseq [id (sort (keys (:nodes session)))]
+        (let [n (get (:nodes session) id)]
+          (when (button (str "Node " id " depth " (:depth n)
+                             (when (:unconnected? n) " [unconnected]")
+                             (when (= id (:current-node-id session))
+                               " *")))
+            (action! :go-back {:target-node-id id}))))
       (end-pane)
-      ;; right: current-turn result cards
+      ;; right: current node cards + encounter when triggered
       (set-cursor (+ 16.0 rail-w) 68.0)
       (begin-pane "cards" right-w (- inner-h 60.0) true
                   (nth white 0) (nth white 1) (nth white 2))
-      (if-not turn
-        (text "Roll all to draw location, detail, encounter, and event cards.")
-        (doseq [kind [:locations :details :encounters :events]]
-          (let [r (get-in turn [:results kind])
-                entry (:entry r)]
-            (text-colored (nth ink 0) (nth ink 1) (nth ink 2)
-                          (str (name kind) " -- " (:title entry)
-                               "   [2d20 " (pr-str (:dice r)) " = " (:raw r)
-                               " + depth-bonus " (:depth-bonus r)
-                               " -> key " (:key r)
-                               (when (:clamped? r) " clamped") "]"))
-            ;; distinct read-aloud pane
-            (begin-pane (str "read-aloud-" (name kind))
-                        (- right-w 24.0) 54.0 false 0.93 0.97 0.94)
-            (text-colored (nth teal 0) (nth teal 1) (nth teal 2)
-                          (str "Read aloud: " (:read-aloud entry)))
-            (end-pane)
-            ;; muted GM notes
-            (text-colored 0.45 0.48 0.52
-                          (str "GM notes: " (:notes entry)))
-            (separator))))
-      (text (str "Turns logged: " (count (:log session))))
+      (if-not node
+        (text "Entrance to generate the first node.")
+        (do (text (str "Node " (:id node) " depth " (:depth node)
+                       (when (:unconnected? node) " [unconnected]")
+                       (when turn
+                         (str "   last action " (name (:action turn))
+                              "   enc-check " (:enc-check turn)
+                              "/" (:enc-threshold turn)))))
+            (card! "locations" (:location node) right-w)
+            (card! "details" (:detail node) right-w)
+            (card! "events" (:event node) right-w)
+            (when (:encounter-triggered? turn)
+              (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
+                            "Encounter triggered")
+              (card! "encounters" (:encounter turn) right-w))))
       (end-pane))
     (end-root)))
 

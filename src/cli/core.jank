@@ -9,12 +9,24 @@
   (println "  depthcrawl simulate [seed] [turns] [world]"))
 
 (defn- roll-dice [seed die]
-  (loop [seed seed kinds [:locations :details :encounters :events] dice {}]
-    (if (empty? kinds)
-      [dice seed]
+  (loop [seed seed keys [:loc :det :evt :enc] dice {}]
+    (if (empty? keys)
+      (let [[check seed] (engine/rng-next seed die)
+            [disp seed] (engine/rng-next seed die)]
+        [(assoc dice :enc-check check :disp disp) seed])
       (let [[d1 seed] (engine/rng-next seed die)
             [d2 seed] (engine/rng-next seed die)]
-        (recur seed (rest kinds) (assoc dice (first kinds) [d1 d2]))))))
+        (recur seed (rest keys) (assoc dice (first keys) [d1 d2]))))))
+
+(defn- print-result [label r]
+  (when r
+    (println (str "  " label ": " (:title (:entry r))
+                  " [2d20 " (pr-str (:dice r)) " = " (:raw r)
+                  " + depth-bonus " (:depth-bonus r)
+                  " -> key " (:key r)
+                  (when (:clamped? r) " clamped") "]"))
+    (println (str "    read-aloud: " (:read-aloud (:entry r))))
+    (println (str "    notes: " (:notes (:entry r))))))
 
 (defn -main [& args]
   (let [[cmd a b c] args dataset dune/dataset]
@@ -29,29 +41,40 @@
       (let [seed (if a (long (cpp/std.stod a)) 42)
             turns (if b (long (cpp/std.stod b)) 3)
             world (if c (keyword c) :arrakis)
-            die (get-in dataset [:rules :die-sides])]
-        (loop [i 0 seed seed
+            die (get-in dataset [:rules :die-sides])
+            actions (cycle [:entrance :go-deeper :go-around :stay
+                            :go-deeper :getting-lost])]
+        (loop [i 0 seed seed actions actions
                state (engine/step dataset (engine/initial-state dataset)
                                   {:type :select-world :world world})]
           (if (>= i turns)
-            (println "final" (pr-str (dissoc state :log :current-turn))
-                     "turns" (count (:log state)))
+            (println "final depth" (:depth state)
+                     "progress" (:progress state)
+                     "/" (get-in state [:seeking :target])
+                     "nodes" (count (:nodes state))
+                     "seeking-reached" (boolean (engine/seeking-reached? state)))
             (let [[dice seed] (roll-dice seed die)
+                  action (first actions)
                   state (engine/step dataset state
-                                     {:type :turn/roll-all :dice dice})]
-              (println (str "turn " (inc i) " world " (:world state)
-                            " depth " (:depth state)))
-              (doseq [kind [:locations :details :encounters :events]]
-                (let [r (get-in state [:current-turn :results kind])]
-                  (println (str "  " (name kind) ": " (:title (:entry r))
-                                " [2d20 " (pr-str (:dice r)) " = " (:raw r)
-                                " + depth-bonus " (:depth-bonus r)
-                                " -> key " (:key r)
-                                (when (:clamped? r) " clamped") "]"))
-                  (println (str "    read-aloud: " (:read-aloud (:entry r))))
-                  (println (str "    notes: " (:notes (:entry r))))))
-              (recur (inc i) seed
-                     (engine/step dataset state
-                                  {:type :advance-progress}))))))
+                                     {:type :action :action action
+                                      :dice dice})
+                  node (get (:nodes state) (:current-node-id state))
+                  turn (:last-turn state)]
+              (println (str "turn " (inc i) " action " (name action)
+                            " world " (:world state)
+                            " depth " (:depth state)
+                            " progress " (:progress state)
+                            "/" (get-in state [:seeking :target])
+                            " node " (:current-node-id state)
+                            (when (:unconnected? node) " unconnected")
+                            " enc-check " (:enc-check turn)
+                            "/" (:enc-threshold turn)
+                            (when (:encounter-triggered? turn)
+                              " ENCOUNTER")))
+              (print-result "locations" (:location node))
+              (print-result "details" (:detail node))
+              (print-result "events" (:event node))
+              (print-result "encounters" (:encounter turn))
+              (recur (inc i) seed (rest actions) state)))))
 
       (usage))))

@@ -9,52 +9,130 @@
              (str "expected " (pr-str expected) " got " (pr-str actual))))
   (= expected actual))
 
+(def dice {:loc [10 12] :det [5 5] :evt [10 12] :enc-check 6 :enc [20 20]})
+(def quiet (assoc dice :enc-check 20))
+
+(defn act [dataset state action dice & [extra]]
+  (engine/step dataset state
+               (merge {:type :action :action action :dice dice} extra)))
+
 (defn -main [& args]
   (let [dataset dune/dataset
-        ;; Depth 3 on Arrakis: depth bonus +6 on depth-scaled tables
-        loc3 (engine/resolve-roll dataset :arrakis :locations 3 [10 12])
-        ;; clamping at spec max
-        loc-deep (engine/resolve-roll dataset :arrakis :locations 10 [20 20])
-        ;; events are flat: no depth bonus, max 40
-        ev3 (engine/resolve-roll dataset :arrakis :events 3 [10 12])
-        ev-deep (engine/resolve-roll dataset :arrakis :events 10 [20 20])
-        s0 (assoc (engine/initial-state dataset) :world :arrakis :depth 3)
-        s1 (engine/step dataset s0
-                        {:type :turn/roll-all
-                         :dice {:locations [10 12] :details [5 5]
-                                :encounters [20 20] :events [1 1]}})
+        ;; entrance: depth 0, threshold 6, check 6 triggers
+        e (act dataset (assoc (engine/initial-state dataset) :world :arrakis)
+               :entrance dice)
+        ;; Ix depth 2: go deeper twice; bonus +4, events flat
+        ix0 (assoc (engine/initial-state dataset) :world :ix)
+        ix (->> ix0
+                (#(act dataset % :entrance quiet))
+                (#(act dataset % :go-deeper quiet))
+                (#(act dataset % :go-deeper quiet)))
+        ix-node (get (:nodes ix) (:current-node-id ix))
+        ;; go-around at Ix depth 2: new node, same depth
+        ix-around (act dataset ix :go-around quiet)
+        ;; Kaitain stay: no generation, threshold 3, no progress
+        k0 (assoc (engine/initial-state dataset) :world :kaitain)
+        k1 (act dataset k0 :entrance quiet)
+        k-stay (act dataset k1 :stay (assoc dice :enc-check 3))
+        k-stay-quiet (act dataset k1 :stay (assoc dice :enc-check 4))
+        ;; Salusa: descend to depth 4, go back to depth-1 node
+        s0 (assoc (engine/initial-state dataset) :world :salusa-secundus)
+        s-deep (reduce (fn [s a] (act dataset s a quiet)) s0
+                       [:entrance :go-deeper :go-deeper :go-deeper :go-deeper])
+        depth1-node (first (filter #(= 1 (:depth %)) (vals (:nodes s-deep))))
+        s-back (act dataset s-deep :go-back (assoc dice :enc-check 3)
+                    {:target-node-id (:id depth1-node)})
+        ;; Story 3: getting lost + seeking
+        lost (fn [disp] (act dataset ix :getting-lost
+                             (assoc quiet :disp disp)))
+        seek5 (reduce (fn [st _] (engine/step dataset st
+                                              {:type :seeking/adjust-progress
+                                               :delta 1}))
+                      (assoc (engine/initial-state dataset) :progress 4)
+                      (range 1))
         bad (schema/validate-dataset
              (-> dataset
                  (update-in [:worlds :arrakis :tables :events] dissoc 40)
                  (assoc-in [:worlds :ix :tables :details 7 :notes] nil)))
         results
-        [(check "dune dataset valid" true
-                (:valid? (schema/validate-dataset dataset)))
-         (check "four worlds" 4 (count (:worlds dataset)))
+        [(check "dataset valid" true (:valid? (schema/validate-dataset dataset)))
          (check "validation accumulates" true (< 1 (count (:errors bad))))
-         (check "depth3 bonus +6" 6 (:depth-bonus loc3))
-         (check "depth3 key raw+6" 28 (:key loc3))
-         (check "depth3 entry title" true
-                (boolean (re-find #"placeholder" (:title (:entry loc3)))))
-         (check "clamped at 52" 52 (:key loc-deep))
-         (check "clamped flag" true (:clamped? loc-deep))
-         (check "events flat bonus" 0 (:depth-bonus ev3))
-         (check "events key = raw" 22 (:key ev3))
-         (check "events clamp 40" 40 (:key ev-deep))
-         (check "current-turn stored" true (some? (:current-turn s1)))
-         (check "turn locations key" 28
-                (get-in s1 [:current-turn :results :locations :key]))
-         (check "turn events key" 2
-                (get-in s1 [:current-turn :results :events :key]))
-         (check "log appended" 1 (count (:log s1)))
-         (check "advance" [1 4]
-                (let [s (engine/step dataset s1 {:type :advance-progress})]
-                  [(:progress s) (:depth s)]))
-         (check "select world" :ix
-                (:world (engine/step dataset s0
-                                     {:type :select-world :world :ix})))
-         (check "reset depth" 1
-                (:depth (engine/step dataset s1 {:type :reset})))
+         ;; entrance
+         (check "entrance depth 0" 0 (:depth e))
+         (check "entrance node generated" 1 (count (:nodes e)))
+         (check "entrance threshold 6" 6 (get-in e [:last-turn :enc-threshold]))
+         (check "check 6 triggers" true
+                (get-in e [:last-turn :encounter-triggered?]))
+         (check "encounter resolved clamped" 40
+                (get-in e [:last-turn :encounter :key]))
+         (check "entrance loc key raw+0" 22
+                (get-in e [:nodes 1 :location :key]))
+         ;; Ix depth 2
+         (check "ix depth 2" 2 (:depth ix))
+         (check "ix nodes" 3 (count (:nodes ix)))
+         (check "ix depth2 bonus +4" 4 (get-in ix-node [:location :depth-bonus]))
+         (check "ix loc key" 26 (get-in ix-node [:location :key]))
+         (check "ix event flat" 22 (get-in ix-node [:event :key]))
+         (check "ix quiet no encounter" false
+                (get-in ix [:last-turn :encounter-triggered?]))
+         ;; go-around
+         (check "around same depth" 2 (:depth ix-around))
+         (check "around new node" 4 (count (:nodes ix-around)))
+         (check "around threshold 6" 6
+                (get-in ix-around [:last-turn :enc-threshold]))
+         ;; Kaitain stay
+         (check "stay no new node" (count (:nodes k1)) (count (:nodes k-stay)))
+         (check "stay same node" (:current-node-id k1)
+                (:current-node-id k-stay))
+         (check "stay no progress" (:progress k1) (:progress k-stay))
+         (check "stay threshold 3" 3 (get-in k-stay [:last-turn :enc-threshold]))
+         (check "stay check 3 triggers" true
+                (get-in k-stay [:last-turn :encounter-triggered?]))
+         (check "stay check 4 quiet" false
+                (get-in k-stay-quiet [:last-turn :encounter-triggered?]))
+         (check "stay encounter nil when quiet" nil
+                (get-in k-stay-quiet [:last-turn :encounter]))
+         ;; Salusa go-back 4 -> 1
+         (check "salusa depth 4" 4 (:depth s-deep))
+         (check "go-back depth 1" 1 (:depth s-back))
+         (check "go-back current node" (:id depth1-node)
+                (:current-node-id s-back))
+         (check "go-back no generation" (count (:nodes s-deep))
+                (count (:nodes s-back)))
+         (check "go-back threshold 3" 3
+                (get-in s-back [:last-turn :enc-threshold]))
+         (check "go-back encounter at depth1 bonus" 2
+                (get-in s-back [:last-turn :encounter :depth-bonus]))
+         (check "disp 3 shift 0" 0 (engine/depth-shift 3))
+         (check "disp 8 shift 1" 1 (engine/depth-shift 8))
+         (check "disp 14 shift 2" 2 (engine/depth-shift 14))
+         (check "disp 19 shift 3" 3 (engine/depth-shift 19))
+         (check "lost depth 2+2" 4 (:depth (lost 14)))
+         (check "lost progress -1" (dec (:progress ix)) (:progress (lost 14)))
+         (check "lost unconnected" true
+                (get-in (lost 14) [:nodes (:current-node-id (lost 14))
+                                   :unconnected?]))
+         (check "lost parent nil" nil
+                (get-in (lost 14) [:nodes (:current-node-id (lost 14))
+                                   :parent-id]))
+         (check "normal parent set" true
+                (some? (get-in ix-around
+                               [:nodes (:current-node-id ix-around)
+                                :parent-id])))
+         (check "lost progress floor 0" 0
+                (:progress (act dataset (assoc ix :progress 0)
+                                :getting-lost (assoc quiet :disp 3))))
+         (check "seeking standard target" 5
+                (get-in (engine/initial-state dataset) [:seeking :target]))
+         (check "seeking reached at 5" true (engine/seeking-reached? seek5))
+         (check "seeking not reached at 4" false
+                (engine/seeking-reached? (assoc seek5 :progress 4)))
+         (check "adjust floor 0" 0
+                (:progress (engine/step dataset
+                                        (assoc seek5 :progress 0)
+                                        {:type :seeking/adjust-progress
+                                         :delta -1})))
+         (check "reset" 0 (:depth (engine/step dataset s-back {:type :reset})))
          (check "rng deterministic" (engine/rng-next 42 20)
                 (engine/rng-next 42 20))]]
     (println (if (every? true? results) "ALL PASS" "FAILURES"))
