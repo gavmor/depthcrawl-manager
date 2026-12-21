@@ -1,0 +1,815 @@
+(ns depthcrawl.character.creation
+  "ADR-006: draft lifecycle, slot-filling, procedural generation, party roster."
+  (:require [depthcrawl.kernel :as v]
+            [depthcrawl.gen :as gen]))
+
+;; ---------- dataset accessors ----------
+
+(defn char-data [dataset] (:character dataset))
+(defn skill-ids [dataset] (mapv :id (:skills (char-data dataset))))
+(defn drive-ids [dataset] (mapv :id (:drives (char-data dataset))))
+(defn creation-rules [dataset] (:creation (char-data dataset)))
+
+(defn- find-by-id [coll id]
+  (first (filter #(= id (:id %)) coll)))
+
+(defn archetype-def [dataset id]
+  (find-by-id (:archetypes (char-data dataset)) id))
+(defn faction-def [dataset id]
+  (find-by-id (:factions (char-data dataset)) id))
+(defn talent-def [dataset id]
+  (find-by-id (:talents (char-data dataset)) id))
+
+(defn blank? [x]
+  (or (nil? x)
+      (and (string? x)
+           (loop [i 0]
+             (cond (>= i (count x)) true
+                   (= \space (nth x i)) (recur (inc i))
+                   :else false)))
+      (and (vector? x) (empty? x))))
+
+(defn err [code msg] {:code code :msg msg})
+(defn invalid [field code msg] [:invalid {field [(err code msg)]}])
+
+;; ---------- draft construction ----------
+
+(defn- blank-skills [dataset]
+  (into {} (map (fn [s] [s nil]) (skill-ids dataset))))
+(defn- blank-drives [dataset]
+  (into {} (map (fn [d] [d {:rating nil :statement "" :status :active}])
+                (drive-ids dataset))))
+(defn- planned-drives [dataset]
+  ;; A permutation of 8 7 6 5 4 from the start; swap-drive-rating
+  ;; exchanges ratings so it can never stop being one.
+  (let [ratings (get-in (creation-rules dataset) [:planned :drive-ratings])]
+    (into {} (map (fn [d r] [d {:rating r :statement "" :status :active}])
+                  (drive-ids dataset) ratings))))
+
+(defn new-draft
+  "mode :planned or :in-play. Unrevealed Creation-in-Play slots are
+   explicit nil, never a baseline rating."
+  [dataset id mode]
+  {:id id :name "" :concept "" :status :draft :creation-mode mode
+   :faction-id nil :archetype-id nil
+   :primary-skill nil :secondary-skill nil :role-trait ""
+   :skills (blank-skills dataset)
+   :focuses [] :talents []
+   :drives (if (= mode :planned)
+             (planned-drives dataset)
+             (blank-drives dataset))
+   :assets [] :reputation-trait "" :ambition "" :ambition-drive nil
+   :profile {:description "" :background ""}
+   :determination nil :advancement-points nil
+   :declared-traits [] :active-complications 0
+   :gm-edit-mode? false})
+
+(defn effective-traits
+  "Derived, never stored: role trait + faction bonus trait +
+   reputation trait. Clearing a faction leaves no orphan trait."
+  [dataset ch]
+  (vec (filter (fn [t] (not (blank? t)))
+               (into [(:role-trait ch)
+                      (:bonus-trait (faction-def dataset (:faction-id ch)))
+                      (:reputation-trait ch)]
+                     (:declared-traits ch)))))
+
+(defn top-drive-key [ch]
+  (let [rated (filter (fn [[_ d]] (integer? (:rating d))) (:drives ch))]
+    (when (seq rated)
+      (first (first (sort-by (fn [[_ d]] (- (:rating d))) rated))))))
+
+;; ---------- talent / focus / asset entry validity ----------
+
+(defn talent-param-valid? [dataset ch talent]
+  (let [def (talent-def dataset (:id talent))
+        param (:param talent)]
+    (cond
+      (nil? def) false
+      (= :skill (:param-type def))
+      (and (contains? (set (skill-ids dataset)) param)
+           (or (nil? (:min-skill def))
+               (let [rating (get (:skills ch) param)]
+                 (and (integer? rating) (>= rating (:min-skill def))))))
+      (= :drive (:param-type def))
+      (contains? (set (drive-ids dataset)) param)
+      (= :category (:param-type def))
+      (boolean (some #(= param %) (:categories def)))
+      :else (nil? param))))
+
+(defn- talent-key [t] [(:id t) (:param t)])
+
+(defn- talents-valid? [dataset ch talents]
+  (and (every? #(talent-param-valid? dataset ch %) talents)
+       (= (count talents) (count (distinct (map talent-key talents))))))
+
+(defn- focus-entry-valid? [dataset f]
+  (and (contains? (set (skill-ids dataset)) (:skill f))
+       (not (blank? (:label f)))))
+
+(defn- asset-entry-valid? [a]
+  (and (not (blank? (:label a))) (or (= true (:tangible? a)) (= false (:tangible? a)))))
+
+(defn- mandatory-talent-satisfied? [dataset ch]
+  (if-let [faction (faction-def dataset (:faction-id ch))]
+    (boolean (some #(= (talent-key %) (talent-key (:mandatory-talent faction)))
+                   (:talents ch)))
+    true))
+
+;; ---------- accumulating validation ----------
+
+(defn- skills-sum [ch]
+  (reduce + 0 (map (fn [[_ r]] (if (integer? r) r 0)) (:skills ch))))
+
+(defn- focuses-cover? [dataset ch]
+  (let [arch (archetype-def dataset (:archetype-id ch))
+        focus-skills (set (map :skill (:focuses ch)))
+        defaults (set (map (fn [f] [(:skill f) (:label f)])
+                           (:focuses arch)))
+        have (set (map (fn [f] [(:skill f) (:label f)]) (:focuses ch)))]
+    (or (and (contains? focus-skills (:primary-skill ch))
+             (contains? focus-skills (:secondary-skill ch)))
+        (and (seq defaults)
+             (every? #(contains? have %) defaults)))))
+
+(defn planned-validations [dataset ch]
+  (let [rules (get-in (creation-rules dataset) [:planned])
+        arch (archetype-def dataset (:archetype-id ch))]
+    {:name [(err :name-required "Name is required")
+            (fn [_] (not (blank? (:name ch))))]
+     :concept [(err :concept-required "Concept is required")
+               (fn [_] (not (blank? (:concept ch))))]
+     :faction-id [(err :faction-unknown "Unknown faction template")
+                  (fn [_] (or (nil? (:faction-id ch))
+                              (some? (faction-def dataset (:faction-id ch)))))
+                  (err :faction-mandatory-talent
+                       "Faction mandatory talent is required")
+                  (fn [_] (mandatory-talent-satisfied? dataset ch))]
+     :archetype-id [(err :archetype-required "Archetype is required")
+                    (fn [_] (some? arch))
+                    (err :archetype-skills
+                         "Primary/secondary skill must match archetype")
+                    (fn [_] (or (nil? arch)
+                                (and (= (:primary-skill ch)
+                                        (:primary-skill arch))
+                                     (= (:secondary-skill ch)
+                                        (:secondary-skill arch)))))]
+     :skills [(err :skills-range "Every skill must be rated 4-8")
+              (fn [_] (every? (fn [s]
+                                (let [r (get (:skills ch) s)]
+                                  (and (integer? r)
+                                       (<= (:skill-min rules) r
+                                           (:skill-max rules)))))
+                              (skill-ids dataset)))
+              (err :skills-total "Skills must total 28")
+              (fn [_] (= (:skill-total rules) (skills-sum ch)))
+              (err :skills-baseline
+                   "Primary skill at least 6, secondary at least 5")
+              (fn [_] (let [p (get (:skills ch) (:primary-skill ch))
+                            s (get (:skills ch) (:secondary-skill ch))]
+                        (and (integer? p) (>= p 6)
+                             (integer? s) (>= s 5))))]
+     :focuses [(err :focuses-count "Exactly 4 focuses")
+               (fn [_] (= (:focus-count rules) (count (:focuses ch))))
+               (err :focuses-valid "Focuses need a skill and a label")
+               (fn [_] (every? #(focus-entry-valid? dataset %)
+                               (:focuses ch)))
+               (err :focuses-cover
+                    "Focuses must cover primary+secondary or archetype defaults")
+               (fn [_] (focuses-cover? dataset ch))]
+     :talents [(err :talents-count "Exactly 3 talents")
+               (fn [_] (= (:talent-count rules) (count (:talents ch))))
+               (err :talents-valid
+                    "Talents must be known, parameterized, non-duplicate")
+               (fn [_] (talents-valid? dataset ch (:talents ch)))]
+     :drives [(err :drives-permutation "Drive ratings must be 8 7 6 5 4")
+              (fn [_] (= (set (:drive-ratings rules))
+                         (set (map (fn [[_ d]] (:rating d))
+                                   (:drives ch)))))
+              (err :drive-statements
+                   "Drives rated 6-8 need a statement")
+              (fn [_] (every? (fn [[_ d]]
+                                (or (not (integer? (:rating d)))
+                                    (< (:rating d) 6)
+                                    (not (blank? (:statement d)))))
+                              (:drives ch)))]
+     :assets [(err :assets-count "Exactly 3 assets")
+              (fn [_] (= (:asset-count rules) (count (:assets ch))))
+              (err :assets-valid "Assets need a label and tangible flag")
+              (fn [_] (every? asset-entry-valid? (:assets ch)))
+              (err :assets-tangible "At least 1 asset must be tangible")
+              (fn [_] (boolean (some :tangible? (:assets ch))))]
+     :reputation-trait [(err :reputation-required
+                             "Reputation trait is required")
+                        (fn [_] (not (blank? (:reputation-trait ch))))]
+     :ambition [(err :ambition-required "Ambition is required")
+                (fn [_] (not (blank? (:ambition ch))))]}))
+
+(defn validate-planned-draft [dataset ch]
+  (v/validate ch (planned-validations dataset ch)))
+
+(defn in-play-start-validations [dataset ch]
+  (let [rules (get-in (creation-rules dataset) [:in-play])
+        arch (archetype-def dataset (:archetype-id ch))
+        rated-drives (filter (fn [[_ d]] (integer? (:rating d)))
+                             (:drives ch))]
+    {:concept [(err :concept-required "Concept is required")
+               (fn [_] (not (blank? (:concept ch))))]
+     :faction-id [(err :faction-unknown "Unknown faction template")
+                  (fn [_] (or (nil? (:faction-id ch))
+                              (some? (faction-def dataset (:faction-id ch)))))
+                  (err :faction-mandatory-talent
+                       "Faction mandatory talent required up front")
+                  (fn [_] (mandatory-talent-satisfied? dataset ch))]
+     :archetype-id [(err :archetype-required "Archetype is required")
+                    (fn [_] (some? arch))]
+     :skills [(err :in-play-skills
+                   "Primary skill 7, secondary 6, other skills blank")
+              (fn [_] (and (= (:primary-skill-rating rules)
+                              (get (:skills ch) (:primary-skill ch)))
+                           (= (:secondary-skill-rating rules)
+                              (get (:skills ch) (:secondary-skill ch)))
+                           (every? (fn [s]
+                                     (or (= s (:primary-skill ch))
+                                         (= s (:secondary-skill ch))
+                                         (nil? (get (:skills ch) s))))
+                                   (skill-ids dataset))))]
+     :focuses [(err :focuses-count "Exactly 2 starting focuses")
+               (fn [_] (= (:focus-count rules) (count (:focuses ch))))
+               (err :focuses-valid "Focuses need a skill and a label")
+               (fn [_] (every? #(focus-entry-valid? dataset %)
+                               (:focuses ch)))]
+     :talents [(err :talents-min "At least 1 starting talent")
+               (fn [_] (>= (count (:talents ch)) (:talent-min rules)))
+               (err :talents-valid
+                    "Talents must be known, parameterized, non-duplicate")
+               (fn [_] (talents-valid? dataset ch (:talents ch)))]
+     :drives [(err :in-play-drive
+                   "One drive at 8 with a statement, others blank")
+              (fn [_] (and (= 1 (count rated-drives))
+                           (= 8 (:rating (second (first rated-drives))))
+                           (not (blank? (:statement
+                                         (second (first rated-drives)))))))]
+     :assets [(err :assets-count "Exactly 1 starting asset")
+              (fn [_] (= (:asset-count rules) (count (:assets ch))))
+              (err :assets-valid "Asset needs a label and tangible flag")
+              (fn [_] (every? asset-entry-valid? (:assets ch)))]}))
+
+(defn validate-in-play-start [dataset ch]
+  (v/validate ch (in-play-start-validations dataset ch)))
+
+;; ---------- drive status / determination normalization (ADR-003) ----------
+
+(def determination-cap 3)
+
+(defn clamp-determination [n]
+  (when (integer? n) (v/clamp n 0 determination-cap)))
+
+(defn drive-status
+  "Missing :status (pre-ADR-003 saves) reads as :active."
+  [ch drive]
+  (if (= :crossed-out (get-in ch [:drives drive :status]))
+    :crossed-out :active))
+
+(defn normalize-character
+  "Migrate a character map to the ADR-003 shape: every drive gets
+   an explicit :status, Determination clamps to 0..3, declared
+   traits / active complications default. Idempotent."
+  [ch]
+  (-> ch
+      (assoc :drives
+             (into {} (map (fn [[d entry]]
+                             [d (assoc entry :status
+                                       (if (= :crossed-out (:status entry))
+                                         :crossed-out :active))])
+                           (:drives ch))))
+      (assoc :determination (clamp-determination (:determination ch))
+             :declared-traits (vec (:declared-traits ch))
+             :active-complications (or (:active-complications ch) 0))))
+
+(defn gain-determination
+  "Determination gains clamp at the 0..3 cap."
+  [ch n]
+  (assoc ch :determination
+         (v/clamp (+ (or (:determination ch) 0) n) 0 determination-cap)))
+
+;; ---------- lifecycle smart constructors ----------
+
+(defn finalize-planned-character [dataset ch]
+  (let [errors (validate-planned-draft dataset ch)]
+    (if (empty? errors)
+      [:valid (normalize-character
+               (assoc ch :status :play-ready
+                      :ambition-drive (top-drive-key ch)
+                      :determination 1 :advancement-points 0))]
+      [:invalid errors])))
+
+(defn start-in-play [dataset ch]
+  (let [errors (validate-in-play-start dataset ch)]
+    (if (empty? errors)
+      [:valid (normalize-character
+               (assoc ch :status :in-play
+                      :determination 1 :advancement-points 0))]
+      [:invalid errors])))
+
+(defn maybe-complete-character
+  "In-play character whose slots now satisfy Planned rules becomes
+   :complete, unlocking Advancement. Otherwise unchanged."
+  [dataset ch]
+  (if (and (= :in-play (:status ch))
+           (empty? (validate-planned-draft dataset ch)))
+    (normalize-character
+     (assoc ch :status :complete
+            :ambition-drive (top-drive-key ch)
+            :determination (or (:determination ch) 1)
+            :advancement-points (or (:advancement-points ch) 0)))
+    ch))
+
+(defn advancement-eligible? [dataset ch]
+  (and (boolean (some #(= (:status ch) %) [:complete :play-ready]))
+       (empty? (validate-planned-draft dataset ch))))
+
+(defn earn-advancement [dataset ch points]
+  (if (advancement-eligible? dataset ch)
+    [:valid (update ch :advancement-points
+                    (fn [p] (+ (or p 0) (long points))))]
+    [:blocked {:advancement
+               [(err :advancement-locked
+                     "Advancement locked until creation is complete")]}]))
+
+(defn spend-advancement [dataset ch points]
+  (cond
+    (not (advancement-eligible? dataset ch))
+    [:blocked {:advancement
+               [(err :advancement-locked
+                     "Advancement locked until creation is complete")]}]
+    (< (or (:advancement-points ch) 0) (long points))
+    [:blocked {:advancement
+               [(err :advancement-insufficient
+                     "Not enough Advancement Points")]}]
+    :else
+    [:valid (update ch :advancement-points
+                    (fn [p] (- (or p 0) (long points))))]))
+
+;; ---------- slot filling / lock-once-set ----------
+
+(defn- locked? [ch current]
+  (and (not= :draft (:status ch))
+       (not (:gm-edit-mode? ch))
+       (not (blank? current))))
+
+(defn- finish [dataset ch] [:valid (maybe-complete-character dataset ch)])
+
+(defn set-field [dataset ch field value]
+  (if (locked? ch (get ch field))
+    (invalid field :slot-locked
+             "Filled slot is locked (GM edit mode overrides)")
+    (finish dataset (assoc ch field value))))
+
+(defn select-faction [dataset ch faction-id]
+  (cond
+    (and (:faction-id ch) (not= (:faction-id ch) faction-id))
+    (invalid :faction-id :single-faction
+             "Only one faction template; clear it first")
+    (and faction-id (nil? (faction-def dataset faction-id)))
+    (invalid :faction-id :faction-unknown "Unknown faction template")
+    (and (not= :draft (:status ch)) (not (:gm-edit-mode? ch)))
+    (invalid :faction-id :slot-locked
+             "Faction is set at creation (GM edit mode overrides)")
+    :else (finish dataset (assoc ch :faction-id faction-id))))
+
+(defn clear-faction [dataset ch]
+  (if (and (not= :draft (:status ch)) (not (:gm-edit-mode? ch)))
+    (invalid :faction-id :slot-locked
+             "Faction is set at creation (GM edit mode overrides)")
+    (finish dataset (assoc ch :faction-id nil))))
+
+(defn apply-archetype
+  "Editable defaults: Planned primary 6 / secondary 5 / others 4;
+   Creation in Play primary 7 / secondary 6 / others blank.
+   Two focuses and one talent come with it; a faction mandatory
+   talent already chosen is preserved alongside."
+  [dataset ch archetype-id]
+  (let [arch (archetype-def dataset archetype-id)
+        in-play? (= :in-play (:creation-mode ch))]
+    (cond
+      (nil? arch)
+      (invalid :archetype-id :archetype-unknown "Unknown archetype")
+      (and (not= :draft (:status ch)) (not (:gm-edit-mode? ch)))
+      (invalid :archetype-id :slot-locked
+               "Archetype is set at creation (GM edit mode overrides)")
+      :else
+      (let [mandatory (get-in (faction-def dataset (:faction-id ch))
+                              [:mandatory-talent])
+            talents (vec (distinct (filter some?
+                                           [mandatory (:talent arch)])))]
+        (finish dataset
+                (assoc ch
+                       :archetype-id archetype-id
+                       :primary-skill (:primary-skill arch)
+                       :secondary-skill (:secondary-skill arch)
+                       :role-trait (:role-trait arch)
+                       :skills (into {}
+                                     (map (fn [s]
+                                            [s (cond
+                                                 (= s (:primary-skill arch))
+                                                 (if in-play? 7 6)
+                                                 (= s (:secondary-skill arch))
+                                                 (if in-play? 6 5)
+                                                 in-play? nil
+                                                 :else 4)])
+                                          (skill-ids dataset)))
+                       :focuses (vec (:focuses arch))
+                       :talents talents))))))
+
+(defn- skill-budget-ok?
+  "After setting skill to rating, can blank skills still reach the
+   Planned total within 4-8 each?"
+  [dataset ch skill rating]
+  (let [rules (get-in (creation-rules dataset) [:planned])
+        skills (assoc (:skills ch) skill rating)
+        filled (reduce + 0 (map (fn [[_ r]] (if (integer? r) r 0))
+                                skills))
+        blanks (count (filter (fn [[_ r]] (nil? r)) skills))]
+    ;; Planned drafts pass through intermediate totals while the
+    ;; +5 bonus points are being distributed; the reachability
+    ;; bound guards Creation-in-Play blank fills.
+    (or (and (= :draft (:status ch))
+             (= :planned (:creation-mode ch)))
+        (and (<= (+ filled (* blanks (:skill-min rules)))
+                 (:skill-total rules))
+             (<= (:skill-total rules)
+                 (+ filled (* blanks (:skill-max rules))))))))
+
+(defn set-skill [dataset ch skill rating]
+  (let [rules (get-in (creation-rules dataset) [:planned])]
+    (cond
+      (not (contains? (set (skill-ids dataset)) skill))
+      (invalid :skills :skill-unknown "Unknown skill")
+      (not (and (integer? rating)
+                (<= (:skill-min rules) rating (:skill-max rules))))
+      (invalid :skills :skills-range "Skill rating must be 4-8")
+      (locked? ch (get (:skills ch) skill))
+      (invalid :skills :slot-locked
+               "Filled skill is locked (GM edit mode overrides)")
+      (not (skill-budget-ok? dataset ch skill rating))
+      (invalid :skills :skills-budget
+               "Remaining blank skills cannot reach total 28")
+      :else (finish dataset (assoc-in ch [:skills skill] rating)))))
+
+(defn swap-drive-rating [ch drive-a drive-b]
+  (let [a (get-in ch [:drives drive-a :rating])
+        b (get-in ch [:drives drive-b :rating])]
+    (-> ch
+        (assoc-in [:drives drive-a :rating] b)
+        (assoc-in [:drives drive-b :rating] a))))
+
+(defn set-drive [dataset ch drive rating]
+  (cond
+    (not (contains? (set (drive-ids dataset)) drive))
+    (invalid :drives :drive-unknown "Unknown drive")
+    (locked? ch (get-in ch [:drives drive :rating]))
+    (invalid :drives :slot-locked
+             "Filled drive is locked (GM edit mode overrides)")
+    (and (integer? rating)
+         (some (fn [[d v]] (and (not= d drive) (= rating (:rating v))))
+               (:drives ch)))
+    (invalid :drives :drives-duplicate "Drive ratings must be unique")
+    :else (finish dataset (assoc-in ch [:drives drive :rating] rating))))
+
+(defn set-drive-statement [dataset ch drive statement]
+  (cond
+    (= :crossed-out (drive-status ch drive))
+    (invalid :drives :drive/locked
+             "Crossed-out drive: recover it before restating")
+    (locked? ch (get-in ch [:drives drive :statement]))
+    (invalid :drives :slot-locked
+             "Filled statement is locked (GM edit mode overrides)")
+    :else
+    (finish dataset (assoc-in ch [:drives drive :statement] statement))))
+
+(defn- add-entry [dataset ch field entry max-count entry-valid?]
+  (cond
+    (not entry-valid?)
+    (invalid field :entry-invalid "Entry is not valid")
+    (>= (count (get ch field)) max-count)
+    (invalid field :entry-count (str "At most " max-count " entries"))
+    :else (finish dataset (update ch field conj entry))))
+
+(defn add-focus [dataset ch focus]
+  (add-entry dataset ch :focuses focus 4
+             (focus-entry-valid? dataset focus)))
+
+(defn add-talent [dataset ch talent]
+  (cond
+    (some #(= (talent-key %) (talent-key talent)) (:talents ch))
+    (invalid :talents :talent-duplicate
+             "Duplicate talent (id + parameter)")
+    :else (add-entry dataset ch :talents talent 3
+                     (talent-param-valid? dataset ch talent))))
+
+(defn add-asset [dataset ch asset]
+  (add-entry dataset ch :assets asset 3 (asset-entry-valid? asset)))
+
+(defn- set-entry [dataset ch field idx entry entry-valid?]
+  (cond
+    (not (get (get ch field) idx))
+    (invalid field :entry-missing "No entry at that slot")
+    (locked? ch (get (get ch field) idx))
+    (invalid field :slot-locked
+             "Filled slot is locked (GM edit mode overrides)")
+    (not entry-valid?)
+    (invalid field :entry-invalid "Entry is not valid")
+    :else (finish dataset (assoc-in ch [field idx] entry))))
+
+(defn set-focus [dataset ch idx focus]
+  (set-entry dataset ch :focuses idx focus
+             (focus-entry-valid? dataset focus)))
+(defn set-talent [dataset ch idx talent]
+  (set-entry dataset ch :talents idx talent
+             (and (talent-param-valid? dataset ch talent)
+                  (not (some (fn [[i t]]
+                               (and (not= i idx)
+                                    (= (talent-key t) (talent-key talent))))
+                             (map-indexed vector (:talents ch)))))))
+(defn set-asset [dataset ch idx asset]
+  (set-entry dataset ch :assets idx asset (asset-entry-valid? asset)))
+
+(defn- remove-entry [dataset ch field idx]
+  (cond
+    (not (get (get ch field) idx))
+    (invalid field :entry-missing "No entry at that slot")
+    (locked? ch (get (get ch field) idx))
+    (invalid field :slot-locked
+             "Filled slot is locked (GM edit mode overrides)")
+    :else (finish dataset
+                  (assoc ch field
+                         (vec (concat (take idx (get ch field))
+                                      (drop (inc idx) (get ch field))))))))
+
+(defn remove-focus [dataset ch idx] (remove-entry dataset ch :focuses idx))
+(defn remove-talent [dataset ch idx] (remove-entry dataset ch :talents idx))
+(defn remove-asset [dataset ch idx] (remove-entry dataset ch :assets idx))
+
+
+;; ---------- procedural generation (constructive, no rejection) ----------
+
+(defn- gen-skill-steps
+  "Spend the +5 bonus points one step at a time, choosing only
+   among skills below the cap of 8: sum 28 by construction."
+  [dataset ch steps]
+  (if (<= steps 0)
+    (gen/gen-unit ch)
+    (gen/gen-flat-map
+     (gen/gen-one-of (filter (fn [s] (< (get (:skills ch) s) 8))
+                             (skill-ids dataset)))
+     (fn [skill]
+       (gen-skill-steps dataset
+                        (update-in ch [:skills skill] inc)
+                        (dec steps))))))
+
+(defn- legal-talent-instances [dataset ch]
+  (vec (mapcat (fn [def]
+                 (map (fn [param] {:id (:id def) :param param})
+                      (case (:param-type def)
+                        :skill (skill-ids dataset)
+                        :drive (drive-ids dataset)
+                        :category (:categories def)
+                        [nil])))
+               (:talents (char-data dataset)))))
+
+(defn- gen-fill-talents
+  "Mandatory faction talent is already first (apply-archetype
+   preserves it); fill to 3 with distinct legal talents only."
+  [dataset ch]
+  (if (>= (count (:talents ch)) 3)
+    (gen/gen-unit ch)
+    (let [have (set (map talent-key (:talents ch)))
+          candidates (filter (fn [t]
+                               (and (not (contains? have (talent-key t)))
+                                    (talent-param-valid? dataset ch t)))
+                             (legal-talent-instances dataset ch))]
+      (gen/gen-flat-map (gen/gen-one-of candidates)
+                        (fn [t]
+                          (gen-fill-talents dataset
+                                            (update ch :talents conj t)))))))
+
+(defn- gen-fill-focuses
+  "Archetype focuses come first (primary focus first); add generated
+   focuses until there are 4."
+  [dataset ch]
+  (if (>= (count (:focuses ch)) 4)
+    (gen/gen-unit ch)
+    (gen/gen-flat-map
+     (gen/gen-one-of (:skills (char-data dataset)))
+     (fn [skill]
+       (gen-fill-focuses
+        dataset
+        (update ch :focuses conj
+                {:skill (:id skill)
+                 :label (str (:label skill) " focus (placeholder)")}))))))
+
+(defn gen-planned-character
+  "Generator of a finalize-planned-character result. Constructive:
+   faction + archetype chosen, mandatory talent first, skill budget
+   spent in +1 steps capped at 8 (sum 28), primary focus first,
+   drives a shuffled permutation of 8-4 with statements on 6-8,
+   tangible asset first. Routed through the smart constructor, so
+   a [:valid play-ready] result is the contract; [:invalid ...]
+   would be a generator bug. opts may pin :id, :faction-id
+   (nil allowed), :archetype-id."
+  [dataset opts]
+  (let [faction-gen (if (contains? opts :faction-id)
+                      (gen/gen-unit (:faction-id opts))
+                      (gen/gen-map :id
+                                   (gen/gen-one-of
+                                    (:factions (char-data dataset)))))
+        archetype-gen (if (contains? opts :archetype-id)
+                        (gen/gen-unit (:archetype-id opts))
+                        (gen/gen-map :id
+                                     (gen/gen-one-of
+                                      (:archetypes (char-data dataset)))))]
+    (gen/gen-flat-map
+     faction-gen
+     (fn [faction-id]
+       (gen/gen-flat-map
+        archetype-gen
+        (fn [archetype-id]
+          (let [draft (new-draft dataset (or (:id opts) :char-generated)
+                                 :planned)
+                draft (if faction-id
+                        (second (select-faction dataset draft faction-id))
+                        draft)
+                draft (second (apply-archetype dataset draft
+                                               archetype-id))
+                ;; primary focus first, explicitly
+                draft (update draft :focuses
+                              (fn [fs]
+                                (vec (sort-by
+                                      (fn [f]
+                                        (if (= (:skill f)
+                                               (:primary-skill draft))
+                                          0 1))
+                                      fs))))]
+            (gen/gen-flat-map
+             (gen-skill-steps dataset draft 5)
+             (fn [ch]
+               (gen/gen-flat-map
+                (gen-fill-talents dataset ch)
+                (fn [ch]
+                  (gen/gen-flat-map
+                   (gen-fill-focuses dataset ch)
+                   (fn [ch]
+                     (gen/gen-flat-map
+                      (gen/gen-shuffle (drive-ids dataset))
+                      (fn [drive-order]
+                        (gen/gen-flat-map
+                         (gen/gen-sequence
+                          [(gen/gen-one-of [true false])
+                           (gen/gen-one-of [true false])
+                           (gen/gen-int 100 999)])
+                         (fn [[tang2 tang3 suffix]]
+                           (let [ratings [8 7 6 5 4]
+                                 drives (into {}
+                                              (map (fn [d r]
+                                                     [d {:rating r :status :active
+                                                         :statement
+                                                         (if (>= r 6)
+                                                           (str (name d)
+                                                                " statement (placeholder)")
+                                                           "")}])
+                                                   drive-order ratings))
+                                 ch (assoc ch
+                                           :name (str "Generated Agent "
+                                                      suffix
+                                                      " (placeholder)")
+                                           :concept "Generated concept (placeholder)"
+                                           :reputation-trait "Generated reputation (placeholder)"
+                                           :ambition "Generated ambition (placeholder)"
+                                           :drives drives
+                                           :assets
+                                           [{:label "Generated asset (placeholder)"
+                                             :tangible? true}
+                                            {:label "Generated asset (placeholder)"
+                                             :tangible? tang2}
+                                            {:label "Generated asset (placeholder)"
+                                             :tangible? tang3}])]
+                             (gen/gen-unit
+                              (finalize-planned-character
+                               dataset ch))))))))))))))))))))
+
+(defn random-planned-character
+  "seed -> [[:valid play-ready-character] next-seed] (see contract
+   on gen-planned-character)."
+  [dataset seed opts]
+  (gen/run-gen (gen-planned-character dataset opts) seed))
+
+
+;; ---------- party roster ----------
+
+(defn new-party []
+  {:characters {} :order [] :active-id nil :next-id 1 :rng 42
+   :pools {:momentum 0 :threat 0} :bonus-dice 0
+   :skill-test-setup {:skill nil :drive nil :difficulty 1
+                      :auto-ones 0 :modifiers [] :impossible? false
+                      :must-change-drive? false
+                      :contradicted-drive nil
+                      :challenge-override-drive nil}
+   :extended-tests {} :conflict nil :scene-traits []
+   :last-result nil :last-skill-test nil})
+
+(defn normalize-party
+  "Migrate a loaded party to the current shape (ADR-003/004/005):
+   characters normalized (drive :status, Determination clamp),
+   setup/extended/conflict keys defaulted. Idempotent; unknown
+   keys (e.g. a saved :conflict) pass through untouched."
+  [party]
+  (let [base (new-party)]
+    (-> party
+        (assoc :characters
+               (into {} (map (fn [[id ch]] [id (normalize-character ch)])
+                             (:characters party)))
+               :pools (or (:pools party) (:pools base))
+               :bonus-dice (or (:bonus-dice party) 0)
+               :rng (or (:rng party) (:rng base))
+               :skill-test-setup (merge (:skill-test-setup base)
+                                        (:skill-test-setup party))
+               :extended-tests (or (:extended-tests party) {})
+               :scene-traits (vec (:scene-traits party))))))
+
+(defn validate-party [dataset party]
+  (let [chars (:characters party)
+        errors (v/validate
+                party
+                {:characters
+                 [(err :party-characters "Characters must be a map")
+                  (fn [_] (map? chars))
+                  (err :party-statuses "Unknown character status")
+                  (fn [_] (every? (fn [[_ ch]]
+                                    (boolean
+                                     (some (fn [s] (= s (:status ch)))
+                                           [:draft :in-play
+                                            :play-ready :complete])))
+                                  chars))]
+                 :order [(err :party-order
+                              "Order must list each character once")
+                         (fn [_] (and (= (count (:order party))
+                                         (count chars))
+                                      (every? #(contains? chars %)
+                                              (:order party))))]
+                 :pools [(err :party-pools
+                              "Momentum 0-6, Threat >= 0")
+                         (fn [_] (let [pools (:pools party)]
+                                   (or (nil? pools)
+                                       (and (<= 0 (:momentum pools) 6)
+                                            (>= (:threat pools) 0)))))]
+                 :drives [(err :party-drive-status
+                               "Drive status must be :active or :crossed-out")
+                          (fn [_] (every? (fn [[_ ch]]
+                                            (every? (fn [[_ d]]
+                                                      (contains?
+                                                       #{nil :active
+                                                         :crossed-out}
+                                                       (:status d)))
+                                                    (:drives ch)))
+                                          chars))
+                          (err :party-determination
+                               "Determination must be 0-3")
+                          (fn [_] (every? (fn [[_ ch]]
+                                            (let [d (:determination ch)]
+                                              (or (nil? d)
+                                                  (and (integer? d)
+                                                       (<= 0 d 3)))))
+                                          chars))]
+                 :active-id [(err :party-active
+                                  "Active character must exist")
+                             (fn [_] (or (nil? (:active-id party))
+                                         (contains? chars
+                                                    (:active-id party))))]})]
+    {:valid? (empty? errors) :errors errors}))
+
+(defn party->edn [party] (pr-str party))
+
+(defn ally-opts
+  "Build ally assistance opts from a roster character: their own
+   skill+drive target and focus crit. nil when unrated/missing."
+  [party ally-id skill drive focus?]
+  (let [a (get (:characters party) ally-id)
+        sr (get (:skills a) skill)
+        dr (get-in a [:drives drive :rating])]
+    (when (and a (integer? sr) (integer? dr))
+      {:id ally-id :target (+ sr dr) :skill-rating sr
+       :focus? (boolean focus?)})))
+
+(defn active-character [party]
+  (get (:characters party) (:active-id party)))
+
+(defn with-result [party result]
+  (if (= :valid (first result))
+    (let [ch (second result)]
+      (-> party
+          (assoc-in [:characters (:id ch)] ch)
+          (assoc :last-result [:valid (:id ch)])))
+    (assoc party :last-result result)))
+
+

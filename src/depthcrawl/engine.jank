@@ -271,7 +271,7 @@
     :asset-zones (or (:asset-zones spec)
                      {:party (:current-node-id state)})}))
 
-(defn step [dataset state event]
+(defn step* [dataset state event]
   (case (:type event)
     :select-world
     (select-world* dataset state (:world event) (:entrance-id event))
@@ -372,7 +372,7 @@
 
     :turn/confirm
     (if-let [pending (:pending-confirm state)]
-      (step dataset state {:type :action :action :entrance
+      (step* dataset state {:type :action :action :entrance
                            :dice (:dice pending) :confirmed? true})
       state)
 
@@ -459,3 +459,13 @@
 
     :reset (assoc (initial-state dataset) :world (:world state))
     state))
+
+(defn step
+  "ADR-006 unified contract: (step dataset state cmd) ->
+   [:valid next-state] | [:invalid errors]. Unknown command types
+   are invalid and leave state untouched (carried as :state)."
+  [dataset state cmd]
+  (if (and (map? cmd) (keyword? (:type cmd)))
+    [:valid (step* dataset state cmd)]
+    [:invalid {:code :cmd/malformed :state state
+               :msg "Command must be a map with keyword :type."}]))

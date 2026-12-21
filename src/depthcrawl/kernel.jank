@@ -1,4 +1,4 @@
-(ns depthcrawl.validation
+(ns depthcrawl.kernel
   "Bottom layer (ADR-001): generic pure validation combinators,
    clamp, and the deterministic LCG d20 draw. No domain knowledge,
    no side effects. Accumulating validation: every predicate is

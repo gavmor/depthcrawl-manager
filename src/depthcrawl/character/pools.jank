@@ -1,0 +1,82 @@
+(ns depthcrawl.character.pools
+  "ADR-006: Momentum/Threat pools, bonus dice, succeed at a cost."
+  (:require [depthcrawl.kernel :as v]
+            [depthcrawl.character.creation :as creation]))
+
+;; ---------- resource pools (ADR-002) ----------
+
+(def momentum-cap 6)
+(def bonus-die-costs [1 2 3])
+
+(defn buy-bonus-die
+  "Pre-roll: purchase the next bonus die (pool 2->5d20 max) at
+   escalating cost 1/2/3, paid from Momentum or added to Threat.
+   Total transition: [:valid party] / [:invalid errors]."
+  [party payment]
+  (let [bought (or (:bonus-dice party) 0)
+        pools (or (:pools party) {:momentum 0 :threat 0})]
+    (cond
+      (>= bought 3)
+      [:invalid {:bonus-dice [(creation/err :bonus-cap
+                                   "Pool capped at 5d20")]}]
+      (not (contains? #{:momentum :threat} payment))
+      [:invalid {:bonus-dice [(creation/err :bonus-payment
+                                   "Pay Momentum or add Threat")]}]
+      (and (= payment :momentum)
+           (< (:momentum pools) (nth bonus-die-costs bought)))
+      [:invalid {:bonus-dice [(creation/err :bonus-momentum
+                                   "Insufficient Momentum")]}]
+      :else
+      [:valid (-> party
+                  (assoc :pools
+                         (if (= payment :momentum)
+                           (update pools :momentum
+                                   - (nth bonus-die-costs bought))
+                           (update pools :threat
+                                   + (nth bonus-die-costs bought))))
+                  (assoc :bonus-dice (inc bought)))])))
+
+(defn adjust-pool
+  "GM adjustment: Momentum clamped 0-6, Threat floored at 0."
+  [party pool delta]
+  (let [pools (or (:pools party) {:momentum 0 :threat 0})]
+    (assoc party :pools
+           (case pool
+             :momentum (update pools :momentum
+                               (fn [m] (v/clamp (+ m delta)
+                                                0 momentum-cap)))
+             :threat (update pools :threat
+                             (fn [t] (max 0 (+ t delta))))
+             pools))))
+
+(defn adjust-momentum
+  "Public pool API for upper layers (ADR-005: conflict.jank spends
+   Momentum through here, never by reaching into :pools)."
+  [party delta]
+  (adjust-pool party :momentum delta))
+
+(defn adjust-threat [party delta]
+  (adjust-pool party :threat delta))
+
+(defn succeed-at-cost
+  "Convert a failed Difficulty 1-5 test to a bare pass: 0 Momentum
+   generated, +1 Complication on the lead. [:valid party] /
+   [:invalid errors]."
+  [party]
+  (let [r (:last-skill-test party)]
+    (if (and r (:valid? r) (not (:passed? r))
+             (<= 1 (:difficulty r) 5)
+             (not (:success-at-cost? r)))
+      [:valid (assoc party :last-skill-test
+                     (-> r
+                         (assoc :passed? true
+                                :success-at-cost? true
+                                :excess-successes 0
+                                :momentum-generated 0)
+                         (update :complications inc)
+                         (update-in [:complications-by-char
+                                     (:char-id r)]
+                                    (fn [n] (inc (or n 0))))))]
+      [:invalid {:skill-test [(creation/err :success-at-cost
+                                   "Only a failed Difficulty 1-5 test")]}])))
+

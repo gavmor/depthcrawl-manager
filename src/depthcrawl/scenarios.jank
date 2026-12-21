@@ -1,0 +1,57 @@
+(ns depthcrawl.scenarios
+  "ADR-006 single-source scenario catalog: pure data records
+   {:name :context :init (fn [dataset] state) :cmds [cmd ...]
+    :expect (fn [state] bool)} executed by one runner over the
+   unified step contract. Both core_test and cli checks invoke
+   run-all, so the suites cannot drift."
+  (:require [depthcrawl.engine :as engine]
+            [depthcrawl.character :as character]
+            [depthcrawl.conflict :as conflict]))
+
+(def ^:private dice {:loc [10 12] :det [5 5] :evt [10 12]
+                     :enc-check 20 :enc [20 20]})
+
+(def catalog
+  [{:name "scenario: entrance depth 0"
+    :context :depthcrawl
+    :init (fn [ds] (engine/initial-state ds))
+    :cmds [{:type :action :action :entrance :dice dice}]
+    :expect (fn [s] (= 0 (:depth s)))}
+   {:name "scenario: go-deeper increments depth"
+    :context :depthcrawl
+    :init (fn [ds] (engine/initial-state ds))
+    :cmds [{:type :action :action :entrance :dice dice}
+           {:type :action :action :go-deeper :dice dice}]
+    :expect (fn [s] (= 1 (:depth s)))}
+   {:name "scenario: party/new creates active character"
+    :context :character
+    :init (fn [_] (character/new-party))
+    :cmds [{:type :party/new :mode :planned}]
+    :expect (fn [p] (some? (:active-id p)))}
+   {:name "scenario: conflict unknown command invalid"
+    :context :conflict
+    :init (fn [_] (character/new-party))
+    :cmds [{:type :conflict/bogus}]
+    :expect (fn [r] (= :invalid (first r)))}])
+
+(defn- step-for [context]
+  (case context
+    :depthcrawl engine/step
+    :character character/step
+    :conflict conflict/step))
+
+(defn run-scenario
+  "Fold cmds through the context step; returns [name pass?]."
+  [dataset {:keys [name context init cmds expect]}]
+  (let [step (step-for context)
+        result (reduce (fn [state cmd]
+                         (let [r (step dataset state cmd)]
+                           (if (= :valid (first r))
+                             (second r)
+                             (reduced r))))
+                       (init dataset)
+                       cmds)]
+    [name (boolean (expect result))]))
+
+(defn run-all [dataset]
+  (mapv #(run-scenario dataset %) catalog))

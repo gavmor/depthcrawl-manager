@@ -1,0 +1,290 @@
+(ns depthcrawl.character.resolution
+  "ADR-006: 2d20 skill tests, modifiers/feasibility, extended tests."
+  (:require [depthcrawl.kernel :as v]
+            [depthcrawl.character.creation :as creation]))
+
+;; ---------- 2d20 skill tests (ADR-002) ----------
+
+(defn comp-min-for-level
+  "Complication range floor: Level 1 Normal 20 .. Level 5
+   Treacherous 16-20."
+  [level]
+  (- 21 (v/clamp (or level 1) 1 5)))
+
+(defn score-die
+  "One die vs target: critical (1, or <= skill with focus) = 2
+   successes, <= target = 1, else 0. Complication at/above the
+   level's range floor."
+  [die target crit-threshold comp-level]
+  {:die die
+   :successes (cond (<= die crit-threshold) 2
+                    (<= die target) 1
+                    :else 0)
+   :critical? (<= die crit-threshold)
+   :complication? (>= die (comp-min-for-level comp-level))})
+
+(def roll-outcome-monoid
+  "Uniform aggregation for lead + ally dice: dice concatenate,
+   successes/complications add, complications-by-char merges
+   pointwise. Identity + associative combine (law-checked in CLI)."
+  {:empty {:dice [] :successes 0
+           :complications-by-char {} :total-complications 0}
+   :combine (fn [a b]
+              {:dice (into (:dice a) (:dice b))
+               :successes (+ (:successes a) (:successes b))
+               :complications-by-char
+               (v/merge-maps-with + (:complications-by-char a)
+                                  (:complications-by-char b))
+               :total-complications (+ (:total-complications a)
+                                       (:total-complications b))})})
+
+(defn score-die->outcome
+  "Lift a scored die into a RollOutcome; a complication is
+   attributed to every id in comp-targets (lead, or lead+ally)."
+  [scored comp-targets]
+  {:dice [scored]
+   :successes (:successes scored)
+   :complications-by-char (if (:complication? scored)
+                            (into {} (map (fn [id] [id 1])
+                                          comp-targets))
+                            {})
+   :total-complications (if (:complication? scored) 1 0)})
+
+(defn- outcome-of-dice [dice target crit comp-level comp-targets]
+  (v/fold-map roll-outcome-monoid
+              (fn [d] (score-die->outcome
+                       (score-die d target crit comp-level)
+                       comp-targets))
+              dice))
+
+(defn- focus-applies? [ch skill opts]
+  (boolean (or (:focus? opts)
+               (some (fn [f]
+                       (and (= skill (:skill f))
+                            (= (:focus-label opts) (:label f))))
+                     (:focuses ch)))))
+
+(defn resolve-ally-outcome
+  "Ally assistance: strictly 1d20 vs ally skill+drive, optional
+   focus crit. Complications attribute to lead and ally. Successes
+   are zeroed by the caller when the lead scored none."
+  [lead-id ally comp-level]
+  (let [crit (if (:focus? ally) (:skill-rating ally) 1)]
+    (score-die->outcome
+     (score-die (:die ally) (:target ally) crit comp-level)
+     [lead-id (:id ally)])))
+
+
+;; ---------- traits/assets modifiers + feasibility (ADR-004) ----------
+;; Modifier descriptors live on the test setup:
+;; {:label "Guild Pass" :effect :enable}
+;; {:label "Fine Crysknife" :effect :reduce-diff}
+;; {:label "Blinding Sandstorm" :effect :increase-diff}
+
+(def modifier-deltas
+  {:reduce-diff -1
+   :increase-diff 1
+   :enable 0})
+
+(defn effective-difficulty
+  "Base difficulty shifted by trait/asset modifiers, clamped 0..5."
+  [base-diff modifiers]
+  (let [delta (reduce + 0 (map (fn [m] (get modifier-deltas
+                                            (:effect m) 0))
+                               modifiers))]
+    (v/clamp (+ (or base-diff 1) delta) 0 5)))
+
+(defn validate-test-feasibility
+  "Impossible actions are blocked unless an :enable trait/asset
+   modifier is applied. [:valid setup] / [:invalid error]; runs
+   before any dice are drawn, so a block consumes no RNG/pools."
+  [setup]
+  (let [enabled? (boolean (some (fn [m] (= :enable (:effect m)))
+                                (:modifiers setup)))]
+    ((v/require-pred (fn [_] (or (not (:impossible? setup)) enabled?))
+                     {:code :test/impossible
+                      :msg "Action is impossible without an enabling Trait or Asset."})
+     setup)))
+
+(defn test-blocker
+  "Pre-roll gate shared by every roller (party skill tests,
+   conflict movement): crossed-out drive or unenabled impossible
+   action. Returns an error map or nil. Checked before drawing
+   dice, so a blocked test consumes no RNG or Momentum."
+  [ch opts]
+  (cond
+    (and (= :crossed-out (creation/drive-status ch (:drive opts)))
+         (not (:allow-crossed-drive? opts)))
+    {:code :drive/locked
+     :msg "Drive is crossed out and locked until recovered."}
+    (= :invalid (first (validate-test-feasibility opts)))
+    (second (validate-test-feasibility opts))
+    :else nil))
+
+(defn resolve-skill-test
+  "Composable 2d20 resolution. opts: :skill :drive :difficulty
+   0-5 (base; :modifiers shift it via effective-difficulty)
+   :impossible? + :modifiers (feasibility gate, ADR-004)
+   :focus?/:focus-label :dice (explicit d20 drawn for the pool;
+   :auto-ones literal 1s are prepended to them, ADR-003)
+   :comp-level 1-5 :momentum (current pool, for banking)
+   :allies [{:id :die :target :skill-rating :focus?}]
+   (legacy single :ally also accepted). Difficulty 0 passes and
+   banks every success; surplus banks into Momentum capped at 6.
+   Ally successes count only if the lead scored at least 1.
+   A crossed-out drive or unenabled impossible action is creation/invalid
+   before any scoring."
+  [dataset ch opts]
+  (let [skill (:skill opts) drive (:drive opts)
+        skill-rating (get (:skills ch) skill)
+        drive-rating (get-in ch [:drives drive :rating])
+        auto-ones (v/clamp (or (:auto-ones opts) 0) 0 5)
+        dice (into (vec (repeat auto-ones 1)) (:dice opts))
+        base-difficulty (v/clamp (or (:difficulty opts) 1) 0 5)
+        difficulty (effective-difficulty base-difficulty
+                                         (:modifiers opts))
+        comp-level (v/clamp (or (:comp-level opts) 1) 1 5)
+        allies (vec (or (:allies opts)
+                        (when (:ally opts) [(:ally opts)])))
+        valid-die? (fn [d] (and (integer? d) (<= 1 d 20)))
+        blocker (test-blocker ch opts)]
+    (cond
+      blocker
+      {:valid? false :code (:code blocker)
+       :errors {:skill-test [(creation/err (:code blocker) (:msg blocker))]}}
+      (not (and (integer? skill-rating) (integer? drive-rating)
+                (<= 2 (count dice) 5)
+                (every? valid-die? dice)
+                (every? (fn [a] (and (valid-die? (:die a))
+                                     (integer? (:target a))))
+                        allies)))
+      {:valid? false
+       :errors {:skill-test [(creation/err :skill-test-invalid
+                                  "Need rated skill+drive, 2-5 d20, ally 1d20 each")]}}
+      :else
+      (let [target (+ skill-rating drive-rating)
+            focus? (focus-applies? ch skill opts)
+            crit (if focus? skill-rating 1)
+            lead (outcome-of-dice dice target crit comp-level [(:id ch)])
+            ally-outcomes (mapv (fn [a]
+                                  (resolve-ally-outcome (:id ch) a
+                                                        comp-level))
+                                allies)
+            ally-succ (if (pos? (:successes lead))
+                        (reduce + 0 (map :successes ally-outcomes))
+                        0)
+            combined (reduce (:combine roll-outcome-monoid)
+                             lead ally-outcomes)
+            successes (+ (:successes lead) ally-succ)
+            passed? (>= successes difficulty)
+            surplus (if passed? (- successes difficulty) 0)
+            momentum (or (:momentum opts) 0)
+            banked (min surplus (- 6 momentum))]
+        {:valid? true :skill skill :drive drive :char-id (:id ch)
+         :skill-rating skill-rating :drive-rating drive-rating
+         :target target :difficulty difficulty
+         :base-difficulty base-difficulty
+         :modifiers (vec (:modifiers opts))
+         :auto-ones auto-ones
+         :focus? focus? :focus-label (:focus-label opts)
+         :crit-threshold crit :comp-level comp-level
+         :comp-min (comp-min-for-level comp-level)
+         :dice dice :per-die (vec (take (count dice)
+                                        (:dice combined)))
+         :lead-successes (:successes lead)
+         :ally-successes ally-succ
+         :allies allies
+         :outcome combined
+         :successes successes
+         :passed? passed?
+         :excess-successes surplus
+         :momentum-before momentum
+         :momentum-generated banked
+         :momentum-after (+ momentum banked)
+         :complications (:total-complications combined)
+         :complications-by-char (:complications-by-char combined)}))))
+
+(defn roll-lead-outcome
+  "Draw the lead pool: :auto-ones literal 1s prepended, only the
+   remaining (pool-size - auto-ones) dice drawn via
+   kernel/draw-n-d20 (ADR-003). State action over the seed:
+   returns [dice-vector next-seed] when run. Pool clamps 2..5,
+   auto-ones clamp to the pool."
+  [pool-size auto-ones]
+  (let [pool (v/clamp pool-size 2 5)
+        auto (v/clamp (or auto-ones 0) 0 pool)]
+    (v/state-map (v/draw-n-d20 (- pool auto))
+                 (fn [drawn] (into (vec (repeat auto 1)) drawn)))))
+
+(defn roll-skill-test
+  "Draw dice via State combinators: lead pool (2 + :bonus-dice,
+   cap 5, auto-ones prepended) then one die per ally.
+   [result next-seed]; no manual rng threading at the call site.
+   Callers gate with test-blocker first so a blocked test draws
+   nothing."
+  [dataset ch opts seed]
+  (let [pool (v/clamp (+ 2 (or (:bonus-dice opts) 0)) 2 5)
+        auto (v/clamp (or (:auto-ones opts) 0) 0 pool)
+        allies (vec (or (:allies opts)
+                        (when (:ally opts) [(:ally opts)])))
+        draw (v/state-map2 (roll-lead-outcome pool auto)
+                           (v/draw-n-d20 (count allies))
+                           (fn [lead-dice ally-dice]
+                             [lead-dice ally-dice]))
+        [[dice ally-dice] seed] (draw seed)
+        ;; dice already include the auto 1s; resolve must not
+        ;; prepend them a second time
+        opts (assoc opts :dice dice :auto-ones 0
+                    :allies (vec (map (fn [a d] (assoc a :die d))
+                                      allies ally-dice)))
+        result (resolve-skill-test dataset ch opts)]
+    [(assoc result :auto-ones auto) seed]))
+
+
+(defn start-extended-test
+  "Register an Extended Test under [:extended-tests id] with a
+   positive :requirement; progress starts 0, status :active."
+  [state {:keys [id label requirement]}]
+  (cond
+    (or (nil? id) (not (integer? requirement)) (not (pos? requirement)))
+    [:invalid {:code :extended/invalid-spec
+               :msg "Extended Test requires an id and positive requirement."}]
+    (contains? (:extended-tests state) id)
+    [:invalid {:code :extended/duplicate
+               :msg "Extended Test id already registered."}]
+    :else
+    [:valid (assoc-in state [:extended-tests id]
+                      {:id id :label (or label (str id))
+                       :requirement requirement
+                       :progress 0 :status :active})]))
+
+(defn advance-extended-test
+  "Add points to an active Extended Test; progress is monotonic,
+   clamped at :requirement, and :status derives to :complete at
+   >= requirement. Negative points and post-completion updates
+   are invalid."
+  [state id points]
+  (let [test (get-in state [:extended-tests id])]
+    (-> [:valid test]
+        (v/result-bind
+         (v/require-pred some?
+                         {:code :extended/not-found
+                          :msg "Extended Test not found."}))
+        (v/result-bind
+         (v/require-pred (fn [t] (= :active (:status t)))
+                         {:code :extended/already-complete
+                          :msg "Extended Test is already complete."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (and (integer? points)
+                                      (not (neg? points))))
+                         {:code :extended/negative-points
+                          :msg "Extended Test progress cannot be negative."}))
+        (v/result-bind
+         (fn [t]
+           (let [next-p (min (:requirement t) (+ (:progress t) points))]
+             [:valid (assoc-in state [:extended-tests id]
+                               (assoc t :progress next-p
+                                      :status (if (>= next-p
+                                                      (:requirement t))
+                                                :complete :active)))]))))))
+

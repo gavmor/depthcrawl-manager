@@ -6,7 +6,8 @@
             [depthcrawl.loader :as loader]
             [depthcrawl.character :as character]
             [depthcrawl.conflict :as conflict]
-            [depthcrawl.validation :as validation])
+            [depthcrawl.kernel :as validation]
+            [studio.components :as components])
   (:include "plot_bridge.hpp")
   (:include "fs_bridge.hpp")
   (:include "cstdlib")
@@ -78,7 +79,7 @@
 (defn- dispatch! [event]
   (swap! app-state
          (fn [{:keys [dataset session] :as app}]
-           (assoc app :session (engine/step dataset session event)))))
+           (assoc app :session (second (engine/step dataset session event))))))
 
 (defn- world-label [dataset world]
   (get-in dataset [:worlds world :label]))
@@ -105,35 +106,17 @@
   (dispatch! (merge {:type :action :action action :dice (roll-dice!)}
                     extra)))
 
-(defn- card! [label r right-w]
-  (when r
-    (let [entry (:entry r)]
-      (text-colored (nth ink 0) (nth ink 1) (nth ink 2)
-                    (str label " -- " (:title entry)
-                         "   [2d20 " (pr-str (:dice r)) " = " (:raw r)
-                         " + depth-bonus " (:depth-bonus r)
-                         " -> key " (:key r)
-                         (when (:clamped? r) " clamped") "]"))
-      (begin-pane (str "read-aloud-" label) (- right-w 24.0) 54.0
-                  false 0.93 0.97 0.94)
-      (text-colored (nth teal 0) (nth teal 1) (nth teal 2)
-                    (str "Read aloud: " (:read-aloud entry)))
-      (end-pane)
-      (when (:domain-tag entry)
-        (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
-                      (str "Domain tag: " (:domain-tag entry))))
-      (text-colored 0.45 0.48 0.52 (str "GM notes: " (:notes entry)))
-      (separator)
-      (doseq [[i fu] (map-indexed vector (:follow-ups r))]
-        (card! (str "follow-up encounters " (inc i)) fu right-w)))))
 
 ;; ---------- character mode (ADR-001) ----------
 (defn- char-dispatch! [event]
   (swap! app-state
          (fn [app]
-           (assoc app :party (character/party-step (:dataset app)
+           (assoc app :party (let [r (character/step (:dataset app)
                                                    (:party app)
-                                                   event)))))
+                                                   event)]
+                                      (if (= :valid (first r))
+                                        (second r)
+                                        (:state (second r))))))))
 
 (defn- party-result!
   "Fold a [:valid party]/[:invalid err] core transition (conflict
@@ -730,7 +713,7 @@
             (when (:pending-opposing-shift? conf)
               (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
                             "Bold move: shift an opposing asset 1 zone")
-              (doseq [zone (validation/neighbors
+              (doseq [zone (kernel/neighbors
                             (:zones conf)
                             (get (:asset-zones conf) :opposing-asset))]
                 (when (button (str "Shift opposing asset to "
@@ -744,7 +727,7 @@
             (when (:pending-enemy-shift? conf)
               (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
                             "Failed move: enemy shifts your asset 1 zone")
-              (doseq [zone (validation/neighbors
+              (doseq [zone (kernel/neighbors
                             (:zones conf)
                             (get (:asset-zones conf) :asset-1))]
                 (when (button (str "Enemy shifts asset-1 to "
@@ -1132,13 +1115,13 @@
                          (str "   last action " (name (:action turn))
                               "   enc-check " (:enc-check turn)
                               "/" (:enc-threshold turn)))))
-            (card! "locations" (:location node) right-w)
-            (card! "details" (:detail node) right-w)
-            (card! "events" (:event node) right-w)
+            (components/card! "locations" (:location node) right-w)
+            (components/card! "details" (:detail node) right-w)
+            (components/card! "events" (:event node) right-w)
             (when (:encounter-triggered? turn)
               (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
                             "Encounter triggered")
-              (card! "encounters" (:encounter turn) right-w))))
+              (components/card! "encounters" (:encounter turn) right-w))))
       (end-pane))))
     (end-root)))
 

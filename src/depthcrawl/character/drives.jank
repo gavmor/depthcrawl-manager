@@ -1,0 +1,312 @@
+(ns depthcrawl.character.drives
+  "ADR-006: Determination spends, contradictions, drive recovery."
+  (:require [depthcrawl.kernel :as v]
+            [depthcrawl.character.creation :as creation]
+            [depthcrawl.character.resolution :as resolution]
+            [depthcrawl.character.pools :as pools]))
+
+;; ---------- determination spends (ADR-003) ----------
+;; Party-level total transitions: [:valid party] / [:invalid creation/err].
+;; Every precondition and effect-specific validation runs before
+;; Determination is decremented, so an creation/invalid spend changes
+;; nothing. The :extra-action flag key (:extra-action-granted?
+;; inside :conflict) is owned by depthcrawl.conflict's state shape
+;; (ADR-005); it is set here by plain assoc-in so this namespace
+;; keeps zero knowledge of, and no dependency on, conflict zones.
+
+(defn apply-trait-declaration
+  "Declaration spend effect: add/edit/remove a character trait.
+   decl {:action :add :trait s} | {:action :edit :idx n :trait s}
+   (or :from s instead of :idx) | {:action :remove :idx n}.
+   [:valid ch] / [:invalid creation/err]; declared traits join
+   effective-traits."
+  [ch decl]
+  (let [traits (vec (:declared-traits ch))
+        idx (if (integer? (:idx decl))
+              (:idx decl)
+              (first (map first
+                          (filter (fn [[_ t]] (= t (:from decl)))
+                                  (map-indexed vector traits)))))
+        bad (fn [msg] [:invalid {:code :declaration/invalid :msg msg}])]
+    (case (:action decl)
+      :add (cond
+             (creation/blank? (:trait decl)) (bad "Declared trait needs a label.")
+             (some (fn [t] (= t (:trait decl))) traits)
+             (bad "Trait already declared.")
+             :else [:valid (assoc ch :declared-traits
+                                  (conj traits (:trait decl)))])
+      :edit (cond
+              (creation/blank? (:trait decl)) (bad "Declared trait needs a label.")
+              (not (and (integer? idx) (<= 0 idx) (< idx (count traits))))
+              (bad "No declared trait to edit.")
+              (some (fn [[i t]] (and (not= i idx) (= t (:trait decl))))
+                    (map-indexed vector traits))
+              (bad "Trait already declared.")
+              :else [:valid (assoc ch :declared-traits
+                                   (assoc traits idx (:trait decl)))])
+      :remove (if (and (integer? idx) (<= 0 idx) (< idx (count traits)))
+                [:valid (assoc ch :declared-traits
+                               (vec (concat (take idx traits)
+                                            (drop (inc idx) traits))))]
+                (bad "No declared trait to remove."))
+      (bad "Declaration action must be :add, :edit, or :remove."))))
+
+(defn- reroll-effect
+  "Re-roll selected lead dice of :last-skill-test: replacements
+   from spec :dice (deterministic) or drawn from party :rng via
+   kernel/draw-n-d20. Re-folds through resolution/resolve-skill-test and
+   moves group Momentum by the net surplus delta, clamped 0..6."
+  [dataset party ch spec]
+  (let [last-test (:last-skill-test party)
+        indices (vec (:reroll-indices spec))
+        dice (vec (:dice last-test))]
+    (cond
+      (not (and last-test (:valid? last-test)))
+      [:invalid {:code :reroll/no-test
+                 :msg "No rolled skill test to re-roll."}]
+      (or (empty? indices)
+          (not= (count indices) (count (distinct indices)))
+          (not (every? (fn [i] (and (integer? i)
+                                    (<= 0 i) (< i (count dice))))
+                       indices)))
+      [:invalid {:code :reroll/invalid-indices
+                 :msg "Re-roll indices must pick distinct rolled dice."}]
+      (and (:dice spec)
+           (not (and (= (count indices) (count (:dice spec)))
+                     (every? (fn [d] (and (integer? d) (<= 1 d 20)))
+                             (:dice spec)))))
+      [:invalid {:code :reroll/invalid-dice
+                 :msg "Replacement dice must be d20 per index."}]
+      :else
+      (let [[replacements rng] (if (:dice spec)
+                                 [(vec (:dice spec)) (:rng party)]
+                                 ((v/draw-n-d20 (count indices))
+                                  (:rng party)))
+            new-dice (reduce (fn [ds [i d]] (assoc ds i d))
+                             dice (map vector indices replacements))
+            result (resolution/resolve-skill-test
+                    dataset ch
+                    {:skill (:skill last-test) :drive (:drive last-test)
+                     :difficulty (:base-difficulty last-test)
+                     :modifiers (:modifiers last-test)
+                     :focus? (:focus? last-test)
+                     :focus-label (:focus-label last-test)
+                     :comp-level (:comp-level last-test)
+                     :dice new-dice :auto-ones 0
+                     :allies (:allies last-test)
+                     :momentum (:momentum-before last-test)
+                     ;; the test was already rolled; a drive crossed
+                     ;; out since does not retroactively lock it
+                     :allow-crossed-drive? true})
+            delta (- (:excess-successes result)
+                     (:excess-successes last-test))
+            momentum (v/clamp (+ (get-in party [:pools :momentum] 0)
+                                 delta)
+                              0 pools/momentum-cap)]
+        [:valid (-> party
+                    (assoc :rng rng
+                           :last-skill-test
+                           (assoc result
+                                  :rerolled? true
+                                  :reroll-indices indices
+                                  :momentum-after momentum
+                                  :momentum-generated
+                                  (- momentum
+                                     (:momentum-before last-test))))
+                    (assoc-in [:pools :momentum] momentum))]))))
+
+(defn spend-determination
+  "Spend 1 Determination on an aligned drive statement (ADR-003).
+   spec {:drive :aligned? true :effect
+         :automatic-1 | :reroll | :declaration | :extra-action
+         :char-id (default active) :reroll-indices [] :dice []
+         :declaration {...}}.
+   Preconditions: Determination >= 1, drive :active, aligned?
+   with a non-empty statement. Effects: :automatic-1 increments
+   :auto-ones on :skill-test-setup (prepended 1s at roll time);
+   :reroll redraws selected dice and re-folds Momentum;
+   :declaration adds/edits/removes a trait; :extra-action sets
+   [:conflict :extra-action-granted?] (conflict-owned key,
+   ADR-005). [:valid party] / [:invalid {:code :msg}]."
+  [dataset party spec]
+  (let [char-id (or (:char-id spec) (:active-id party))
+        ch (get (:characters party) char-id)
+        drive (or (:drive spec) (get-in party [:skill-test-setup :drive]))
+        effect (:effect spec)
+        creation/invalid (fn [code msg] [:invalid {:code code :msg msg}])]
+    (cond
+      (nil? ch)
+      (creation/invalid :party/no-active-character "No character to spend for.")
+      (not (contains? #{:automatic-1 :reroll :declaration :extra-action}
+                      effect))
+      (creation/invalid :determination/unknown-effect
+               "Effect must be :automatic-1, :reroll, :declaration, or :extra-action.")
+      (< (or (:determination ch) 0) 1)
+      (creation/invalid :determination/insufficient
+               "Determination spend needs at least 1 Determination.")
+      (nil? (get (:drives ch) drive))
+      (creation/invalid :drive/unknown "Choose a drive for the spend.")
+      (= :crossed-out (creation/drive-status ch drive))
+      (creation/invalid :drive/locked
+               "Crossed-out drive cannot fuel Determination spends.")
+      (or (not (:aligned? spec))
+          (creation/blank? (get-in ch [:drives drive :statement])))
+      (creation/invalid :determination/unaligned
+               "Spend needs an aligned, non-empty drive statement.")
+      :else
+      (let [setup (or (:skill-test-setup party) {:auto-ones 0})
+            applied
+            (case effect
+              :automatic-1
+              (if (>= (or (:auto-ones setup) 0) 5)
+                (creation/invalid :determination/auto-ones-cap
+                         "Automatic 1s already fill the pool.")
+                [:valid (assoc party :skill-test-setup
+                               (assoc setup :drive drive
+                                      :auto-ones
+                                      (inc (or (:auto-ones setup) 0))))])
+              :reroll (reroll-effect dataset party ch spec)
+              :declaration
+              (let [r (apply-trait-declaration ch (:declaration spec))]
+                (if (= :valid (first r))
+                  [:valid (assoc-in party [:characters char-id]
+                                    (second r))]
+                  r))
+              :extra-action
+              (if (map? (:conflict party))
+                [:valid (assoc-in party
+                                  [:conflict :extra-action-granted?]
+                                  true)]
+                (creation/invalid :conflict/none
+                         "Extra Action needs an active conflict.")))]
+        (v/result-bind
+         applied
+         (fn [party]
+           [:valid (update-in party [:characters char-id :determination]
+                              (fn [d] (v/clamp (dec (or d 0))
+                                               0 creation/determination-cap)))]))))))
+
+;; ---------- contradiction + recovery (ADR-003) ----------
+
+(defn resolve-drive-contradiction
+  "GM offers 1 Determination when a statement contradicts the
+   action; the player picks one closed choice (ADR-003):
+   :refuse (+0, setup drive cleared, must pick a different drive),
+   :comply (+1 capped, +1 active complication, test proceeds),
+   :challenge (+1 capped, drive crossed out/locked, test proceeds
+   freely via a one-test override on the setup).
+   spec {:drive :choice :char-id}. [:valid party]/[:invalid creation/err]."
+  [dataset party spec]
+  (let [char-id (or (:char-id spec) (:active-id party))
+        ch (get (:characters party) char-id)
+        drive (:drive spec)
+        setup (or (:skill-test-setup party) {:auto-ones 0})
+        creation/invalid (fn [code msg] [:invalid {:code code :msg msg}])]
+    (cond
+      (nil? ch)
+      (creation/invalid :party/no-active-character "No character in contradiction.")
+      (nil? (get (:drives ch) drive))
+      (creation/invalid :drive/unknown "Choose the contradicted drive.")
+      (= :crossed-out (creation/drive-status ch drive))
+      (creation/invalid :drive/locked "Drive is already crossed out.")
+      (creation/blank? (get-in ch [:drives drive :statement]))
+      (creation/invalid :determination/unaligned
+               "Only a drive with a statement can be contradicted.")
+      :else
+      (case (:choice spec)
+        :refuse
+        [:valid (assoc party :skill-test-setup
+                       (assoc setup :drive nil
+                              :must-change-drive? true
+                              :contradicted-drive drive
+                              :challenge-override-drive nil))]
+        :comply
+        [:valid (-> party
+                    (assoc-in [:characters char-id]
+                              (-> ch (creation/gain-determination 1)
+                                  (update :active-complications
+                                          (fn [n] (inc (or n 0))))))
+                    (assoc :skill-test-setup
+                           (assoc setup :drive drive
+                                  :must-change-drive? false
+                                  :contradicted-drive nil
+                                  :challenge-override-drive nil)))]
+        :challenge
+        [:valid (-> party
+                    (assoc-in [:characters char-id]
+                              (-> ch (creation/gain-determination 1)
+                                  (assoc-in [:drives drive :status]
+                                            :crossed-out)))
+                    (assoc :skill-test-setup
+                           (assoc setup :drive drive
+                                  :must-change-drive? false
+                                  :contradicted-drive nil
+                                  :challenge-override-drive drive)))]
+        (creation/invalid :contradiction/unknown-choice
+                 "Choice must be :refuse, :comply, or :challenge.")))))
+
+(defn recover-drive
+  "Recover a crossed-out drive (ADR-003), character-level.
+   spec {:mode :new-statement :statement s} unlocks at the same
+   rating; {:mode :changing-priorities :raised-statement s}
+   atomically swaps ratings r <-> r-1 with the drive below,
+   preserving the {4 5 6 7 8} permutation: the recovered drive
+   drops to r-1 (statement cleared if that falls below 6), the
+   partner rises to r (a raised statement is required when the
+   partner crosses 5 -> 6 without one). Only crossed-out drives
+   recover. [:valid ch] / [:invalid creation/err]."
+  [ch drive spec]
+  (let [entry (get (:drives ch) drive)
+        mode (or (:mode spec) (:path spec))
+        creation/invalid (fn [code msg] [:invalid {:code code :msg msg}])]
+    (cond
+      (nil? entry)
+      (creation/invalid :drive/unknown "Choose a drive to recover.")
+      (not= :crossed-out (creation/drive-status ch drive))
+      (creation/invalid :drive/not-crossed-out
+               "Only a crossed-out drive can be recovered.")
+      (= mode :new-statement)
+      (if (creation/blank? (:statement spec))
+        (creation/invalid :drive/statement-required
+                 "New Statement recovery needs a non-empty statement.")
+        [:valid (-> ch
+                    (assoc-in [:drives drive :statement]
+                              (:statement spec))
+                    (assoc-in [:drives drive :status] :active))])
+      (= mode :changing-priorities)
+      (let [r (:rating entry)
+            partner (first (filter (fn [[d e]]
+                                     (and (not= d drive)
+                                          (integer? r)
+                                          (= (dec r) (:rating e))))
+                                   (:drives ch)))]
+        (cond
+          (or (not (integer? r)) (nil? partner))
+          (creation/invalid :drive/no-swap-partner
+                   "No drive below to swap priorities with.")
+          (and (>= r 6)
+               (creation/blank? (:statement (second partner)))
+               (creation/blank? (:raised-statement spec)))
+          (creation/invalid :drive/statement-required
+                   "Drive raised to 6 needs a statement.")
+          :else
+          (let [[partner-id partner-entry] partner]
+            [:valid
+             (-> ch
+                 (assoc-in [:drives drive]
+                           (assoc entry :rating (dec r) :status :active
+                                  :statement
+                                  (if (< (dec r) 6)
+                                    nil (:statement entry))))
+                 (assoc-in [:drives partner-id]
+                           (assoc partner-entry :rating r
+                                  :statement
+                                  (if (creation/blank? (:statement partner-entry))
+                                    (:raised-statement spec)
+                                    (:statement partner-entry)))))])))
+      :else
+      (creation/invalid :drive/unknown-recovery
+               "Recovery must be :new-statement or :changing-priorities."))))
+
+;; ---------- extended tests (ADR-004) ----------
+

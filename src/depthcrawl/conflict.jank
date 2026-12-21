@@ -5,7 +5,7 @@
 
    Owns: conflict-domains, movement-approaches, the :conflict
    state shape, start-conflict, move-asset, shift-asset-one-zone.
-   Depends downward only: depthcrawl.validation (graph primitives
+   Depends downward only: depthcrawl.kernel (graph primitives
    neighbors/adjacent?/valid-path?/move-token, result-bind) and
    depthcrawl.character's public resolution API
    (resolve-skill-test, roll-skill-test, test-blocker,
@@ -21,7 +21,7 @@
     :keep-initiative-cost 2 :can-keep-initiative? true
     :pending-opposing-shift? false :pending-enemy-shift? false
     :extra-action-granted? false}"
-  (:require [depthcrawl.validation :as v]
+  (:require [depthcrawl.kernel :as v]
             [depthcrawl.character :as character]))
 
 (def conflict-domains
@@ -78,7 +78,7 @@
 
 (defn shortest-path
   "Breadth-first path (excluding start, including target) through
-   the zone graph via validation/neighbors, or nil if unreachable.
+   the zone graph via kernel/neighbors, or nil if unreachable.
    Shell helper for picking a legal move destination."
   [zones from-id to-id]
   (loop [queue [[from-id []]] seen #{from-id}]
@@ -115,7 +115,7 @@
                      :dice [explicit d20]}}.
    Path length is 1 zone, or 2 with :extra-zone? (+2 Momentum,
    charged only on success). The graph path is validated via
-   validation/move-token and the test gate via
+   kernel/move-token and the test gate via
    character/test-blocker BEFORE character/resolve-skill-test, so
    an illegal path or blocked test consumes no RNG or Momentum.
    Without explicit :dice, dice draw from state :rng.
@@ -212,7 +212,7 @@
    a successful boldly move, :enemy from a failed movement test.
    spec {:asset-id :to-zone :kind :opposing|:enemy} (:kind may be
    omitted when exactly one shift is pending). Adjacency is
-   validated via validation/move-token; the pending flag clears
+   validated via kernel/move-token; the pending flag clears
    only on a legal shift. [:valid state] / [:invalid err]."
   [state {:keys [asset-id to-zone kind]}]
   (let [conflict (:conflict state)
@@ -260,3 +260,17 @@
                   (character/adjust-momentum (- cost))
                   (assoc-in [:conflict :keep-initiative-cost] 2)
                   (assoc-in [:conflict :can-keep-initiative?] false))])))
+
+(defn step
+  "ADR-006 unified contract over party/conflict state.
+   Commands: :conflict/start, :conflict/end, :conflict/move-asset,
+   :conflict/shift-asset, :conflict/keep-initiative."
+  [dataset state cmd]
+  (case (:type cmd)
+    :conflict/start (start-conflict state (:spec cmd))
+    :conflict/end (end-conflict state)
+    :conflict/move-asset (move-asset dataset state (:spec cmd))
+    :conflict/shift-asset (shift-asset-one-zone state (:spec cmd))
+    :conflict/keep-initiative (keep-initiative state)
+    [:invalid {:code :cmd/unknown :state state
+               :msg (str "Unknown conflict command " (:type cmd))}]))

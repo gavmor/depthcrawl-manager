@@ -3,9 +3,12 @@
             [depthcrawl.engine :as engine]
             [depthcrawl.loader :as loader]
             [depthcrawl.character :as character]
-            [depthcrawl.validation :as validation]
+            [depthcrawl.kernel :as validation]
             [depthcrawl.conflict :as conflict]
-            [depthcrawl.gen :as gen]))
+            [depthcrawl.gen :as gen]
+            [depthcrawl.scenarios :as scenarios]))
+
+(defn- step! [ds s cmd] (second (engine/step ds s cmd)))
 
 (defn check [label expected actual]
   (println (if (= expected actual) "ok  " "FAIL") label
@@ -17,7 +20,7 @@
 (def quiet (assoc dice :enc-check 20))
 
 (defn act [dataset state action dice & [extra]]
-  (engine/step dataset state
+  (step! dataset state
                (merge {:type :action :action action :dice dice} extra)))
 
 (defn- party-event [dataset party event]
@@ -211,8 +214,8 @@
               (and (= a (combine empty a)) (= a (combine a empty))
                    (= (combine a (combine b c))
                       (combine (combine a b) c)))))
-     (check "char lcg deterministic" (validation/draw-d20 42)
-            (validation/draw-d20 42))
+     (check "char lcg deterministic" (kernel/draw-d20 42)
+            (kernel/draw-d20 42))
      (check "gen combinators" [[1 2] 3 true]
             [(first (gen/run-gen (gen/gen-sequence
                                   [(gen/gen-unit 1) (gen/gen-unit 2)])
@@ -280,32 +283,32 @@
                                         :enemy-shield :mid}}))]
     [;; --- ADR-005 graph primitives, direct ---
      (check "adr005 neighbors/adjacent" [#{:mid} true false]
-            [(validation/neighbors zones :guard)
-             (validation/adjacent? zones :mid :core)
-             (validation/adjacent? zones :guard :core)])
+            [(kernel/neighbors zones :guard)
+             (kernel/adjacent? zones :mid :core)
+             (kernel/adjacent? zones :guard :core)])
      (check "adr005 valid-path multi-step" [true false true]
-            [(validation/valid-path? zones :guard [:mid :core])
-             (validation/valid-path? zones :guard [:core])
-             (validation/valid-path? zones :guard [])])
+            [(kernel/valid-path? zones :guard [:mid :core])
+             (kernel/valid-path? zones :guard [:core])
+             (kernel/valid-path? zones :guard [])])
      (check "adr005 move-token valid/invalid" [:valid :graph/empty-path
                                                :graph/unknown-token
                                                :graph/not-adjacent]
-            [(first (validation/move-token zones {:blade :guard}
+            [(first (kernel/move-token zones {:blade :guard}
                                            :blade [:mid :core]))
-             (:code (second (validation/move-token zones {:blade :guard}
+             (:code (second (kernel/move-token zones {:blade :guard}
                                                    :blade [])))
-             (:code (second (validation/move-token zones {}
+             (:code (second (kernel/move-token zones {}
                                                    :blade [:mid])))
-             (:code (second (validation/move-token zones {:blade :guard}
+             (:code (second (kernel/move-token zones {:blade :guard}
                                                    :blade [:core])))])
      (check "adr005 result-bind/require-pred" [[:valid 2]
                                                [:invalid {:code :x}]
                                                :invalid]
-            [(validation/result-bind [:valid 1]
+            [(kernel/result-bind [:valid 1]
                                      (fn [n] [:valid (inc n)]))
-             (validation/result-bind [:invalid {:code :x}]
+             (kernel/result-bind [:invalid {:code :x}]
                                      (fn [_] [:valid :unreached]))
-             (first ((validation/require-pred pos? {:code :x}) -1))])
+             (first ((kernel/require-pred pos? {:code :x}) -1))])
      ;; --- ADR-003 drive status + migration ---
      (check "adr003 drive status defaults active" true
             (every? (fn [[_ d]] (= :active (:status d)))
@@ -783,10 +786,10 @@
             (let [s0 (engine/initial-state dataset)
                   s1 (act dataset s0 :entrance quiet)
                   s2 (act dataset s1 :go-deeper quiet)
-                  seeded (engine/step dataset s2 {:type :conflict/seed})]
+                  seeded (step! dataset s2 {:type :conflict/seed})]
               [(get-in seeded [:conflict :type])
                (get-in seeded [:conflict :asset-zones :party])
-               (validation/adjacent? (get-in seeded [:conflict :zones])
+               (kernel/adjacent? (get-in seeded [:conflict :zones])
                                      1 2)]))]))
 
 (defn -main [& args]
@@ -818,7 +821,7 @@
         ;; Story 3: getting lost + seeking
         lost (fn [disp] (act dataset ix :getting-lost
                              (assoc quiet :disp disp)))
-        seek5 (reduce (fn [st _] (engine/step dataset st
+        seek5 (reduce (fn [st _] (step! dataset st
                                               {:type :seeking/adjust-progress
                                                :delta 1}))
                       (assoc (engine/initial-state dataset) :progress 4)
@@ -901,7 +904,7 @@
          (check "seeking not reached at 4" false
                 (engine/seeking-reached? (assoc seek5 :progress 4)))
          (check "adjust floor 0" 0
-                (:progress (engine/step dataset
+                (:progress (step! dataset
                                         (assoc seek5 :progress 0)
                                         {:type :seeking/adjust-progress
                                          :delta -1})))
@@ -914,7 +917,7 @@
          (check "entrance confirm resets" [0 0]
                 (let [g (act dataset (assoc ix :depth 3 :progress 4)
                              :entrance quiet)
-                      r (engine/step dataset g {:type :turn/confirm})]
+                      r (step! dataset g {:type :turn/confirm})]
                   [(:depth r) (:progress r)]))
          (check "two factions follow-ups" [13 29]
                 (mapv :key (:follow-ups
@@ -922,7 +925,7 @@
                                                  [5 6] [[4 5] [12 13]]))))
          (check "seeking presets" [3 5 7]
                 (mapv :target (:seeking-presets dataset)))
-         (check "reset" 0 (:depth (engine/step dataset s-back {:type :reset})))
+         (check "reset" 0 (:depth (step! dataset s-back {:type :reset})))
          (check "epic2 builder two factions" 2
                 (let [s0 (assoc (engine/initial-state dataset) :world :ix :depth 3)
                       s1 (act dataset s0 :go-around (assoc quiet :evt [5 5]
@@ -931,55 +934,55 @@
          (check "epic2 builder customize pin unpin" [1 0]
                 (let [s0 (assoc (engine/initial-state dataset) :world :ix :depth 3)
                       s1 (act dataset s0 :go-around (assoc quiet :evt [5 5] :evt-follow-ups [[4 5] [12 13]]))
-                      s2 (engine/step dataset s1 {:type :builder/swap-entry :slot-idx 0 :table-index 30})
-                      s3 (engine/step dataset s2 {:type :builder/update-slot :slot-idx 0 :squad-size "2 Squads" :traits "Veteran"})
-                      s4 (engine/step dataset s3 {:type :builder/pin})
-                      s5 (engine/step dataset s4 {:type :builder/unpin :card-id :card-1})]
+                      s2 (step! dataset s1 {:type :builder/swap-entry :slot-idx 0 :table-index 30})
+                      s3 (step! dataset s2 {:type :builder/update-slot :slot-idx 0 :squad-size "2 Squads" :traits "Veteran"})
+                      s4 (step! dataset s3 {:type :builder/pin})
+                      s5 (step! dataset s4 {:type :builder/unpin :card-id :card-1})]
                   [(count (:pinned-cards s4)) (count (:pinned-cards s5))]))
          (check "epic2 macro hubs" 5 (count (get-in dataset [:macro :hubs])))
          (check "epic2 hidden routes masked" false
                 (let [s0 (engine/initial-state dataset)
-                      s1 (engine/step dataset s0 {:type :macro/travel :route-id :koro-extraction-lane
+                      s1 (step! dataset s0 {:type :macro/travel :route-id :koro-extraction-lane
                                                   :destination :arrakis :dice {:transit-rolls [3]}})]
                   (= :arrakis (get-in s1 [:macro :current-hub]))))
          (check "epic2 travel complications" [1 :arrakis]
-                (let [s1 (engine/step dataset (engine/initial-state dataset)
+                (let [s1 (step! dataset (engine/initial-state dataset)
                                       {:type :macro/travel :route-id :kaitain-arrakis
                                        :destination :arrakis :dice {:transit-rolls [3]}})]
                   [(get-in s1 [:macro :last-transit :complications])
                    (get-in s1 [:macro :current-hub])]))
          (check "epic2 travel 2 dots" 2
                 (let [s0 (assoc-in (engine/initial-state dataset) [:macro :current-hub] :arrakis)
-                      s1 (engine/step dataset s0 {:type :macro/travel :route-id :arrakis-ix
+                      s1 (step! dataset s0 {:type :macro/travel :route-id :arrakis-ix
                                                   :destination :ix :dice {:transit-rolls [4 20]}})]
                   (count (get-in s1 [:macro :last-transit :rolls]))))
          (check "epic2 discover hidden" :arrakis
                 (let [s0 (assoc-in (engine/initial-state dataset) [:macro :current-hub] :salusa-secundus)
-                      s1 (engine/step dataset s0 {:type :macro/discover-route :route-id :koro-extraction-lane})
-                      s2 (engine/step dataset s1 {:type :macro/travel :route-id :koro-extraction-lane
+                      s1 (step! dataset s0 {:type :macro/discover-route :route-id :koro-extraction-lane})
+                      s2 (step! dataset s1 {:type :macro/travel :route-id :koro-extraction-lane
                                                   :destination :arrakis :dice {:transit-rolls [20]}})]
                   (get-in s2 [:macro :current-hub])))
          (check "epic2 bypass loop" [:salusa-secundus 2]
-                (let [s1 (engine/step dataset (engine/initial-state dataset)
+                (let [s1 (step! dataset (engine/initial-state dataset)
                                       {:type :macro/start-bypass :target-hub :salusa-secundus :dice {:enc-check 4}})
-                      s2 (engine/step dataset s1 {:type :macro/resolve-bypass :skill :move :success? false :dice {:enc-check 12}})
-                      s3 (engine/step dataset s2 {:type :macro/resolve-bypass :skill :understand :success? true})]
+                      s2 (step! dataset s1 {:type :macro/resolve-bypass :skill :move :success? false :dice {:enc-check 12}})
+                      s3 (step! dataset s2 {:type :macro/resolve-bypass :skill :understand :success? true})]
                   [(get-in s3 [:macro :current-hub])
                    (get-in s3 [:macro :last-transit :intervals-burned])]))
          (check "epic2 enter delve depth0" [:arrakis 0 :delve]
                 (let [s0 (assoc-in (engine/initial-state dataset) [:macro :current-hub] :arrakis)
-                      s1 (engine/step dataset s0 {:type :macro/enter-delve})]
+                      s1 (step! dataset s0 {:type :macro/enter-delve})]
                   [(:world s1) (:depth s1) (:mode s1)]))
          (check "epic2 return delve preserves" true
                 (let [s0 (assoc (engine/initial-state dataset) :world :ix :active-entrance :sub-crust-gantry)
                       s1 (act dataset s0 :entrance quiet)
-                      s2 (engine/step dataset s1 {:type :select-world :world :kaitain})
-                      s3 (engine/step dataset s2 {:type :select-world :world :ix})]
+                      s2 (step! dataset s1 {:type :select-world :world :kaitain})
+                      s3 (step! dataset s2 {:type :select-world :world :ix})]
                   (= (count (:nodes s1)) (count (:nodes s3)))))
          (check "epic2 new entrance fresh" [0 true]
                 (let [s0 (assoc (engine/initial-state dataset) :world :arrakis)
                       s1 (act dataset s0 :entrance quiet)
-                      s2 (engine/step dataset s1 {:type :select-world :world :arrakis :entrance-id :deep-erg-smuggler})]
+                      s2 (step! dataset s1 {:type :select-world :world :arrakis :entrance-id :deep-erg-smuggler})]
                   [(count (:nodes s2)) (some? (get-in s2 [:worlds-state :arrakis :pointmaps :arrakeen-patrol-edge]))]))
          (check "rng deterministic" (engine/rng-next 42 20)
                 (engine/rng-next 42 20))
@@ -1002,7 +1005,7 @@
          (check "epic6 targeted pivot lead depth lens" [2 :economic :economic 6 false 2]
                 (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :domain :political :depth 2 :progress 2)
-                      s1 (engine/step abs s0 {:type :pivot/targeted :target-domain :economic
+                      s1 (step! abs s0 {:type :pivot/targeted :target-domain :economic
                                               :lead? true :dice dice})
                       node (get (:nodes s1) (:current-node-id s1))]
                   [(:depth s1) (:domain s1) (:domain node)
@@ -1012,7 +1015,7 @@
          (check "epic6 targeted pivot no lead rejected" [true :no-lead 0]
                 (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :domain :political :depth 2)
-                      s1 (engine/step abs s0 {:type :pivot/targeted :target-domain :economic
+                      s1 (step! abs s0 {:type :pivot/targeted :target-domain :economic
                                               :dice dice})]
                   [(get-in s1 [:last-turn :rejected?])
                    (get-in s1 [:last-turn :reason])
@@ -1020,7 +1023,7 @@
          (check "epic6 blind prompt + same-domain" [:social true 2 true]
                 (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :domain :social :depth 2)
-                      s1 (engine/step abs s0 {:type :pivot/blind :domain-roll 2})]
+                      s1 (step! abs s0 {:type :pivot/blind :domain-roll 2})]
                   [(get-in s1 [:pending-pivot :target-domain])
                    (get-in s1 [:pending-pivot :same-domain?])
                    (get-in s1 [:pending-pivot :difficulty])
@@ -1028,17 +1031,17 @@
          (check "epic6 blind success/failure depth" [2 3 :scientific]
                 (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :domain :cultural :depth 2)
-                      ok (engine/step abs s0 {:type :pivot/blind :domain-roll 16
+                      ok (step! abs s0 {:type :pivot/blind :domain-roll 16
                                               :outcome :success :skill :understand
                                               :dice quiet})
-                      bad (engine/step abs s0 {:type :pivot/blind :domain-roll 16
+                      bad (step! abs s0 {:type :pivot/blind :domain-roll 16
                                                :outcome :failure :skill :move
                                                :dice quiet})]
                   [(:depth ok) (:depth bad) (:domain bad)]))
          (check "epic6 blind failure cap 6" 6
                 (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :depth 6)]
-                  (:depth (engine/step abs s0 {:type :pivot/blind :domain-roll 16
+                  (:depth (step! abs s0 {:type :pivot/blind :domain-roll 16
                                                :outcome :failure :dice quiet}))))
          (check "epic6 go-around no pivot" [:political 3 nil]
                 (let [abs (loader/load-dataset "datasets/dune.edn")
@@ -1047,7 +1050,7 @@
                   [(:domain s1) (:depth s1) (get-in s1 [:last-turn :pivot])]))
          (check "epic6 abstract world mode" [:abstract :abstract-imperium]
                 (let [abs (loader/load-dataset "datasets/dune.edn")
-                      s1 (engine/step abs (engine/initial-state abs)
+                      s1 (step! abs (engine/initial-state abs)
                                       {:type :select-world :world :abstract-imperium})]
                   [(:mode s1) (:world s1)]))
          (check "epic6 band boundaries"
@@ -1061,9 +1064,9 @@
                 (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :world :abstract-imperium
                                 :mode :abstract :domain :social :depth 2)
-                      s1 (engine/step abs s0 {:type :pivot/blind :domain-roll 2})
-                      s2 (engine/step abs s1 {:type :pivot/reroll :domain-roll 10})
-                      s3 (engine/step abs s2 {:type :pivot/reroll :domain-roll 19})]
+                      s1 (step! abs s0 {:type :pivot/blind :domain-roll 2})
+                      s2 (step! abs s1 {:type :pivot/reroll :domain-roll 10})
+                      s3 (step! abs s2 {:type :pivot/reroll :domain-roll 19})]
                   [(get-in s2 [:pending-pivot :target-domain])
                    (get-in s2 [:pending-pivot :rerolled?])
                    (get-in s3 [:pending-pivot :target-domain])]))
@@ -1071,9 +1074,9 @@
                 (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :world :abstract-imperium
                                 :mode :abstract :domain :social :depth 2 :progress 2)
-                      s1 (engine/step abs s0 {:type :pivot/blind :domain-roll 1})
-                      s2 (engine/step abs s1 {:type :pivot/accept-subnetwork})
-                      s3 (engine/step abs s2 {:type :pivot/resolve-check
+                      s1 (step! abs s0 {:type :pivot/blind :domain-roll 1})
+                      s2 (step! abs s1 {:type :pivot/accept-subnetwork})
+                      s3 (step! abs s2 {:type :pivot/resolve-check
                                               :outcome :success :skill :communicate
                                               :dice quiet})
                       node (get (:nodes s3) (:current-node-id s3))]
@@ -1083,20 +1086,22 @@
                 (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :world :abstract-imperium
                                 :mode :abstract :domain :cultural :depth 6 :progress 4)
-                      s1 (engine/step abs s0 {:type :pivot/blind :domain-roll 16})
-                      s2 (engine/step abs s1 {:type :pivot/resolve-check
+                      s1 (step! abs s0 {:type :pivot/blind :domain-roll 16})
+                      s2 (step! abs s1 {:type :pivot/resolve-check
                                               :outcome :failure :skill :move
                                               :dice quiet})]
                   [(:depth s2) (:progress s2)]))
          (check "epic6 lead-gated progress" [2 3 true]
                 (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :domain :political :depth 2 :progress 2)
-                      s1 (engine/step abs s0 {:type :pivot/targeted :target-domain :economic
+                      s1 (step! abs s0 {:type :pivot/targeted :target-domain :economic
                                               :lead? true :dice quiet})
-                      s2 (engine/step abs s1 {:type :lead/uncover :source :detail})]
+                      s2 (step! abs s1 {:type :lead/uncover :source :detail})]
                   [(:progress s1) (:progress s2) (some? (:active-lead s2))]))]]
-    (let [all (into (into results (character-checks dataset))
-                    (adr345-checks dataset))]
+    (let [all (into (into (into results (character-checks dataset))
+                          (adr345-checks dataset))
+                    (map (fn [[n ok]] (check n true ok))
+                         (scenarios/run-all dataset)))]
       (println (if (every? true? all) "ALL PASS" "FAILURES"))
       (when-not (every? true? all)
       (throw (ex-info "test failures" {}))))))

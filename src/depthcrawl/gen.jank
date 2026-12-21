@@ -3,7 +3,7 @@
    A generator is a function seed -> [value next-seed]; combinators
    thread the seed explicitly, so every generated value is
    deterministic and reproducible from its seed. No rand-int."
-  (:require [depthcrawl.validation :as v]))
+  (:require [depthcrawl.kernel :as v]))
 
 (defn run-gen [gen seed] (gen seed))
 

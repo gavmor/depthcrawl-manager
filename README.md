@@ -204,3 +204,15 @@ owned by `conflict.jank` and set by plain `assoc-in` from the
 ADR-003 spend. Extended tests and trait feasibility stay in
 `character.jank` per ADR-004. The engine can seed a conflict
 from the current crawl location (`:conflict/seed`).
+
+## Architecture (ADR-006)
+
+Unified command contract: every bounded context exposes
+`step(dataset, state, cmd) -> [:valid next-state] | [:invalid errors]`
+(engine, character, conflict). `kernel.jank` is the Shared Kernel
+(validation, LCG/State combinators, graph primitives; domain-agnostic).
+Character core is segregated into `character/creation`,
+`character/resolution`, `character/pools`, `character/drives` behind
+the `character.jank` facade/router. Scenario checks are single-sourced
+in `depthcrawl.scenarios`, run by both tests and CLI `checks`.
+Studio card rendering lives in `studio/components.jank`.
