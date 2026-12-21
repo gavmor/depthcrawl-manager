@@ -100,6 +100,9 @@
       (text-colored (nth teal 0) (nth teal 1) (nth teal 2)
                     (str "Read aloud: " (:read-aloud entry)))
       (end-pane)
+      (when (:domain-tag entry)
+        (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
+                      (str "Domain tag: " (:domain-tag entry))))
       (text-colored 0.45 0.48 0.52 (str "GM notes: " (:notes entry)))
       (separator)
       (doseq [[i fu] (map-indexed vector (:follow-ups r))]
@@ -135,6 +138,9 @@
                          (when (engine/seeking-reached? session)
                            "   SEEKING REACHED")
                          "   mode " (name (:mode session))
+                         (when (:domain session)
+                           (str "   domain " (name (:domain session))))
+                         (when (:active-lead session) "   lead held")
                          "   pinned " (count (:pinned-cards session))))
       (end-pane)
       ;; left rail
@@ -215,6 +221,44 @@
       (when (button "Getting Lost") (action! :getting-lost))
       (same-line)
       (when (button "Reset") (dispatch! {:type :reset}))
+      (when (seq (:domains dataset))
+        (separator)
+        (text (str "Domain lens: " (name (:domain session))
+                   (when (:active-lead session) "  (lead held)")))
+        (doseq [d (:domains dataset)]
+          (when (button (str (when (= (:id d) (:domain session)) "[")
+                             (:label d)
+                             (when (= (:id d) (:domain session)) "]")))
+            (dispatch! {:type :domain/select :domain (:id d)}))
+          (same-line))
+        (text "Lead-gated Progress")
+        (when (button "Gain lead")
+          (dispatch! {:type :lead/gain :domain (:domain session)}))
+        (same-line)
+        (when (button "Uncover lead (+1 Progress)")
+          (dispatch! {:type :lead/uncover :source :discovery}))
+        (text "Targeted Pivot (needs lead)")
+        (doseq [d (:domains dataset)]
+          (when (button (str "Pivot to " (:label d)))
+            (dispatch! {:type :pivot/targeted :target-domain (:id d)
+                        :dice (roll-dice!)})))
+        (text "Blind Pivot (1d20 domain, Difficulty 2 check)")
+        (when (button "Blind Pivot: check succeeds")
+          (let [dice (roll-dice!)]
+            (dispatch! {:type :pivot/blind :domain-roll (:disp dice)
+                        :outcome :success :skill :understand
+                        :dice dice})))
+        (when (button "Blind Pivot: check fails (Depth +1)")
+          (let [dice (roll-dice!)]
+            (dispatch! {:type :pivot/blind :domain-roll (:disp dice)
+                        :outcome :failure :skill :understand
+                        :dice dice})))
+        (when-let [pending (:pending-pivot session)]
+          (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
+                        (str "Blind Pivot to " (name (:target-domain pending))
+                             ": " (:prompt pending)
+                             (when (:same-domain? pending)
+                               " (same domain: rival faction / reroll)")))))
       (separator)
       (text "Entry point")
       (doseq [ent (get-in dataset [:worlds (:world session) :entrances])]
@@ -327,6 +371,8 @@
         (if-not node
         (text "Entrance to generate the first node.")
         (do (text (str "Node " (:id node) " depth " (:depth node)
+                       (when (:domain node)
+                         (str "  domain lens " (name (:domain node))))
                        (when (:unconnected? node) " [unconnected]")
                        (when turn
                          (str "   last action " (name (:action turn))

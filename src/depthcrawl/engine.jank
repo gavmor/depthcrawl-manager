@@ -24,7 +24,28 @@
    unconnected node (:parent-id nil :unconnected? true).
    Nodes generally carry :parent-id (previous current node).
    Seeking: state :seeking {:preset :target}; presets are dataset
-   data; adjust-progress floors at 0; reached when progress>=target.")
+   data; adjust-progress floors at 0; reached when progress>=target.
+
+   Epic 6 Abstract / Domain-Pivot: datasets may declare :domains
+   [{:id :label :band [lo hi]}] (Blind Pivot 1d20 bands) and
+   :default-domain. State carries :domain (current lens),
+   :active-lead, :pending-pivot. The lens frames a generated node
+   (:domain on the node) without shifting table rows.
+   - :pivot/targeted {:target-domain :lead? :dice} -- requires an
+     active lead (state :active-lead or event :lead? true), depth
+     unchanged, no skill check, generates node/detail/event +
+     1-6 encounter check; consumes the lead; no Progress on arrival.
+   - :pivot/blind {:domain-roll :outcome :skill :dice} -- 1d20 picks
+     the domain by band; without :outcome it only sets
+     :pending-pivot (Difficulty 2 Understand/Communicate/Move
+     prompt, same-domain flagged rival/reroll); with :outcome
+     :success depth unchanged, :failure depth+1 capped at 6,
+     then generates at the new depth. :pivot/resolve {:outcome
+     :skill :dice} resolves a pending blind pivot.
+   - :lead/uncover -- a new lead found at the current node:
+     Progress +1 and :active-lead set (lead-gated Progress).
+   - :lead/gain {:domain} -- record a lead without Progress.
+   Go Around is unchanged mapped-route bypass; it never pivots.")
 
 (defn initial-state [dataset]
   {:world (first (:world-order dataset))
@@ -34,6 +55,8 @@
    :macro {:current-hub (first (get-in dataset [:macro :hub-order]))
            :discovered-routes #{} :active-bypass nil :last-transit nil}
    :depth 0 :progress 0 :current-node-id nil :nodes {}
+   :domain (or (:default-domain dataset) (:id (first (:domains dataset))))
+   :active-lead nil :pending-pivot nil
    :last-turn nil :next-node-id 1 :node-order [] :pending-confirm nil
    :seeking (let [preset (or (first (filter #(= :standard (:id %)) (:seeking-presets dataset))) (first (:seeking-presets dataset)))]
               {:preset (:id preset) :target (:target preset)})})
@@ -114,6 +137,7 @@
   (let [depth (cap-depth dataset depth)
         id (:next-node-id state)
         node {:id id :depth depth :expedition-id (:expedition-seq state)
+              :domain (or (:domain opts) (:domain state))
               :parent-id (if (:unconnected? opts) nil
                              (:current-node-id state))
               :unconnected? (boolean (:unconnected? opts))
@@ -126,9 +150,12 @@
                                    (:evt-follow-ups dice))}]
     (-> state
         (assoc :depth depth :current-node-id id
+               :domain (or (:domain opts) (:domain state))
                :next-node-id (inc id)
                :last-turn (merge {:action action :node-id id :depth depth
-                                  :generated? true}
+                                  :generated? true
+                                  :domain (or (:domain opts) (:domain state))}
+                                 (:turn-extra opts)
                                  (encounter dataset state depth 6 dice)))
         (update :nodes assoc id node)
         (update :node-order conj id)
@@ -140,6 +167,58 @@
          :last-turn (merge {:action action :node-id node-id :depth depth
                             :generated? false}
                            (encounter dataset state depth 3 dice))))
+
+(defn domain-for-roll
+  "Blind Pivot 1d20 -> domain id via dataset :domains bands."
+  [dataset roll]
+  (:id (first (filter (fn [{:keys [band]}]
+                        (and band (<= (first band) roll (second band))))
+                      (:domains dataset)))))
+
+(defn- domain-known? [dataset domain]
+  (boolean (some #(= domain (:id %)) (:domains dataset))))
+
+(defn- targeted-pivot [dataset state event]
+  (let [target (:target-domain event)
+        lead? (or (:lead? event) (some? (:active-lead state)))]
+    (if (and (domain-known? dataset target) lead?)
+      (generate dataset (assoc state :active-lead nil :pending-pivot nil)
+                :targeted-pivot (:depth state) (:dice event)
+                {:domain target
+                 :turn-extra {:pivot :targeted :from-domain (:domain state)
+                              :target-domain target :skill-check? false
+                              :progress-granted 0}})
+      (assoc state :last-turn {:action :targeted-pivot :generated? false
+                               :rejected? true
+                               :reason (if lead? :unknown-domain :no-lead)
+                               :target-domain target}))))
+
+(defn- blind-pivot [dataset state event]
+  (let [roll (:domain-roll event)
+        target (domain-for-roll dataset roll)
+        same? (= target (:domain state))
+        pending {:target-domain target :domain-roll roll
+                 :from-domain (:domain state) :same-domain? same?
+                 :framing (when same? :rival-faction-or-reroll)
+                 :difficulty 2
+                 :skills [:understand :communicate :move]
+                 :prompt "Difficulty 2 Understand, Communicate, or Move check"}]
+    (cond
+      (nil? target) state
+      (nil? (:outcome event))
+      (assoc state :pending-pivot pending
+             :last-turn (merge {:action :blind-pivot :generated? false
+                                :awaiting-check? true} pending))
+      :else
+      (let [failure? (= :failure (:outcome event))
+            depth (if failure? (inc (:depth state)) (:depth state))]
+        (generate dataset (assoc state :pending-pivot nil)
+                  :blind-pivot depth (:dice event)
+                  {:domain target
+                   :turn-extra (merge pending
+                                      {:pivot :blind :outcome (:outcome event)
+                                       :skill (:skill event)
+                                       :progress-granted 0})})))))
 
 (defn step [dataset state event]
   (case (:type event)
@@ -173,6 +252,31 @@
                                 (:id target) dice)
                    state))
       state))
+
+    :domain/select
+    (if (domain-known? dataset (:domain event))
+      (assoc state :domain (:domain event))
+      state)
+
+    :lead/gain
+    (assoc state :active-lead {:domain (:domain event)
+                               :source (:source event)})
+
+    :lead/uncover
+    (-> state
+        (assoc :active-lead {:domain (or (:domain event) (:domain state))
+                             :source (or (:source event) :discovery)})
+        (update :progress inc))
+
+    :pivot/targeted (targeted-pivot dataset state event)
+
+    :pivot/blind (blind-pivot dataset state event)
+
+    :pivot/resolve
+    (if-let [pending (:pending-pivot state)]
+      (blind-pivot dataset state
+                   (assoc event :domain-roll (:domain-roll pending)))
+      state)
 
     :seeking/select-preset
     (let [preset (first (filter #(= (:preset event) (:id %))

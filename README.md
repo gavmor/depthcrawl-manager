@@ -51,3 +51,19 @@ Iteration 1 locked: depth cap 6, Entrance resets depth+progress
 (pending-confirm guard when progress > 0), Two Factions Engage
 (events 20, placeholder) auto-rolls two encounters inline.
 `depthcrawl-cli.com` with no args runs the scenario checks.
+
+## Epic 6: Abstract Imperium & Domain-Pivot
+
+`datasets/abstract.edn` is a second, domain-agnostic dataset
+(Abstract Nodes/Details/Encounters 2..52 depth-mult 2, Events
+2..40 flat; entries `{:title :read-aloud :notes :domain-tag}`,
+placeholder text). Pick it in the studio dataset switcher.
+Domains Social/Political/Economic/Cultural/Scientific/
+Psychological act as a lens framing each generated node without
+shifting table rows. Targeted Pivot needs an active lead, keeps
+Depth, no skill check. Blind Pivot rolls 1d20 for the domain
+(bands 1-3/4-6/7-10/11-13/14-16/17-20) and a Difficulty 2
+Understand/Communicate/Move check: success keeps Depth, failure
+Depth+1 (cap 6); same-domain rolls flag rival-faction/reroll.
+Progress is lead-gated: pivot arrival grants none, uncovering a
+lead grants +1. Go Around remains mapped-route bypass, no pivot.

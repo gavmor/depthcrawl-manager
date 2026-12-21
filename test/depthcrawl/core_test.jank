@@ -209,7 +209,76 @@
                       s2 (engine/step dataset s1 {:type :select-world :world :arrakis :entrance-id :deep-erg-smuggler})]
                   [(count (:nodes s2)) (some? (get-in s2 [:worlds-state :arrakis :pointmaps :arrakeen-patrol-edge]))]))
          (check "rng deterministic" (engine/rng-next 42 20)
-                (engine/rng-next 42 20))]]
+                (engine/rng-next 42 20))
+         ;; Epic 6 Abstract / Domain-Pivot
+         (check "epic6 abstract valid + tables" [true 51 51 51 39]
+                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                      t (get-in abs [:worlds :abstract-imperium :tables])]
+                  [(:valid? (schema/validate-dataset abs))
+                   (count (:locations t)) (count (:details t))
+                   (count (:encounters t)) (count (:events t))]))
+         (check "epic6 abstract scaling" [26 20 "Abstract (placeholder)"]
+                (let [abs (loader/load-dataset "datasets/abstract.edn")]
+                  [(:key (engine/resolve-roll abs :abstract-imperium :locations 3 [10 10]))
+                   (:key (engine/resolve-roll abs :abstract-imperium :events 3 [10 10]))
+                   (get-in abs [:worlds :abstract-imperium :tables :locations 26 :domain-tag])]))
+         (check "epic6 blind bands examples"
+                [:social :political :economic :cultural :scientific :psychological]
+                (let [abs (loader/load-dataset "datasets/abstract.edn")]
+                  (mapv #(engine/domain-for-roll abs %) [2 5 10 13 16 19])))
+         (check "epic6 targeted pivot lead depth lens" [2 :economic :economic 6 false 2]
+                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                      s0 (assoc (engine/initial-state abs) :domain :political :depth 2 :progress 2)
+                      s1 (engine/step abs s0 {:type :pivot/targeted :target-domain :economic
+                                              :lead? true :dice dice})
+                      node (get (:nodes s1) (:current-node-id s1))]
+                  [(:depth s1) (:domain s1) (:domain node)
+                   (get-in s1 [:last-turn :enc-threshold])
+                   (get-in s1 [:last-turn :skill-check?])
+                   (:progress s1)]))
+         (check "epic6 targeted pivot no lead rejected" [true :no-lead 0]
+                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                      s0 (assoc (engine/initial-state abs) :domain :political :depth 2)
+                      s1 (engine/step abs s0 {:type :pivot/targeted :target-domain :economic
+                                              :dice dice})]
+                  [(get-in s1 [:last-turn :rejected?])
+                   (get-in s1 [:last-turn :reason])
+                   (count (:nodes s1))]))
+         (check "epic6 blind prompt + same-domain" [:social true 2 true]
+                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                      s0 (assoc (engine/initial-state abs) :domain :social :depth 2)
+                      s1 (engine/step abs s0 {:type :pivot/blind :domain-roll 2})]
+                  [(get-in s1 [:pending-pivot :target-domain])
+                   (get-in s1 [:pending-pivot :same-domain?])
+                   (get-in s1 [:pending-pivot :difficulty])
+                   (get-in s1 [:last-turn :awaiting-check?])]))
+         (check "epic6 blind success/failure depth" [2 3 :scientific]
+                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                      s0 (assoc (engine/initial-state abs) :domain :cultural :depth 2)
+                      ok (engine/step abs s0 {:type :pivot/blind :domain-roll 16
+                                              :outcome :success :skill :understand
+                                              :dice quiet})
+                      bad (engine/step abs s0 {:type :pivot/blind :domain-roll 16
+                                               :outcome :failure :skill :move
+                                               :dice quiet})]
+                  [(:depth ok) (:depth bad) (:domain bad)]))
+         (check "epic6 blind failure cap 6" 6
+                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                      s0 (assoc (engine/initial-state abs) :depth 6)]
+                  (:depth (engine/step abs s0 {:type :pivot/blind :domain-roll 16
+                                               :outcome :failure :dice quiet}))))
+         (check "epic6 go-around no pivot" [:political 3 nil]
+                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                      s0 (assoc (engine/initial-state abs) :domain :political :depth 3)
+                      s1 (act abs s0 :go-around quiet)]
+                  [(:domain s1) (:depth s1) (get-in s1 [:last-turn :pivot])]))
+         (check "epic6 lead-gated progress" [2 3 true]
+                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                      s0 (assoc (engine/initial-state abs) :domain :political :depth 2 :progress 2)
+                      s1 (engine/step abs s0 {:type :pivot/targeted :target-domain :economic
+                                              :lead? true :dice quiet})
+                      s2 (engine/step abs s1 {:type :lead/uncover :source :detail})]
+                  [(:progress s1) (:progress s2) (some? (:active-lead s2))]))]]
     (println (if (every? true? results) "ALL PASS" "FAILURES"))
     (when-not (every? true? results)
       (throw (ex-info "test failures" {})))))

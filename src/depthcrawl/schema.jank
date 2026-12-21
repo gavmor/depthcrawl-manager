@@ -38,6 +38,20 @@
                                (str kind " spec needs integer :depth-mult")))))
                 errors table-kinds)
         errors (check errors (seq (:worlds dataset)) ":worlds must be non-empty")
+        errors (if (:domains dataset)
+                 (-> errors
+                     (check (every? #(and (keyword? (:id %))
+                                          (string? (:label %))
+                                          (vector? (:band %))
+                                          (= 2 (count (:band %)))
+                                          (<= (first (:band %))
+                                              (second (:band %))))
+                                    (:domains dataset))
+                            ":domains need :id, :label, :band [lo hi]")
+                     (check (= (count (:domains dataset))
+                               (count (distinct (map :id (:domains dataset)))))
+                            ":domains ids must be distinct"))
+                 errors)
         errors (if (:macro dataset)
                  (-> errors
                      (check (seq (get-in dataset [:macro :hubs])) ":macro :hubs must be non-empty")
@@ -63,7 +77,9 @@
                                           (check e (string? (get entry field))
                                                  (str world-id " " kind " " k
                                                       " " field " must be a string")))
-                                        e [:title :read-aloud :notes])))
+                                        e (cond-> [:title :read-aloud :notes]
+                                            (:domains dataset)
+                                            (conj :domain-tag)))))
                             (check e (map? table)
                                    (str world-id " " kind " table must be a map"))
                             (range min (inc max)))
