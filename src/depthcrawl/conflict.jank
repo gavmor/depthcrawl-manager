@@ -2,6 +2,7 @@
   "Conflict bounded context (ADR-005, superseding ADR-004's
    placement of zones/movement in character.jank): scene-scoped
    tactical state shared across PCs, NPCs, and opposing assets.
+   ADR-009 formalizes the 3.3 handlers below.
 
    Owns: conflict-domains, movement-approaches, the :conflict
    state shape, start-conflict, move-asset, shift-asset-one-zone,
@@ -32,7 +33,7 @@
     :defeat-tracks {id {:progress n :requirement n}}
     :keep-initiative-cost 2 :can-keep-initiative? true
     :last-kept-side nil :next-action-diff-mod 0 :active-actor nil
-    :last-attack nil
+    :last-attack nil :last-attacking-quality 0
     :pending-opposing-shift? false :pending-enemy-shift? false
     :extra-action-granted? false}"
   (:require [depthcrawl.kernel :as v]
@@ -200,6 +201,7 @@
                     :next-action-diff-mod 0
                     :active-actor nil
                     :last-attack nil
+                    :last-attacking-quality 0
                     :pending-opposing-shift? false
                     :pending-enemy-shift? false
                     :extra-action-granted? false}
@@ -595,6 +597,9 @@
                                   (if bonus-momentum? 1 0))
                                0)
                       s3 (-> (after-action s2 side won?)
+                             (assoc-in [:conflict
+                                        :last-attacking-quality]
+                                       quality)
                              (assoc-in [:conflict :last-attack]
                                        {:attacker-id attacker-id
                                         :target-id target-id
@@ -686,6 +691,7 @@
   (let [conflict (:conflict state)
         target (get (:combatants conflict) target-id)
         quality (or (:pending-defeat-quality target)
+                    (:last-attacking-quality conflict)
                     (get-in conflict [:last-attack :quality]) 0)
         cost (inc quality)]
     (-> [:valid state]
@@ -779,21 +785,57 @@
                                     (conj (vec traits) trait)))
                        s1)]))))))
 
+(defn- clear-opposing-initiative-lock
+  "ADR-009: acting side clears the lock only when the other
+   side kept last; diff modifier always resets."
+  [state acting-side]
+  (let [last-side (get-in state [:conflict :last-kept-side])]
+    (cond-> (assoc-in state [:conflict :next-action-diff-mod] 0)
+      (and last-side (not= last-side acting-side))
+      (-> (assoc-in [:conflict :last-kept-side] nil)
+          (assoc-in [:conflict :can-keep-initiative?] true)))))
+
 (defn end-turn
   "Mark a side's turn over. When the side opposing the last
    Keep-the-Initiative keeper has acted, the initiative lock
    clears and Keeping is available again. spec {:side};
    :conflict/enemy-turn and :conflict/pc-turn force the side."
   [state {:keys [side] :or {side :enemy}}]
-  (let [conflict (:conflict state)]
-    (if (nil? conflict)
-      [:invalid {:code :conflict/none :msg "No active Conflict."}]
-      [:valid (cond-> (assoc-in state [:conflict :active-actor] nil)
-                (and (:last-kept-side conflict)
-                     (not= side (:last-kept-side conflict)))
-                (-> (assoc-in [:conflict :last-kept-side] nil)
-                    (assoc-in [:conflict :can-keep-initiative?]
-                              true)))])))
+  (if (nil? (:conflict state))
+    [:invalid {:code :conflict/none :msg "No active Conflict."}]
+    [:valid (-> state
+                (assoc-in [:conflict :active-actor] nil)
+                (clear-opposing-initiative-lock side))]))
+
+(defn side-turn
+  "ADR-009 symmetric turn: validate the acting combatant when
+   :actor-id is given (must be active and on `side`), run the
+   optional :action-fn (fn [state actor-id] -> state), set
+   :active-actor, clear the opposing initiative lock. Without
+   :actor-id this is the legacy end-turn form (studio button)."
+  [state side {:keys [actor-id action-fn]}]
+  (let [conflict (:conflict state)
+        actor (get (:combatants conflict) actor-id)]
+    (-> [:valid state]
+        (v/result-bind
+         (v/require-pred (fn [_] (some? conflict))
+                         {:code :conflict/none
+                          :msg "No active Conflict."}))
+        (v/result-bind
+         (v/require-pred
+          (fn [_] (or (nil? actor-id)
+                      (and (= side (:side actor))
+                           (= :active (:status actor)))))
+          {:code :conflict/inactive-actor
+           :msg "Actor is not an active combatant on that side."}))
+        (v/result-bind
+         (fn [s]
+           (let [s1 (if action-fn (action-fn s actor-id) s)]
+             [:valid (-> s1
+                         (assoc-in [:conflict :active-actor]
+                                   actor-id)
+                         (clear-opposing-initiative-lock
+                          side))]))))))
 
 (def ^:private initiative-modes
   "Closed dispatch: Keep-the-Initiative mode effects."
@@ -840,6 +882,11 @@
             :msg "Cannot Keep the Initiative."}))
          (v/result-bind
           (v/require-pred
+           (fn [_] (contains? initiative-modes mode))
+           {:code :conflict/unknown-initiative-mode
+            :msg "Choose :extra-action or :pass-to-ally."}))
+         (v/result-bind
+          (v/require-pred
            (fn [_] (or (= side :enemy)
                        (>= (get-in state [:pools :momentum] 0)
                            cost)))
@@ -847,8 +894,7 @@
             :msg "Not enough Momentum to Keep the Initiative."}))
          (v/result-bind
           (fn [s]
-            (let [mode-fn (get initiative-modes mode
-                               (:extra-action initiative-modes))]
+            (let [mode-fn (get initiative-modes mode)]
               [:valid (-> (if (= side :enemy)
                             (character/adjust-threat s cost)
                             (character/adjust-momentum s (- cost)))
@@ -905,12 +951,12 @@
 (defmethod step :conflict/end-turn [_dataset state cmd]
   (end-turn state (:spec cmd)))
 
-(defmethod step :conflict/enemy-turn [_dataset state _cmd]
-  (end-turn state {:side :enemy}))
+(defmethod step :conflict/enemy-turn [_dataset state cmd]
+  (side-turn state :enemy (:spec cmd)))
 
-(defmethod step :conflict/pc-turn [_dataset state _cmd]
-  (end-turn state {:side :pc}))
+(defmethod step :conflict/pc-turn [_dataset state cmd]
+  (side-turn state :pc (:spec cmd)))
 
 (defmethod step :default [_dataset state cmd]
-  [:invalid {:code :cmd/unknown :state state
+  [:invalid {:code :conflict/unknown-command :state state
              :msg (str "Unknown conflict command " (:type cmd))}])

@@ -21,7 +21,7 @@ src/depthcrawl/kernel.jank    accumulating validation + LCG d20
 src/depthcrawl/character.jank     facade/router over character/{rules,creation,
                                   advancement,resolution,pools,drives}
                                   (ADR-001/002/003/006/008)
-src/depthcrawl/conflict.jank      ConflictZones, movement, attack sequence (ADR-004/005/007, 3.3)
+src/depthcrawl/conflict.jank      ConflictZones, movement, attack sequence (ADR-004/005/007/009, 3.3)
 src/depthcrawl/gen.jank           State[RNG,A] generator combinators
 src/depthcrawl/loader.jank       EDN dataset loader (read-eval off)
 src/depthcrawl/scenarios.jank     single-source scenario catalog (tests + CLI checks)
@@ -200,7 +200,7 @@ the asset in place, forfeits Keep the Initiative, and leaves an
 enemy shift pending; `shift-asset-one-zone` validates adjacency
 and clears the pending flag.
 
-Attack sequence (section 3.3): opposed Contest attacks where each
+Attack sequence (section 3.3, ADR-009): opposed Contest attacks where each
 defensive asset in the target zone adds +1 Difficulty and its
 Quality adds to the target's defeat-track requirement (Skill +
 defensive Quality). Minor NPCs are defeated immediately;
@@ -212,6 +212,11 @@ action at +1 Difficulty or passes to an ally, never twice before
 the opposing side acts. Resist Defeat once per scene costs
 1 + attacking Quality (Momentum or Threat) plus a Complication;
 Lasting Defeat costs 2 Momentum and adds a lasting Trait.
+`conflict/step` is a `defmulti` on command `:type` (var-quoted
+dispatch, `:default` invalid) with dispatch maps for closed
+branches; guards short-circuit before pools/RNG. Enemy/PC turns
+validate the acting combatant and clear the opposing initiative
+lock symmetrically.
 
 **Supersession (ADR-005 over ADR-004/003 where they conflict):**
 conflict state and movement live in `src/depthcrawl/conflict.jank`,

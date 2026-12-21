@@ -126,8 +126,10 @@
    {:name "scenario: conflict unknown command invalid"
     :context :conflict
     :init (fn [_] (character/new-party))
-    :cmds [{:type :conflict/bogus}]
-    :expect (fn [r] (= :invalid (first r)))}
+    :cmds [{:cmd {:type :conflict/bogus}
+            :expect-invalid? true
+            :expect-code :conflict/unknown-command}]
+    :expect (fn [s] (some? s))}
    {:name "epic5/attack-minor-vs-notable"
     :context :conflict
     :init (fn [_] (conflict-fixture 4))
@@ -198,12 +200,36 @@
                      (nil? (get-in s [:conflict :last-kept-side]))
                      (true? (get-in s [:conflict
                                        :can-keep-initiative?]))
-                     (= 1 (get-in s [:conflict
+                     ;; ADR-009: enemy turn lapses the modifier
+                     (= 0 (get-in s [:conflict
                                      :next-action-diff-mod]))
                      ;; view assertions
                      (nil? (:last-kept-side view))
                      (true? (:can-keep-initiative? view))
-                     (= 1 (:next-action-diff-mod view)))))}
+                     (= 0 (:next-action-diff-mod view)))))}
+   {:name "epic5/enemy-turn-actor-validation"
+    :context :conflict
+    :init (fn [_] (conflict-fixture 4))
+    :cmds [{:type :conflict/attack
+            :spec (assoc attack-spec :target-id :minor-foe)}
+           ;; defeated minor cannot take the enemy turn
+           {:cmd {:type :conflict/enemy-turn
+                  :spec {:actor-id :minor-foe}}
+            :expect-invalid? true
+            :expect-code :conflict/inactive-actor}
+           ;; unknown initiative mode rejected, state intact
+           {:cmd {:type :conflict/keep-initiative
+                  :spec {:side :pc :mode :bogus}}
+            :expect-invalid? true
+            :expect-code :conflict/unknown-initiative-mode}
+           {:type :conflict/enemy-turn
+            :spec {:actor-id :notable-foe}}]
+    :expect (fn [s]
+              (and (= :notable-foe
+                      (get-in s [:conflict :active-actor]))
+                   (= 1 (get-in s [:conflict
+                                   :last-attacking-quality]))
+                   (projections/invariants-hold? s)))}
    {:name "epic5/resist-and-lasting-defeat"
     :context :conflict
     :init (fn [_] (conflict-fixture 6))
