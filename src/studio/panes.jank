@@ -782,6 +782,39 @@
                          :outcome :failure :skill pivot-skill
                          :dice :roll})))))))
 
+(defn- draw-dag-node! [n expanded? emit!]
+  (let [{:keys [btn]} (controls emit!)
+        cmd {:cmd :action :action :go-back
+             :extra {:target-node-id (:node-id n)}}]
+    (if (:current? n)
+      ;; loud: selectable fill + >> marker + YOU ARE HERE
+      (components/toggle-btn!
+       (str "YOU ARE HERE: " (:label n)
+            (when (:unconnected? n) " [unconnected]"))
+       true emit! cmd)
+      ;; button affordance; unconnected gets a dashed-text frame
+      ;; and quiet tag, no incoming-edge connector line
+      (btn (if (:unconnected? n)
+             (str "- - " (:label n) " [unconnected] - -")
+             (:label n))
+           cmd))
+    (when (and expanded? (seq (:child-ids n)))
+      (components/muted!
+       (str "    -> " (pr-str (:child-ids n))
+            "  edges " (pr-str (:edges-to n)))))))
+
+(defn- draw-dag! [slice emit!]
+  (let [{:keys [btn]} (controls emit!)
+        expanded? (:map-expanded? slice)]
+    (components/ink! "Delve map (Depth 0-6; click a node to go back)")
+    (btn (if expanded? "Collapse Map" "Expand Map")
+         (ui-set :map-expanded? (not expanded?)))
+    (doseq [tier (:dag-tiers slice)]
+      (components/muted! (str "Depth " (:depth tier)
+                              (when (empty? (:nodes tier)) " --")))
+      (doseq [n (:nodes tier)]
+        (draw-dag-node! n expanded? emit!)))))
+
 (defn- draw-rail! [slice emit!]
   (let [{:keys [btn inp combo]} (controls emit!)
         lbls (:labels slice) target (:target slice)]
@@ -854,20 +887,7 @@
        #(btn "Confirm Entrance" (eng-cmd {:type :turn/confirm}))
        #(btn "Cancel" (eng-cmd {:type :turn/cancel}))))
     (separator)
-    (text (labels/label :visited))
-    (doseq [n (:nodes slice)]
-      (if (:current? n)
-        (components/toggle-btn!
-         (str "YOU ARE HERE: Node " (:id n)
-              " depth " (:depth n)
-              (when (:unconnected? n) " [unconnected]"))
-         true emit!
-         {:cmd :action :action :go-back
-          :extra {:target-node-id (:id n)}})
-        (btn (str "Go back: Node " (:id n) " depth " (:depth n)
-                  (when (:unconnected? n) " [unconnected]"))
-             {:cmd :action :action :go-back
-              :extra {:target-node-id (:id n)}})))))
+    (draw-dag! slice emit!)))
 
 (defn- draw-encounter-slot! [slot emit!]
   (let [{:keys [btn]} (controls emit!) idx (:slot-idx slot)]
@@ -1003,7 +1023,7 @@
                                 right-w)))))))
 
 (defn draw-depthcrawl! [slice emit! inner-w inner-h]
-  (let [rail-w 340.0 right-w (- inner-w rail-w 8.0)]
+  (let [rail-w (if (:map-expanded? slice) 560.0 340.0) right-w (- inner-w rail-w 8.0)]
     (components/pane! "rail" 8.0 68.0 rail-w (- inner-h 60.0)
                       true components/rail-bg
                       (fn [] (draw-rail! slice emit!)))

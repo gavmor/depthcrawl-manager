@@ -89,7 +89,15 @@ target is reached. Staying never awards Progress automatically.
 Entrance asks for confirmation first if Progress > 0, so a misclick
 can't wipe a delve. Getting Lost displacement: roll 1–5 → +0,
 6–10 → +1, 11–15 → +2, 16–20 → +3. The new node is tagged
-unconnected in the visited list.
+unconnected on the delve map.
+
+**Delve map.** The rail shows visited nodes on a fixed Depth 0–6
+grid: each row is a depth, siblings sit in visit order, and an
+unconnected Getting Lost node sits in its row with a dashed
+`[unconnected]` tag and no incoming edge. The current node is
+marked YOU ARE HERE; clicking any node button goes back to it and
+loads its cards (button label = location card title). **Expand
+Map** widens the rail and shows child/edge ids per node.
 
 **Rolls.** Generating actions roll Location, Detail, and Event,
 each 2d20. Locations/Details/Encounters add Depth × 2, clamped to

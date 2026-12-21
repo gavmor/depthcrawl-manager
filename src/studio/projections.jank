@@ -381,6 +381,68 @@
           (when (:active-lead session) "   lead held")
           "   pinned " (count (:pinned-cards session)))}))
 
+;; ---------- delve DAG tiers (fixed Depth 0-6 grid) ----------
+
+(defn node-label
+  "Name-matching label: the location card title verbatim, so a
+   map button and the card it loads read identically."
+  [node]
+  (or (get-in node [:location :entry :title])
+      (str "Node " (:id node))))
+
+(defn project-dag-tiers
+  "Bucket visited DepthNodes into the fixed Depth 0..6 tier grid
+   (all seven rows always present; the grid carries the spatial
+   meaning). Adapted to actual state: :nodes {id DepthNode},
+   :node-order is visit order, :parent-id nil (non-root) marks
+   a Getting Lost island. :unconnected? is derived structurally
+   from the parent link -- a node whose parent is absent from
+   the visited set has no incoming edge -- not from adjacency,
+   which would flip once the island gains a child. :edges-to is
+   GraphNode neighbors filtered to visited ids; :child-ids are
+   nodes whose :parent-id is this node, in visit order."
+  [session]
+  (let [nodes (:nodes session {})
+        visited (set (keys nodes))
+        order (vec (filter visited (:node-order session)))
+        order (if (= (count order) (count visited))
+                order
+                (vec (sort visited)))
+        order-idx (into {} (map-indexed (fn [i id] [id i]) order))
+        root-id (first order)
+        children (group-by (fn [id] (:parent-id (get nodes id)))
+                           order)
+        entry (fn [id]
+                (let [n (get nodes id)
+                      parent (:parent-id n)]
+                  {:node-id id
+                   :id id
+                   :label (node-label n)
+                   :depth (or (:tier n) (:depth n) 0)
+                   :parent-id parent
+                   :current? (= id (:current-node-id session))
+                   :clickable? (not= id (:current-node-id session))
+                   :unconnected? (boolean
+                                  (and (not= id root-id)
+                                       (pos? (or (:tier n)
+                                                 (:depth n) 0))
+                                       (not (contains?
+                                             visited parent))))
+                   :edges-to (vec (sort (filter visited
+                                                (kernel/neighbors n))))
+                   :child-ids (vec (get children id))}))
+        by-depth (group-by (fn [id]
+                             (let [n (get nodes id)]
+                               (min 6 (max 0 (or (:tier n)
+                                                 (:depth n) 0)))))
+                           order)]
+    (mapv (fn [depth]
+            {:depth depth
+             :nodes (mapv entry
+                          (sort-by #(get order-idx % 0)
+                                   (get by-depth depth)))})
+          (range 7))))
+
 (defn depthcrawl-pane
   ([dataset session] (depthcrawl-pane dataset session {}))
   ([dataset session ui]
@@ -422,6 +484,8 @@
                         :current? (= id (:current-node-id session))}))
                    (sort (keys (:nodes session))))
       :node-count (count (:nodes session))
+      :dag-tiers (project-dag-tiers session)
+      :map-expanded? (boolean (:map-expanded? ui))
       :current-node (get (:nodes session) (:current-node-id session))
       :last-turn (:last-turn session)
       :pinned-cards (:pinned-cards session)

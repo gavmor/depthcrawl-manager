@@ -1547,6 +1547,40 @@
                (:ap sheet)
                (:next-skill-cost sheet)]))]))
 
+(defn dag-tier-checks [dataset]
+  (let [s0 (assoc (engine/initial-state dataset) :world :arrakis)
+        s1 (act dataset s0 :entrance quiet)
+        s2 (act dataset s1 :go-deeper quiet)
+        s3 (act dataset s2 :go-around quiet)
+        s4 (act dataset s3 :getting-lost (assoc quiet :disp 18))
+        island-id (:current-node-id s4)
+        s5 (act dataset s4 :go-deeper quiet)
+        tiers (projections/project-dag-tiers s5)
+        flat (vec (mapcat :nodes tiers))
+        by-id (into {} (map (fn [n] [(:node-id n) n]) flat))
+        root (get by-id (first (:node-order s5)))]
+    [(check "dag fixed 0-6 grid" [0 1 2 3 4 5 6]
+            (mapv :depth tiers))
+     (check "dag root label name-matches card title"
+            (get-in (get (:nodes s5) (:node-id root))
+                    [:location :entry :title])
+            (:label root))
+     (check "dag root connected, edges filtered to visited"
+            [false true]
+            [(:unconnected? root)
+             (every? (set (keys (:nodes s5))) (:edges-to root))])
+     (check "dag sibling order is visit order"
+            (vec (filter #(= 1 (:depth (get (:nodes s5) %)))
+                         (:node-order s5)))
+            (mapv :node-id (:nodes (nth tiers 1))))
+     (check "dag island unconnected even after gaining child"
+            [true [(:current-node-id s5)]]
+            [(:unconnected? (get by-id island-id))
+             (:child-ids (get by-id island-id))])
+     (check "dag current flagged once"
+            [(:current-node-id s5)]
+            (mapv :node-id (filter :current? flat)))]))
+
 (defn label-projection-checks [dataset]
   (let [session (engine/initial-state dataset)
         party (party-event dataset (character/new-party)
@@ -1573,7 +1607,8 @@
 
     (let [all (into (into (into (into (into results
                                             (character-checks dataset))
-                                      (label-projection-checks dataset))
+                                      (into (label-projection-checks dataset)
+                                            (dag-tier-checks dataset)))
                                 (adr345-checks dataset))
                           (adr78-checks dataset))
                     (map (fn [[n ok]] (check n true ok))

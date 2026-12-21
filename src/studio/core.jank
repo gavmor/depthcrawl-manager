@@ -49,7 +49,9 @@
            :raised-statement ""
            :extended-label "Extended test" :extended-requirement 8
            :conflict-approach :subtly :conflict-extra-zone? false
-           :show-sheet? false :seed 42 :seed-text "42" :frames 0})))
+           :show-sheet? false
+           :map-expanded? (if (getenv "DEPTHCRAWL_MAP_EXPANDED") true false)
+           :seed 42 :seed-text "42" :frames 0})))
 (defn- refresh-projections [app]
   (assoc app :projections
          (projections/project-all
@@ -64,7 +66,8 @@
                             :recover-statement :raised-statement
                             :extended-label :extended-requirement
                             :conflict-approach
-                            :conflict-extra-zone? :show-sheet?]))))
+                            :conflict-extra-zone? :show-sheet?
+                            :map-expanded?]))))
 
 (defn- load-dataset-file! [file]
   (when-let [ds (loader/try-load-dataset (str (datasets-dir) "/" file))]
