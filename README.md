@@ -222,13 +222,15 @@ Character core is segregated into `character/creation`,
 `character/resolution`, `character/pools`, `character/drives` behind
 the `character.jank` facade/router. Scenario checks are single-sourced
 in `depthcrawl.scenarios`, run by both tests and CLI `checks`.
-Studio card rendering lives in `studio/components.jank`;
-`studio/projections.jank` holds pure CQRS view-models (resource
-bar, character sheet, skill roller, conflict, depthcrawl),
-cached in the atom and recomputed only on a valid `step`, with
-aggregate invariants (Momentum 0..6, Threat >= 0, drive ratings
-a permutation of 8-4) asserted in the scenario runner. Pane
-rendering still reads state directly in places — slice-rendering
-from projections is partial. The scenario catalog currently
-holds 5 scenarios; migrating the remaining duplicated CLI/test
-assertions is outstanding.
+Studio panes receive `[slice emit!]` only: they render their
+projected slice and emit command maps; the shell (`emit!`) owns
+state, dice, and dispatch. `studio/projections.jank` holds pure
+CQRS view-models (header, resource bar, character sheet, skill
+roller, conflict, character, depthcrawl) supplying all derived
+fields and placeholder defaults, cached in the atom and
+recomputed on valid transitions, with aggregate invariants
+(Momentum 0..6, Threat >= 0, drive ratings a permutation of
+8-4) asserted in the scenario runner. Shared card/button/badge/
+error helpers live in `studio/components.jank`. The scenario
+catalog currently holds 6 scenarios; migrating the remaining
+duplicated CLI/test assertions is outstanding.

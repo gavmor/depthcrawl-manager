@@ -5,6 +5,8 @@
   (:refer-global :rename {ui.begin_pane begin-pane
                           ui.end_pane end-pane
                           ui.text_colored text-colored
+                          ui.text text
+                          ui.button button
                           ui.separator separator}))
 
 (def ink [0.12 0.14 0.18])
@@ -32,3 +34,28 @@
       (separator)
       (doseq [[i fu] (map-indexed vector (:follow-ups r))]
         (card! (str "follow-up encounters " (inc i)) fu right-w)))))
+
+;; ---------- shared pane primitives ([slice emit!] contract) ----------
+
+(defn error-banner! [error]
+  (when error
+    (text-colored 1.0 0.35 0.35
+                  (if (map? error)
+                    (str "[" (name (or (:code error) :error)) "] "
+                         (:msg error))
+                    (str error)))))
+
+(defn action-button!
+  "Button emitting cmd on click; disabled label when not enabled?."
+  [label enabled? cmd emit!]
+  (if enabled?
+    (when (button label) (emit! cmd))
+    (text-colored 0.55 0.55 0.55 (str label " (unavailable)"))))
+
+(defn kv-badge! [label value]
+  (text (str label ": " value)))
+
+(defn section! [title body-fn]
+  (separator)
+  (text-colored (nth ink 0) (nth ink 1) (nth ink 2) title)
+  (body-fn))

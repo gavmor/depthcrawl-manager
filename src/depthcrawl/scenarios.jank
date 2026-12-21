@@ -36,6 +36,22 @@
     :expect (fn [p] (and (projections/invariants-hold? p)
                          (= 0 (:momentum (projections/resource-bar p)))
                          (some? (projections/character-sheet p))))}
+   {:name "scenario: project-all slices for panes"
+    :context :character
+    :init (fn [_] (character/new-party))
+    :cmds [{:type :party/randomize-agent}]
+    :expect (fn [p]
+              (let [view (projections/project-all
+                          nil nil p {:view :character})]
+                (and (= 1 (count (get-in view [:character :roster])))
+                     (some? (get-in view [:character :active]))
+                     (= 2 (get-in view [:resource-bar :pool-size]))
+                     (number? (get-in view
+                                      [:skill-roller
+                                       :target-number]))
+                     (false? (get-in view
+                                     [:skill-roller
+                                      :can-succeed-at-cost?])))))}
    {:name "scenario: conflict unknown command invalid"
     :context :conflict
     :init (fn [_] (character/new-party))

@@ -1,65 +1,387 @@
 (ns studio.projections
-  "CQRS read side: pure (dataset, state) -> view-model projections
-   per studio pane. Commands go through step (write side); panes
-   render only these slices. No ui.* here, so projections are
-   assertable in the scenario runner.")
+  "CQRS read side: pure (dataset, state, ui) -> view-model
+   projections per studio pane. Commands go through step (write
+   side) via emit!; panes render only these slices and never read
+   write state. No ui.* here, so projections are assertable in
+   the scenario runner. Placeholder/default shapes live here, not
+   in the UI."
+  (:require [depthcrawl.character :as character]
+            [depthcrawl.conflict :as conflict]
+            [depthcrawl.engine :as engine]
+            [depthcrawl.kernel :as kernel]))
+
+;; ---------- defaults (placeholder shapes owned by read side) ----------
+
+(def initial-view
+  {:header {}
+   :resource-bar {:momentum 0 :momentum-cap 6 :threat 0
+                  :bonus-dice 0 :pool-size 2 :can-end-scene? false
+                  :scene-traits [] :pending-info-queries []}
+   :character-sheet nil
+   :skill-roller {:difficulty 1 :comp-level 1 :comp-min 20
+                  :bonus-dice-count 0 :next-bonus-cost 1
+                  :can-buy-die? true :can-buy-momentum? false
+                  :can-succeed-at-cost? false :ally-options []}
+   :conflict nil
+   :character {:roster [] :active nil :options {}
+               :extended-tests [] :last-result nil}
+   :depthcrawl {:worlds [] :entrances [] :domains []
+                :seeking-presets [] :nodes [] :pinned-cards []
+                :progress-fraction 0.0}})
+
+;; ---------- character side ----------
 
 (defn resource-bar [party]
-  (let [{:keys [momentum threat]} (:pools party)]
-    {:momentum (or momentum 0)
+  (let [{:keys [momentum threat]} (:pools party)
+        momentum (or momentum 0)
+        bonus (or (:bonus-dice party) 0)]
+    {:momentum momentum
      :momentum-cap 6
+     :momentum-max 6
      :threat (or threat 0)
-     :bonus-dice (or (:bonus-dice party) 0)}))
+     :bonus-dice bonus
+     :pool-size (+ 2 bonus)
+     :can-end-scene? (pos? momentum)
+     :scene-traits (vec (:scene-traits party))
+     :pending-info-queries
+     (vec (filter #(= :pending (:status %))
+                  (:info-queries party)))}))
 
-(defn character-sheet [party]
-  (let [ch (get (:characters party) (:active-id party))]
-    (when ch
-      {:id (:id ch)
-       :name (get-in ch [:profile :name])
-       :status (:status ch)
-       :skills (:skills ch)
-       :drives (:drives ch)
-       :determination (:determination ch)
-       :traits (:custom-traits ch)})))
+(defn- active-char [party]
+  (get (:characters party) (:active-id party)))
 
-(defn skill-roller [party]
-  (let [setup (:skill-test-setup party)]
-    {:skill (:skill setup)
-     :drive (:drive setup)
-     :difficulty (or (:difficulty setup) 1)
-     :last-test (:last-skill-test party)
-     :last-result (:last-result party)}))
+(defn character-sheet
+  ([party] (character-sheet nil party))
+  ([dataset party]
+   (let [ch (active-char party)]
+     (when ch
+       {:id (:id ch)
+        :active-char-id (:id ch)
+        :name (:name ch)
+        :status (:status ch)
+        :creation-mode (:creation-mode ch)
+        :gm-edit-mode? (boolean (:gm-edit-mode? ch))
+        :determination (:determination ch)
+        :advancement-points (:advancement-points ch)
+        :active-complications (or (:active-complications ch) 0)
+        :skills (:skills ch)
+        :primary-skill (:primary-skill ch)
+        :secondary-skill (:secondary-skill ch)
+        :faction-id (:faction-id ch)
+        :archetype-id (:archetype-id ch)
+        :focuses (:focuses ch)
+        :talents (mapv (fn [t]
+                         (assoc t :param-options
+                                (let [def (when dataset
+                                            (character/talent-def
+                                             dataset (:id t)))
+                                      cdata (:character dataset)]
+                                  (case (:param-type def)
+                                    :skill (:skills cdata)
+                                    :drive (:drives cdata)
+                                    :category
+                                    (mapv (fn [c]
+                                            {:id c :label (name c)})
+                                          (:categories def))
+                                    [{:id nil :label "None"}]))))
+                       (:talents ch))
+        :drives (:drives ch)
+        :drives-sorted
+        (vec (sort-by (fn [[_ d]] (- (or (:rating d) 0)))
+                      (:drives ch)))
+        :crossed-out-drives
+        (vec (keep (fn [[id d]]
+                     (when (= :crossed-out (:status d)) id))
+                   (:drives ch)))
+        :assets (:assets ch)
+        :concept (:concept ch)
+        :reputation-trait (:reputation-trait ch)
+        :ambition (:ambition ch)
+        :declared-traits (:declared-traits ch)
+        :traits (when dataset
+                  (character/effective-traits dataset ch))
+        :validation-errors
+        (when dataset
+          (let [errors (if (and (= :draft (:status ch))
+                                (= :in-play (:creation-mode ch)))
+                         (character/validate-in-play-start dataset ch)
+                         (character/validate-planned-draft dataset ch))]
+            (vec (mapcat (fn [[field errs]]
+                           (map (fn [e] {:field field :msg (:msg e)})
+                                errs))
+                         errors))))}))))
 
-(defn conflict-pane [party]
-  (let [c (:conflict party)]
-    (when c
-      {:type (:type c)
-       :zones (vec (keys (:zones c)))
-       :asset-zones (:asset-zones c)
-       :keep-initiative-cost (:keep-initiative-cost c)
-       :pending-opposing-shift? (boolean (:pending-opposing-shift? c))
-       :pending-enemy-shift? (boolean (:pending-enemy-shift? c))})))
+(defn- roll-modifiers [ch ui]
+  (vec (concat
+        (map (fn [label] {:label label :effect :reduce-diff})
+             (filter (fn [label]
+                       (contains? (:mod-asset-labels ui) label))
+                     (map :label (:assets ch))))
+        (when (:mod-complication? ui)
+          [{:label "Active complication" :effect :increase-diff}])
+        (when (:mod-enable? ui)
+          [{:label "Enabling trait/asset" :effect :enable}]))))
 
-(defn depthcrawl-pane [dataset session]
-  {:world (:world session)
-   :world-label (get-in dataset [:worlds (:world session) :label])
-   :mode (:mode session)
-   :depth (:depth session)
-   :progress (:progress session)
-   :seeking (:seeking session)
-   :domain (:domain session)
-   :current-node (get (:nodes session) (:current-node-id session))
-   :node-count (count (:nodes session))
-   :last-turn (:last-turn session)})
+(defn skill-roller
+  ([party] (skill-roller party {}))
+  ([party ui]
+   (let [ch (active-char party)
+         setup (:skill-test-setup party)
+         skill (or (:roll-skill ui) (:skill setup) :battle)
+         drive (or (:roll-drive ui) (:drive setup) :duty)
+         difficulty (or (:roll-difficulty ui) (:difficulty setup) 1)
+         comp-level (or (:roll-comp-level ui) 1)
+         modifiers (roll-modifiers ch ui)
+         bonus (or (:bonus-dice party) 0)
+         momentum (or (get-in party [:pools :momentum]) 0)
+         last-test (:last-skill-test party)]
+     {:skill skill
+      :drive drive
+      :difficulty difficulty
+      :effective-difficulty
+      (character/effective-difficulty difficulty modifiers)
+      :modifiers modifiers
+      :comp-level comp-level
+      :comp-min (character/comp-min-for-level comp-level)
+      :target-number (+ (or (get (:skills ch) skill) 0)
+                        (or (get-in ch [:drives drive :rating]) 0))
+      :bonus-dice-count bonus
+      :next-bonus-cost (inc bonus)
+      :can-buy-die? (< bonus 3)
+      :can-buy-momentum? (and (< bonus 3) (>= momentum (inc bonus)))
+      :focus? (boolean (:roll-focus? ui))
+      :ally-id (:roll-ally-id ui)
+      :ally-options
+      (vec (keep (fn [id]
+                   (when (not= id (:active-id party))
+                     (let [n (:name (get (:characters party) id))]
+                       {:id id :label (if (empty? n) (name id) n)})))
+                 (:order party)))
+      :auto-ones (or (:auto-ones setup) 0)
+      :must-change-drive? (boolean (:must-change-drive? setup))
+      :last-test last-test
+      :last-roll-summary
+      (when (and last-test (:valid? last-test))
+        {:dice (:dice last-test)
+         :successes (:successes last-test)
+         :complications (:complications last-test)
+         :passed? (:passed? last-test)})
+      :can-succeed-at-cost?
+      (boolean (and last-test (:valid? last-test)
+                    (not (:passed? last-test))))
+      :last-result (:last-result party)})))
+
+(defn conflict-pane
+  ([party] (conflict-pane party {}))
+  ([party ui]
+   (let [c (:conflict party)]
+     (when c
+       (let [domain-def (get conflict/conflict-domains (:type c))
+             extra? (boolean (:conflict-extra-zone? ui))
+             steps (if extra? 2 1)
+             from (get (:asset-zones c) :asset-1)]
+         {:active? true
+          :type (:type c)
+          :domain-label (:label domain-def)
+          :zone-kind (:zone-kind domain-def)
+          :zones (vec (keys (:zones c)))
+          :zone-cards
+          (mapv (fn [zone]
+                  {:zone-id zone
+                   :assets (vec (keep (fn [[asset z]]
+                                        (when (= z zone) asset))
+                                      (:asset-zones c)))})
+                (keys (:zones c)))
+          :asset-zones (:asset-zones c)
+          :keep-initiative-cost (:keep-initiative-cost c)
+          :can-keep-initiative? (boolean (:can-keep-initiative? c))
+          :extra-action-granted? (boolean (:extra-action-granted? c))
+          :pending-opposing-shift? (boolean (:pending-opposing-shift? c))
+          :pending-enemy-shift? (boolean (:pending-enemy-shift? c))
+          :pending-shift-prompt
+          (cond (:pending-opposing-shift? c)
+                "Bold move: shift an opposing asset 1 zone"
+                (:pending-enemy-shift? c)
+                "Failed move: enemy shifts your asset 1 zone"
+                :else nil)
+          :opposing-shift-targets
+          (when (:pending-opposing-shift? c)
+            (vec (kernel/neighbors
+                  (:zones c)
+                  (get (:asset-zones c) :opposing-asset))))
+          :enemy-shift-targets
+          (when (:pending-enemy-shift? c)
+            (vec (kernel/neighbors
+                  (:zones c)
+                  (get (:asset-zones c) :asset-1))))
+          :approach (or (:conflict-approach ui) :subtly)
+          :extra-zone? extra?
+          :move-options
+          (vec (keep (fn [zone]
+                       (let [path (conflict/shortest-path
+                                   (:zones c) from zone)]
+                         (when (= steps (count path))
+                           {:zone zone :path path})))
+                     (keys (:zones c))))})))))
+
+(defn character-pane [dataset party ui]
+  {:roster (mapv (fn [id]
+                   (let [c (get (:characters party) id)]
+                     {:id id
+                      :label (if (empty? (:name c))
+                               "(unnamed)" (:name c))
+                      :status (:status c)
+                      :active? (= id (:active-id party))}))
+                 (:order party))
+   :active (character-sheet dataset party)
+   :options (or (:character dataset) {})
+   :resource-bar (resource-bar party)
+   :skill-roller (skill-roller party ui)
+   :conflict (conflict-pane party ui)
+   :conflict-domains
+   (mapv (fn [[id def]] {:id id :label (:label def)})
+         conflict/conflict-domains)
+   :extended-tests
+   (mapv (fn [[id t]] (assoc t :id id)) (:extended-tests party))
+   :last-result (:last-result party)
+   :ui ui})
+
+;; ---------- depthcrawl side ----------
+
+(defn- world-label [dataset world]
+  (get-in dataset [:worlds world :label]))
+
+(defn header-pane [dataset session view]
+  (let [labels (:ui/labels dataset)
+        target (get-in session [:seeking :target])]
+    {:title (:setting/title dataset)
+     :world-label (world-label dataset (:world session))
+     :world-label-name (:world labels)
+     :depth-label (:depth labels)
+     :depth (:depth session)
+     :max-depth (get-in dataset [:rules :max-depth])
+     :progress-label (:progress labels)
+     :progress (:progress session)
+     :target target
+     :seeking-reached? (boolean (and session
+                                     (engine/seeking-reached? session)))
+     :mode (:mode session)
+     :domain (:domain session)
+     :lead-held? (boolean (:active-lead session))
+     :pinned-count (count (:pinned-cards session))
+     :view view}))
+
+(defn depthcrawl-pane
+  ([dataset session] (depthcrawl-pane dataset session {}))
+  ([dataset session ui]
+   (let [labels (:ui/labels dataset)
+         target (get-in session [:seeking :target])
+         hubs (get-in dataset [:macro :hubs])
+         cur (get-in session [:macro :current-hub])]
+     {:world (:world session)
+      :world-label (world-label dataset (:world session))
+      :worlds (mapv (fn [w] {:id w :label (world-label dataset w)})
+                    (sort (keys (:worlds dataset))))
+      :labels labels
+      :mode (:mode session)
+      :depth (:depth session)
+      :progress (:progress session)
+      :target target
+      :progress-fraction (min 1.0 (/ (double (or (:progress session) 0))
+                                     (double (max 1 (or target 1)))))
+      :seeking (:seeking session)
+      :seeking-presets (:seeking-presets dataset)
+      :seeking-current-label
+      (:label (first (filter #(= (get-in session [:seeking :preset])
+                                 (:id %))
+                             (:seeking-presets dataset))))
+      :seeking-reached? (boolean (and session
+                                      (engine/seeking-reached? session)))
+      :domain (:domain session)
+      :domains (:domains dataset)
+      :lead-held? (boolean (:active-lead session))
+      :active-lead (:active-lead session)
+      :pending-pivot (:pending-pivot session)
+      :pending-confirm (:pending-confirm session)
+      :entrances (get-in dataset [:worlds (:world session) :entrances])
+      :active-entrance (:active-entrance session)
+      :nodes (mapv (fn [id]
+                     (let [n (get (:nodes session) id)]
+                       {:id id :depth (:depth n)
+                        :unconnected? (boolean (:unconnected? n))
+                        :current? (= id (:current-node-id session))}))
+                   (sort (keys (:nodes session))))
+      :node-count (count (:nodes session))
+      :current-node (get (:nodes session) (:current-node-id session))
+      :last-turn (:last-turn session)
+      :pinned-cards (:pinned-cards session)
+      :encounter-builder (:encounter-builder session)
+      :dataset-file (:dataset-file ui)
+      :dataset-files (or (:dataset-files ui) [])
+      :seed-text (:seed-text ui)
+      :pivot-skill (or (:pivot-skill ui) :understand)
+      :macro {:current-hub cur
+              :current-hub-label (get-in hubs [cur :label])
+              :can-enter-delve? (boolean (get-in hubs [cur :world-id]))
+              :hubs (mapv (fn [hid]
+                            (let [hub (get hubs hid)]
+                              {:id hid
+                               :label (:label hub)
+                               :entrance-label
+                               (when (:world-id hub)
+                                 (:label
+                                  (first
+                                   (filter
+                                    #(= (:id %) (:entrance-id hub))
+                                    (get-in dataset
+                                            [:worlds (:world-id hub)
+                                             :entrances])))))}))
+                          (get-in dataset [:macro :hub-order]))
+              :routes
+              (mapv (fn [route]
+                      (let [disc? (contains?
+                                   (get-in session
+                                           [:macro :discovered-routes])
+                                   (:id route))]
+                        {:id (:id route)
+                         :label (:label route)
+                         :path-type (:path-type route)
+                         :dots (:dots route)
+                         :visible? (or (not (:hidden? route)) disc?)
+                         :destinations
+                         (when (contains? (:endpoints route) cur)
+                           (mapv (fn [dest]
+                                   {:id dest
+                                    :label (get-in hubs [dest :label])})
+                                 (disj (:endpoints route) cur)))}))
+                    (get-in dataset [:macro :routes]))
+              :bypass
+              (when-let [b (get-in session [:macro :active-bypass])]
+                {:target-label (get-in hubs [(:target-hub b) :label])
+                 :intervals-burned (:intervals-burned b)
+                 :enc-check (:enc-check b)
+                 :triggered? (boolean (:triggered? b))})
+              :bypass-targets
+              (mapv (fn [hid] {:id hid :label (get-in hubs [hid :label])})
+                    (filter #(not= % cur)
+                            (get-in dataset [:macro :hub-order])))
+              :last-transit (get-in session [:macro :last-transit])}})))
 
 (defn project-all
-  "All pane view-models for the current app state."
-  [dataset session party]
-  {:resource-bar (resource-bar party)
-   :character-sheet (character-sheet party)
-   :skill-roller (skill-roller party)
-   :conflict (conflict-pane party)
-   :depthcrawl (depthcrawl-pane dataset session)})
+  "All pane view-models for the current app state. ui is the
+   shell-local control state (roller setup, seed text, ...);
+   it enters only here, never pane rendering."
+  ([dataset session party]
+   (project-all dataset session party {}))
+  ([dataset session party ui]
+   (merge initial-view
+          {:header (header-pane dataset session (:view ui))
+           :resource-bar (resource-bar party)
+           :character-sheet (character-sheet dataset party)
+           :skill-roller (skill-roller party ui)
+           :conflict (conflict-pane party ui)
+           :character (character-pane dataset party ui)
+           :depthcrawl (depthcrawl-pane dataset session ui)})))
 
 ;; ---------- aggregate invariants (checked in tests/scenarios) ----------
 
