@@ -14,11 +14,11 @@ table entries are **placeholders** pending real content.
 src/depthcrawl/schema.jank        dataset contract + validation
 src/depthcrawl/engine.jank        pure (step dataset state event)
 src/depthcrawl/validation.jank    accumulating validation + LCG d20
-src/depthcrawl/character.jank     character creation pure core (ADR-001)
+src/depthcrawl/character.jank     character creation + 2d20 resolution (ADR-001/002)
 src/depthcrawl/gen.jank           State[RNG,A] generator combinators
 src/depthcrawl/loader.jank       EDN dataset loader (read-eval off)
 datasets/dune.edn                 pure data, placeholder tables
-src/cli/core.jank                 headless validate / simulate
+src/cli/core.jank                 headless validate / simulate / party / checks
 src/studio/core.jank              ImGui shell, hydrates from dataset
 ```
 
@@ -99,9 +99,9 @@ Advancement locked until auto-promotion to `:complete`.
 Party roster with EDN save/load (`party.edn`, `read-string` with
 `*read-eval*` false; CLI `party [file]` validates a roster).
 Skill roller: 2d20 vs skill+drive, difficulty, focus widens
-critical range to the skill rating, natural 20 complication,
-optional ally assistance die in the pure API. Excess successes
-are reported only -- **no Momentum/Threat pools**.
+critical range to the skill rating, complications by level
+(see Resolution below), optional ally assistance die selected
+from the roster in the studio.
 
 Archetype/faction entries in `datasets/dune.edn` `:character`
 are structural placeholders; talent names/parameter types are
@@ -116,3 +116,25 @@ primary focus first; drives a shuffled 8-4 permutation with
 statements on 6-8; tangible asset first -- routed through
 `finalize-planned-character`. CLI checks assert 100 seeds all
 produce valid play-ready characters.
+
+## Resolution (ADR-002)
+
+Composable 2d20 skill tests: 2-5 dice (base pair, purchased
+bonus dice, ally die), complication levels 1-5 widening the
+complication range, focus criticals. Surplus successes bank
+into group Momentum (cap 6); Difficulty 0 banks every success.
+Bonus dice are bought before the roll at escalating cost
+1/2/3, paid from Momentum or added to Threat; GM pool
+adjustments clamp Momentum 0-6 and floor Threat at 0. A failed
+Difficulty 1-5 test can succeed at a cost: bare pass, no
+Momentum generated, +1 complication on the lead. The studio
+exposes pool readouts with +/-, buy-bonus-die buttons,
+complication-level and ally selectors, and a
+Succeed-at-a-Cost button on failure.
+
+`RollOutcome` is a monoid (successes/complications add,
+complications attributed per character); CLI `checks` verify
+the monoid laws and the generator State monad laws over 100
+seeds each, alongside scenario asserts. Deferred per ADR-002:
+Determination, Drive Challenges, Conflicts,
+Advancement.
