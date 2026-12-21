@@ -75,7 +75,7 @@
               [f3 seed] (engine/rng-next seed die)
               [f4 seed] (engine/rng-next seed die)]
           (swap! app-state assoc :seed seed :seed-text (str seed))
-          (assoc dice :enc-check check :disp disp :sand-roll disp
+          (assoc dice :enc-check check :disp disp
                  :transit-rolls [check disp f1]
                  :evt-follow-ups [[f1 f2] [f3 f4]]))
         (let [[d1 seed] (engine/rng-next seed die)
@@ -223,13 +223,6 @@
                            (when (= (:id ent) (:active-entrance session)) "]")))
           (dispatch! {:type :select-world :world (:world session)
                       :entrance-id (:id ent)})))
-      (when (= :ever-shifting (get-in dataset [:worlds (:world session) :return-rule]))
-        (text (str "Return mode: " (name (get-in session [:campaign-settings :arrakis-return-mode]))))
-        (when (button "Automatic Reset")
-          (dispatch! {:type :campaign/set-arrakis-mode :mode :automatic-reset}))
-        (same-line)
-        (when (button "Strict Ever-Shifting")
-          (dispatch! {:type :campaign/set-arrakis-mode :mode :strict-ever-shifting})))
       (when (:pending-confirm session)
         (separator)
         (text-colored (nth amber 0) (nth amber 1) (nth amber 2)

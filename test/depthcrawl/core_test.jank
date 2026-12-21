@@ -208,22 +208,6 @@
                       s1 (act dataset s0 :entrance quiet)
                       s2 (engine/step dataset s1 {:type :select-world :world :arrakis :entrance-id :deep-erg-smuggler})]
                   [(count (:nodes s2)) (some? (get-in s2 [:worlds-state :arrakis :pointmaps :arrakeen-patrol-edge]))]))
-         (check "epic2 arrakis auto reset" 1
-                (let [s0 (assoc (engine/initial-state dataset) :world :arrakis)
-                      s1 (act dataset s0 :go-deeper (assoc quiet :loc [4 4]))
-                      s2 (act dataset s1 :go-deeper (assoc quiet :loc [5 4]))
-                      s3 (engine/step dataset s2 {:type :select-world :world :ix})
-                      s4 (engine/step dataset s3 {:type :select-world :world :arrakis})]
-                  (count (:nodes s4))))
-         (check "epic2 strict sand buried" true
-                (let [s0 (assoc (engine/initial-state dataset) :world :arrakis)
-                      s1 (act dataset s0 :go-deeper (assoc quiet :loc [5 4]))
-                      sand-id (:current-node-id s1)
-                      s2 (engine/step dataset s1 {:type :campaign/set-arrakis-mode :mode :strict-ever-shifting})
-                      s3 (engine/step dataset s2 {:type :select-world :world :ix})
-                      s4 (engine/step dataset s3 {:type :select-world :world :arrakis})
-                      s5 (act dataset s4 :go-back (assoc quiet :sand-roll 2) {:target-node-id sand-id})]
-                  (boolean (get-in s5 [:last-turn :sand-buried?]))))
          (check "rng deterministic" (engine/rng-next 42 20)
                 (engine/rng-next 42 20))]]
     (println (if (every? true? results) "ALL PASS" "FAILURES"))

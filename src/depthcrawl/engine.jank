@@ -30,7 +30,6 @@
   {:world (first (:world-order dataset))
    :active-entrance (get-in dataset [:worlds (first (:world-order dataset)) :entrances 0 :id])
    :mode :delve :expedition-seq 1
-   :campaign-settings {:arrakis-return-mode :automatic-reset}
    :worlds-state {} :encounter-builder nil :pinned-cards []
    :macro {:current-hub (first (get-in dataset [:macro :hub-order]))
            :discovered-routes #{} :active-bypass nil :last-transit nil}
@@ -98,22 +97,10 @@
 (defn- save-pointmap [state]
   (assoc-in state [:worlds-state (:world state) :pointmaps (:active-entrance state)]
             (snapshot state)))
-(defn- prune-sand [state world]
-  (let [pms (get-in state [:worlds-state world :pointmaps])]
-    (reduce-kv (fn [st ent pm]
-                 (let [keep (filterv #(not= :open-sand (get-in pm [:nodes % :terrain])) (:node-order pm))]
-                   (assoc-in st [:worlds-state world :pointmaps ent]
-                             (assoc pm :nodes (select-keys (:nodes pm) keep)
-                                    :node-order keep
-                                    :current-node-id (when (contains? (set keep) (:current-node-id pm)) (:current-node-id pm))))))
-               state (or pms {}))))
 (defn select-world* [dataset state world entrance]
   (if-not (contains? (:worlds dataset) world) state
     (let [entrance (or entrance (get-in dataset [:worlds world :entrances 0 :id]))
           saved (save-pointmap state)
-          saved (if (and (= :ever-shifting (get-in dataset [:worlds world :return-rule]))
-                         (= :automatic-reset (get-in state [:campaign-settings :arrakis-return-mode])))
-                  (prune-sand saved world) saved)
           pm (get-in saved [:worlds-state world :pointmaps entrance])]
       (-> saved
           (assoc :world world :active-entrance entrance :pending-confirm nil :last-turn nil)
@@ -127,7 +114,6 @@
   (let [depth (cap-depth dataset depth)
         id (:next-node-id state)
         node {:id id :depth depth :expedition-id (:expedition-seq state)
-              :terrain (get-in (resolve-roll dataset (:world state) :locations depth (:loc dice)) [:entry :terrain] :rock-anchored)
               :parent-id (if (:unconnected? opts) nil
                              (:current-node-id state))
               :unconnected? (boolean (:unconnected? opts))
@@ -181,21 +167,11 @@
                 {:unconnected? true :progress-delta -1})
       :stay (no-generate dataset state :stay (:depth state)
                          (:current-node-id state) dice)
-      :go-back (let [target (get (:nodes state) (:target-node-id event))
-                     strict? (and target (= :ever-shifting (get-in dataset [:worlds (:world state) :return-rule]))
-                                  (= :strict-ever-shifting (get-in state [:campaign-settings :arrakis-return-mode]))
-                                  (= :open-sand (:terrain target))
-                                  (not= (:expedition-id target) (:expedition-seq state)))
-                     sand (:sand-roll dice)]
-                 (cond
-                   (and strict? (integer? sand) (<= 1 sand 3))
-                   (-> state (assoc :last-turn {:action :go-back :sand-roll sand :sand-buried? true
-                                                :encounter-triggered? false :encounter nil})
-                       (assoc-in [:nodes (:id target) :buried?] true))
-                   target
+      :go-back (let [target (get (:nodes state) (:target-node-id event))]
+                 (if target
                    (no-generate dataset state :go-back (:depth target)
                                 (:id target) dice)
-                   :else state))
+                   state))
       state))
 
     :seeking/select-preset
@@ -287,7 +263,5 @@
              (not= (:node-a event) (:node-b event)))
       (update-in state [:worlds-state (:world state) :links] (fnil conj #{}) #{(:node-a event) (:node-b event)})
       state)
-    :campaign/set-arrakis-mode
-    (assoc-in state [:campaign-settings :arrakis-return-mode] (:mode event))
     :reset (assoc (initial-state dataset) :world (:world state))
     state))
