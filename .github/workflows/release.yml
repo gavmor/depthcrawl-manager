@@ -38,7 +38,6 @@ jobs:
           chmod +x target/depthcrawl-cli.com target/depthcrawl-gm.com
           ./target/depthcrawl-cli.com validate datasets/dune.edn | tee /tmp/v.out
           grep -q valid /tmp/v.out
-          grep -q valid /tmp/a.out
           ./target/depthcrawl-cli.com checks | tee /tmp/c.out
           grep -q "Epic 6" /tmp/c.out
           ./target/depthcrawl-cli.com simulate 42 3 arrakis | tee /tmp/q.out
