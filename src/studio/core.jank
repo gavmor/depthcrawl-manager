@@ -44,6 +44,7 @@
   (let [ds (loader/try-load-dataset (str (datasets-dir) "/dune.edn"))]
     (atom {:dataset ds :dataset-file "dune.edn" :dataset-files []
            :session (when ds (engine/initial-state ds))
+           :pivot-skill :understand
            :seed 42 :seed-text "42" :frames 0})))
 (defn- load-dataset-file! [file]
   (when-let [ds (loader/try-load-dataset (str (datasets-dir) "/" file))]
@@ -115,7 +116,7 @@
     (when (getenv "DEPTHCRAWL_DEMO")
       (action! :entrance) (action! :go-deeper)))
   (swap! app-state update :frames inc)
-  (let [{:keys [dataset session seed-text]} @app-state
+  (let [{:keys [dataset session seed-text pivot-skill]} @app-state
         labels (:ui/labels dataset)
         vw (viewport-w) vh (viewport-h)
         inner-w (- vw 16.0) inner-h (- vh 16.0)
@@ -243,15 +244,26 @@
             (dispatch! {:type :pivot/targeted :target-domain (:id d)
                         :dice (roll-dice!)})))
         (text "Blind Pivot (1d20 domain, Difficulty 2 check)")
+        (text "Skill:")
+        (when (button (if (= :understand pivot-skill)
+                        "[Understand]" "Understand"))
+          (swap! app-state assoc :pivot-skill :understand))
+        (same-line)
+        (when (button (if (= :communicate pivot-skill)
+                        "[Communicate]" "Communicate"))
+          (swap! app-state assoc :pivot-skill :communicate))
+        (same-line)
+        (when (button (if (= :move pivot-skill) "[Move]" "Move"))
+          (swap! app-state assoc :pivot-skill :move))
         (when (button "Blind Pivot: check succeeds")
           (let [dice (roll-dice!)]
             (dispatch! {:type :pivot/blind :domain-roll (:disp dice)
-                        :outcome :success :skill :understand
+                        :outcome :success :skill pivot-skill
                         :dice dice})))
         (when (button "Blind Pivot: check fails (Depth +1)")
           (let [dice (roll-dice!)]
             (dispatch! {:type :pivot/blind :domain-roll (:disp dice)
-                        :outcome :failure :skill :understand
+                        :outcome :failure :skill pivot-skill
                         :dice dice})))
         (when-let [pending (:pending-pivot session)]
           (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
@@ -268,11 +280,11 @@
               (dispatch! {:type :pivot/accept-subnetwork})))
           (when (button "Resolve check: success")
             (dispatch! {:type :pivot/resolve-check :outcome :success
-                        :skill :understand :dice (roll-dice!)}))
+                        :skill pivot-skill :dice (roll-dice!)}))
           (same-line)
           (when (button "Resolve check: failure (Depth +1)")
             (dispatch! {:type :pivot/resolve-check :outcome :failure
-                        :skill :understand :dice (roll-dice!)}))))
+                        :skill pivot-skill :dice (roll-dice!)}))))
       (separator)
       (text "Entry point")
       (doseq [ent (get-in dataset [:worlds (:world session) :entrances])]
