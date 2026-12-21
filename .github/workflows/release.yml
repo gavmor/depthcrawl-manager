@@ -40,7 +40,7 @@ jobs:
           grep -q valid /tmp/v.out
           ./target/depthcrawl-cli.com simulate 42 3 arrakis | tee /tmp/q.out
           grep -q "locations:" /tmp/q.out
-          JANK_GUI_FRAMES=60 timeout 120 xvfb-run -a \
+          KIT_SMOKE_COMBO=1 JANK_GUI_FRAMES=60 timeout 120 xvfb-run -a \
             -s "-screen 0 1280x800x24" ./target/depthcrawl-gm.com \
             | tee /tmp/gui.out
           grep -qE "gui: [0-9]+ frames" /tmp/gui.out
@@ -61,7 +61,7 @@ jobs:
           sh -c './target/depthcrawl-cli.com validate' | tee /tmp/v.out
           grep -q valid /tmp/v.out
           sh -c './target/depthcrawl-cli.com simulate 42 3' | grep -q locations:
-          JANK_GUI_FRAMES=60 perl -e 'alarm 120; exec @ARGV' sh -c ./target/depthcrawl-gm.com | tee /tmp/gui.out
+          KIT_SMOKE_COMBO=1 JANK_GUI_FRAMES=60 perl -e 'alarm 120; exec @ARGV' sh -c ./target/depthcrawl-gm.com | tee /tmp/gui.out
           grep -qE "gui: [0-9]+ frames" /tmp/gui.out
 
   smoke-windows:
@@ -87,6 +87,7 @@ jobs:
           $q
           if (($q -join "`n") -notmatch "locations:") { throw "simulate failed" }
           $env:JANK_GUI_FRAMES = "60"
+          $env:KIT_SMOKE_COMBO = "1"
           $env:GALLIUM_DRIVER = "llvmpipe"
           $p = Start-Process -FilePath .\target\depthcrawl-gm.com -PassThru -NoNewWindow -RedirectStandardOutput gui.out
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "timed out" }
