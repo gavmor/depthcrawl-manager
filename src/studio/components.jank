@@ -21,7 +21,8 @@
                           ui.toggle toggle
                           ui.selectable selectable
                           ui.button_width button-width
-                          ui.dummy dummy}))
+                          ui.dummy dummy
+                          ui.text_wrapped text-wrapped}))
 
 (def ink [0.12 0.14 0.18])
 (def teal [0.024 0.588 0.412])
@@ -171,16 +172,17 @@
                    " + depth-bonus " (:depth-bonus r)
                    " -> key " (:key r)
                    (when (:clamped? r) " clamped")))
-      (begin-pane (str "read-aloud-" label) (- right-w 24.0) 64.0
+      (begin-pane (str "read-aloud-" label) (- right-w 24.0) 72.0
                   false 0.90 0.96 0.92)
-      (ink! (str "READ ALOUD: " (:read-aloud entry)))
+      (text-wrapped 0.12 0.14 0.18 (str "READ ALOUD: " (:read-aloud entry)))
       (end-pane)
       (when (:domain-tag entry)
         (amber! (str "Domain tag: " (:domain-tag entry))))
-      (begin-pane (str "gm-notes-" label) (- right-w 24.0) 40.0
+      (begin-pane (str "gm-notes-" label) (- right-w 24.0) 52.0
                   false 0.98 0.94 0.88)
-      (muted! (str "GM ONLY (do not read aloud): "
-                   (:notes entry)))
+      (text-wrapped 0.45 0.48 0.52
+                    (str "GM ONLY (do not read aloud): "
+                         (:notes entry)))
       (end-pane)
       (separator)
       (doseq [[i fu] (map-indexed vector (:follow-ups r))]
