@@ -1501,6 +1501,9 @@
                               :temporary? true}
                              {:label "Loaned" :tangible? true
                               :quality 0 :permanent? false
+                              :temporary? false}
+                             {:label "Owned" :tangible? true
+                              :quality 0 :permanent? true
                               :temporary? false}])]
               [(code (ev with-assets
                          {:type :advancement/spend

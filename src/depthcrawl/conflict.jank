@@ -224,7 +224,9 @@
    the zone graph via GraphNode neighbors, or nil if unreachable.
    Shell helper for picking a legal move destination."
   [zones from-id to-id]
-  (loop [queue [[from-id []]] seen #{from-id}]
+  (if (and (not= from-id to-id) (nil? (get zones from-id)))
+    nil
+    (loop [queue [[from-id []]] seen #{from-id}]
     (if (empty? queue)
       nil
       (let [[node path] (first queue)]
@@ -235,7 +237,7 @@
                                (get zones node)))]
             (recur (into (vec (rest queue))
                          (map (fn [n] [n (conj path n)]) fresh))
-                   (into seen fresh))))))))
+                   (into seen fresh)))))))))
 
 (defn- apply-extra-zone-momentum
   "Spend 2 Momentum for an extra zone step, only when requested

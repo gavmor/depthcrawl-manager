@@ -112,8 +112,12 @@
 (defn party-step
   "Pure roster transitions; shell renders and persists."
   [dataset party event]
-  (let [ch (creation/active-character party)]
-    (case (:type event)
+  (if (and (keyword? (:type event))
+           (= "advancement" (namespace (:type event))))
+    ;; ADR-008 commands (incl. unknown ones -> :invalid default)
+    (advancement-event dataset party event)
+    (let [ch (creation/active-character party)]
+      (case (:type event)
       :party/new
       (let [id (keyword (str "char-" (:next-id party)))
             draft (creation/new-draft dataset id (or (:mode event) :planned))
@@ -211,11 +215,6 @@
               (assoc :last-result [:valid :drive-recovered]))
           (assoc party :last-result result)))
 
-      :advancement/earn (advancement-event dataset party event)
-      :advancement/new-session
-      (advancement-event dataset party event)
-      :advancement/spend (advancement-event dataset party event)
-      :advancement/retrain (advancement-event dataset party event)
 
       :test/setup
       (assoc party
@@ -376,7 +375,7 @@
                                 (:momentum-after result)))
                   (assoc party :last-skill-test result
                          :last-result [:invalid (:errors result)])))))
-          party)))))
+          party))))))
 
 (defn step
   "ADR-006 unified contract over party state. Invalid commands
