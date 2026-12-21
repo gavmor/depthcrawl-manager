@@ -23,8 +23,18 @@
                   (assoc :characters
                          {:hero {:id :hero
                                  :skills {:battle 6}
+                                 ;; full 4-8 permutation so
+                                 ;; invariants-hold? can assert
                                  :drives {:duty {:rating 8
-                                                 :status :active}}
+                                                 :status :active}
+                                          :faith {:rating 7
+                                                  :status :active}
+                                          :justice {:rating 6
+                                                    :status :active}
+                                          :power {:rating 5
+                                                  :status :active}
+                                          :truth {:rating 4
+                                                  :status :active}}
                                  :focuses []}}
                          :order [:hero] :active-id :hero
                          :pools {:momentum momentum :threat 0}))
