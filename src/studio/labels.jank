@@ -1,0 +1,57 @@
+(ns studio.labels
+  "Static UI copy as lookup maps. Pure data, assertable in tests;
+   panes look labels up instead of scattering string literals.")
+
+(def labels
+  {:party-roster "Party roster"
+   :new-planned "New Planned character"
+   :randomize "Randomize Agent"
+   :new-in-play "New Creation-in-Play character"
+   :remove-active "Remove active"
+   :save-party "Save party.edn"
+   :load-party "Load party.edn"
+   :validation "Validation (all errors)"
+   :no-errors "No errors -- Planned rules satisfied"
+   :create-first "Create a character to begin."
+   :faction "Faction template (optional, one only)"
+   :archetype "Archetype (placeholder data)"
+   :skills "Skills (Planned total 28, each 4-8)"
+   :focuses "Focuses"
+   :add-focus "Add focus"
+   :talents "Talents (parameterized; duplicates by id+param rejected)"
+   :add-talent "Add talent"
+   :drives "Drives (ratings 8 7 6 5 4; statements on 6-8)"
+   :assets "Assets (3 total, at least 1 tangible)"
+   :add-asset "Add asset"
+   :skill-roller "Skill roller (2d20 vs skill+drive, LCG dice)"
+   :extended "Extended Tests"
+   :conflict "Conflict (zones & asset movement)"
+   :dataset "Dataset (.edn)"
+   :rescan "Rescan datasets"
+   :mode "Mode"
+   :seeking "Seeking"
+   :seed "Seed (deterministic)"
+   :actions "Actions"
+   :entry-point "Entry point"
+   :visited "Visited nodes (go back)"
+   :pinned "Pinned scene cards"
+   :routes "Routes"
+   :hidden-route "[Hidden Route masked]"
+   :entrance-first "Entrance to generate the first node."
+   :unavailable-suffix " (unavailable)"})
+
+(def error-labels
+  {:det/empty "No Determination remaining."
+   :drive/locked "Drive is crossed out."
+   :momentum/no-passed-test "Requires a successful Skill Test."})
+
+(def domain-labels
+  {:dueling "Dueling (Body Zones)"
+   :skirmish "Skirmish (Tactical Areas)"
+   :warfare "Warfare (Strategic Regions)"
+   :espionage "Espionage (Plot Nodes)"
+   :intrigue "Intrigue (Social Connections)"})
+
+(defn label [k] (get labels k (name k)))
+(defn bracket [active? s]
+  (str (when active? "[") s (when active? "]")))

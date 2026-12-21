@@ -42,6 +42,10 @@
      :bonus-dice bonus
      :pool-size (+ 2 bonus)
      :can-end-scene? (pos? momentum)
+     :resource-line (str momentum "/" 6
+                         "   Threat " (or threat 0)
+                         "   Bonus dice bought " bonus
+                         " (pool " (+ 2 bonus) "d20)")
      :scene-traits (vec (:scene-traits party))
      :pending-info-queries
      (vec (filter #(= :pending (:status %))
@@ -62,6 +66,13 @@
         :creation-mode (:creation-mode ch)
         :gm-edit-mode? (boolean (:gm-edit-mode? ch))
         :determination (:determination ch)
+        :status-line (str "Status: " (name (:status ch))
+                          "  (" (name (:creation-mode ch)) ")")
+        :determination-line
+        (str "Determination " (:determination ch) "/3"
+             "  Advancement " (:advancement-points ch)
+             "  Complications "
+             (or (:active-complications ch) 0))
         :advancement-points (:advancement-points ch)
         :active-complications (or (:active-complications ch) 0)
         :skills (:skills ch)
@@ -269,7 +280,22 @@
      :domain (:domain session)
      :lead-held? (boolean (:active-lead session))
      :pinned-count (count (:pinned-cards session))
-     :view view}))
+     :view view
+     :header-line
+     (str "Depthcrawl Manager -- " (:setting/title dataset)
+          "   " (:world labels) ": "
+          (world-label dataset (:world session))
+          "   " (:depth labels) " " (:depth session)
+          "/" (get-in dataset [:rules :max-depth])
+          "   " (:progress labels) " " (:progress session)
+          "/" target
+          (when (and session (engine/seeking-reached? session))
+            "   SEEKING REACHED")
+          "   mode " (name (:mode session))
+          (when (:domain session)
+            (str "   domain " (name (:domain session))))
+          (when (:active-lead session) "   lead held")
+          "   pinned " (count (:pinned-cards session)))}))
 
 (defn depthcrawl-pane
   ([dataset session] (depthcrawl-pane dataset session {}))

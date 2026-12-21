@@ -6,7 +6,9 @@
             [depthcrawl.kernel :as kernel]
             [depthcrawl.conflict :as conflict]
             [depthcrawl.gen :as gen]
-            [depthcrawl.scenarios :as scenarios]))
+            [depthcrawl.scenarios :as scenarios]
+            [studio.labels :as labels]
+            [studio.projections :as projections]))
 
 (defn- step! [ds s cmd] (second (engine/step ds s cmd)))
 
@@ -1098,7 +1100,33 @@
                                               :lead? true :dice quiet})
                       s2 (step! abs s1 {:type :lead/uncover :source :detail})]
                   [(:progress s1) (:progress s2) (some? (:active-lead s2))]))]]
-    (let [all (into (into (into results (character-checks dataset))
+
+(defn label-projection-checks [dataset]
+  (let [session (engine/initial-state dataset)
+        party (party-event dataset (character/new-party)
+                           {:type :party/randomize-agent})
+        view (projections/project-all dataset session party
+                                      {:view :character})]
+    [(check "labels lookup maps"
+            ["Party roster" "Dueling (Body Zones)"
+             "No Determination remaining." "[Move]"]
+            [(labels/label :party-roster)
+             (get labels/domain-labels :dueling)
+             (get labels/error-labels :det/empty)
+             (labels/bracket true "Move")])
+     (check "projection header-line is display string"
+            true
+            (boolean (and (string? (:header-line (:header view)))
+                          (> (count (:header-line (:header view)))
+                             20))))
+     (check "projection resource/status lines"
+            [true true]
+            [(string? (:resource-line (:resource-bar view)))
+             (string? (get-in view [:character :active
+                                     :status-line]))])]))
+
+    (let [all (into (into (into (into results (character-checks dataset))
+                          (label-projection-checks dataset))
                           (adr345-checks dataset))
                     (map (fn [[n ok]] (check n true ok))
                          (scenarios/run-all dataset)))]

@@ -1,61 +1,164 @@
 (ns studio.components
-  "ADR-006 slice-scoped UI components: shared card/badge renderers.
-   Each component receives only the slice it renders."
+  "Higher-order layout/widget helpers for the immediate-mode
+   shell. Direct ui.* calls only -- no spec interpreter. Closure
+   factories (action-btn, input-fn, ...) bind emit! once per
+   pane so each control is one line: label + command."
+  (:require [studio.labels :as labels])
   (:include "plot_bridge.hpp")
   (:refer-global :rename {ui.begin_pane begin-pane
                           ui.end_pane end-pane
+                          ui.set_cursor set-cursor
+                          ui.set_next_item_width set-item-width
                           ui.text_colored text-colored
                           ui.text text
                           ui.button button
-                          ui.separator separator}))
+                          ui.same_line same-line
+                          ui.separator separator
+                          ui.input_text input-text
+                          ui.combo_search combo-search
+                          ui.slider_double slider-double
+                          ui.checkbox checkbox
+                          ui.toggle toggle}))
 
 (def ink [0.12 0.14 0.18])
 (def teal [0.024 0.588 0.412])
 (def amber [0.851 0.467 0.024])
+(def muted [0.45 0.48 0.52])
+(def rail-bg [0.949 0.957 0.969])
+(def white [1.0 1.0 1.0])
 
-(defn card! [label r right-w]
-  (when r
-    (let [entry (:entry r)]
-      (text-colored (nth ink 0) (nth ink 1) (nth ink 2)
-                    (str label " -- " (:title entry)
-                         "   [2d20 " (pr-str (:dice r)) " = " (:raw r)
-                         " + depth-bonus " (:depth-bonus r)
-                         " -> key " (:key r)
-                         (when (:clamped? r) " clamped") "]"))
-      (begin-pane (str "read-aloud-" label) (- right-w 24.0) 54.0
-                  false 0.93 0.97 0.94)
-      (text-colored (nth teal 0) (nth teal 1) (nth teal 2)
-                    (str "Read aloud: " (:read-aloud entry)))
-      (end-pane)
-      (when (:domain-tag entry)
-        (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
-                      (str "Domain tag: " (:domain-tag entry))))
-      (text-colored 0.45 0.48 0.52 (str "GM notes: " (:notes entry)))
-      (separator)
-      (doseq [[i fu] (map-indexed vector (:follow-ups r))]
-        (card! (str "follow-up encounters " (inc i)) fu right-w)))))
+(defn colored! [c s]
+  (text-colored (nth c 0) (nth c 1) (nth c 2) s))
+(defn ink! [s] (colored! ink s))
+(defn teal! [s] (colored! teal s))
+(defn amber! [s] (colored! amber s))
+(defn muted! [s] (colored! muted s))
 
-;; ---------- shared pane primitives ([slice emit!] contract) ----------
+(defn pane!
+  "Higher-order pane: position, begin, body thunk, end."
+  [id x y w h scroll? bg body-fn]
+  (when x (set-cursor x y))
+  (begin-pane id w h (boolean scroll?)
+              (nth bg 0) (nth bg 1) (nth bg 2))
+  (body-fn)
+  (end-pane))
+
+(defn row!
+  "Render thunks left-to-right with same-line between."
+  [& thunks]
+  (loop [fs (filter some? thunks)]
+    (when (seq fs)
+      ((first fs))
+      (when (next fs) (same-line))
+      (recur (rest fs)))))
+
+(defn section! [title body-fn]
+  (separator)
+  (ink! title)
+  (body-fn))
+
+(defn kv! [label value] (text (str label ": " value)))
 
 (defn error-banner! [error]
   (when error
     (text-colored 1.0 0.35 0.35
                   (if (map? error)
                     (str "[" (name (or (:code error) :error)) "] "
-                         (:msg error))
+                         (or (get labels/error-labels (:code error))
+                             (:msg error)))
                     (str error)))))
 
-(defn action-button!
-  "Button emitting cmd on click; disabled label when not enabled?."
-  [label enabled? cmd emit!]
-  (if enabled?
-    (when (button label) (emit! cmd))
-    (text-colored 0.55 0.55 0.55 (str label " (unavailable)"))))
+;; ---------- closure control factories ----------
+;; Each factory binds emit!; the returned fn takes the widget
+;; identity/value plus an on-change fn (new-value -> cmd), and
+;; emits only when the widget value actually changes.
 
-(defn kv-badge! [label value]
-  (text (str label ": " value)))
+(defn action-btn
+  "Returns (fn [label cmd]) and (fn [label enabled? cmd]):
+   button emitting cmd, disabled label when not enabled?."
+  [emit!]
+  (fn
+    ([label cmd] (when (button label) (emit! cmd)))
+    ([label enabled? cmd]
+     (if enabled?
+       (when (button label) (emit! cmd))
+       (text-colored 0.55 0.55 0.55
+                     (str label
+                          (labels/label :unavailable-suffix)))))))
 
-(defn section! [title body-fn]
-  (separator)
-  (text-colored (nth ink 0) (nth ink 1) (nth ink 2) title)
-  (body-fn))
+(defn input-fn [emit!]
+  (fn [id value width on-change]
+    (set-item-width width)
+    (let [entered (input-text id (or value ""))]
+      (when (not= entered (or value ""))
+        (emit! (on-change entered))))))
+
+(defn field-fn
+  "Labelled text field (420px), on-change: value -> cmd."
+  [emit!]
+  (let [inp (input-fn emit!)]
+    (fn [label id value on-change]
+      (text label)
+      (inp id value 420.0 on-change))))
+
+(defn combo-fn
+  "Autocomplete combo over [{:id :label}] options; on-change
+   receives the chosen id."
+  [emit!]
+  (fn [id current options width on-change]
+    (set-item-width width)
+    (let [current-label (or (:label (first (filter
+                                            #(= current (:id %))
+                                            options)))
+                            "None")
+          chosen (combo-search id current-label
+                               (apply str (interpose ","
+                                                     (map :label
+                                                          options))))
+          chosen-id (:id (first (filter #(= chosen (:label %))
+                                        options)))]
+      (when (not= chosen-id current)
+        (emit! (on-change chosen-id))))))
+
+(defn slider-fn
+  "Integer slider (rounded); on-change receives the long."
+  [emit!]
+  (fn [id value lo hi width on-change]
+    (set-item-width width)
+    (let [v (slider-double id (double value) lo hi)
+          r (long (+ v 0.5))]
+      (when (not= r value)
+        (emit! (on-change r))))))
+
+(defn check-fn [emit!]
+  (fn [label value on-change]
+    (let [v (checkbox label (boolean value))]
+      (when (not= v (boolean value))
+        (emit! (on-change v))))))
+
+(defn toggle-fn [emit!]
+  (fn [label value on-change]
+    (let [v (toggle label (boolean value))]
+      (when (not= v (boolean value))
+        (emit! (on-change v))))))
+
+;; ---------- result card (depthcrawl node content) ----------
+
+(defn card! [label r right-w]
+  (when r
+    (let [entry (:entry r)]
+      (ink! (str label " -- " (:title entry)
+                 "   [2d20 " (pr-str (:dice r)) " = " (:raw r)
+                 " + depth-bonus " (:depth-bonus r)
+                 " -> key " (:key r)
+                 (when (:clamped? r) " clamped") "]"))
+      (begin-pane (str "read-aloud-" label) (- right-w 24.0) 54.0
+                  false 0.93 0.97 0.94)
+      (teal! (str "Read aloud: " (:read-aloud entry)))
+      (end-pane)
+      (when (:domain-tag entry)
+        (amber! (str "Domain tag: " (:domain-tag entry))))
+      (muted! (str "GM notes: " (:notes entry)))
+      (separator)
+      (doseq [[i fu] (map-indexed vector (:follow-ups r))]
+        (card! (str "follow-up encounters " (inc i)) fu right-w)))))

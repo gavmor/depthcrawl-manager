@@ -26,9 +26,11 @@ src/depthcrawl/scenarios.jank     single-source scenario catalog (tests + CLI ch
 datasets/dune.edn                 pure data; planetary tables populated,
                                   Abstract Imperium tables placeholder
 src/cli/core.jank                 headless validate / simulate / party / checks
-src/studio/core.jank              ImGui shell, hydrates from dataset
-src/studio/projections.jank       pure CQRS view-models, cached in the atom
-src/studio/components.jank        shared card rendering
+src/studio/core.jank              ImGui shell: atom, dice, command dispatch
+src/studio/panes.jank             pane sub-slices, direct ui.* via helpers
+src/studio/projections.jank       pure CQRS view-models + display strings
+src/studio/components.jank        higher-order layout + closure control factories
+src/studio/labels.jank            static UI copy lookup maps
 ```
 
 Dependencies point downward and acyclically (ADR-005):
@@ -231,6 +233,12 @@ fields and placeholder defaults, cached in the atom and
 recomputed on valid transitions, with aggregate invariants
 (Momentum 0..6, Threat >= 0, drive ratings a permutation of
 8-4) asserted in the scenario runner. Shared card/button/badge/
-error helpers live in `studio/components.jank`. The scenario
+error helpers live in `studio/components.jank` as higher-order
+layout helpers (`pane!`, `row!`, `section!`, `kv!`, `card!`) and
+closure control factories (`action-btn`, `input-fn`, `combo-fn`,
+`slider-fn`, `check-fn`, `toggle-fn`) binding `emit!` once per
+pane; panes in `studio/panes.jank` are split at sub-slice
+boundaries and call `ui.*` directly -- no spec interpreter.
+Static copy lives in `studio/labels.jank` lookup maps. The scenario
 catalog currently holds 6 scenarios; migrating the remaining
 duplicated CLI/test assertions is outstanding.
