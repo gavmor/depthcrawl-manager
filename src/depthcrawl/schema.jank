@@ -38,6 +38,15 @@
                                (str kind " spec needs integer :depth-mult")))))
                 errors table-kinds)
         errors (check errors (seq (:worlds dataset)) ":worlds must be non-empty")
+        errors (if (:macro dataset)
+                 (-> errors
+                     (check (seq (get-in dataset [:macro :hubs])) ":macro :hubs must be non-empty")
+                     (check (seq (get-in dataset [:macro :routes])) ":macro :routes must be non-empty")
+                     (check (every? #(and (keyword? (:id %)) (set? (:endpoints %))
+                                          (integer? (:dots %)) (pos? (:dots %)))
+                                    (get-in dataset [:macro :routes]))
+                            ":macro routes need :id, :endpoints set, positive :dots"))
+                 errors)
         errors (reduce
                 (fn [e [world-id world]]
                   (let [e (check e (string? (:label world))

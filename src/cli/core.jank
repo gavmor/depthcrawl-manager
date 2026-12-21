@@ -1,11 +1,11 @@
 (ns cli.core
   (:require [depthcrawl.schema :as schema]
             [depthcrawl.engine :as engine]
-            [depthcrawl.datasets.dune :as dune]))
+            [depthcrawl.loader :as loader]))
 
 (defn- usage []
   (println "usage:")
-  (println "  depthcrawl validate")
+  (println "  depthcrawl validate [dataset.edn]")
   (println "  depthcrawl checks (default)")
   (println "  depthcrawl simulate [seed] [turns] [world]"))
 
@@ -42,7 +42,7 @@
   (println "PASS:" label))
 
 (defn run-checks! []
-  (let [ds dune/dataset
+  (let [ds (loader/load-dataset "datasets/dune.edn")
         s0 (engine/initial-state ds)
         dice {:loc [10 10] :det [10 10] :evt [5 5] :enc-check 15
               :enc [8 8] :disp 18 :evt-follow-ups [[4 5] [12 13]]}]
@@ -84,11 +84,37 @@
       (assert-eq! "follow-up 1 depth2 +4" 13
                   (get-in evt [:follow-ups 0 :key]))
       (assert-eq! "follow-up 2 depth2 +4" 29
-                  (get-in evt [:follow-ups 1 :key]))))
-  (println "All Iteration 1 checks passed."))
+                  (get-in evt [:follow-ups 1 :key])))
+    (let [s1 (engine/step ds (assoc (engine/initial-state ds) :world :ix :depth 3)
+                          {:type :action :action :go-around
+                           :dice (assoc dice :evt [10 10])})]
+      (assert-eq! "builder opens two factions" 2
+                  (count (get-in s1 [:encounter-builder :slots])))
+      (let [s2 (engine/step ds s1 {:type :builder/update-slot :slot-idx 0
+                                   :squad-size "2 Squads"})
+            s3 (engine/step ds s2 {:type :builder/pin})]
+        (assert-eq! "pinned card" "2 Squads"
+                    (get-in s3 [:pinned-cards 0 :slots 0 :squad-size]))))
+    (let [m1 (engine/step ds (engine/initial-state ds) {:type :macro/travel :route-id :kaitain-arrakis
+                                 :destination :arrakis :dice {:transit-rolls [3]}})
+          m2 (engine/step ds m1 {:type :macro/discover-route
+                                 :route-id :sietch-scrap-pipeline})
+          m3 (engine/step ds m2 {:type :macro/start-bypass
+                                 :target-hub :salusa-secundus :dice {:enc-check 4}})
+          m4 (engine/step ds m3 {:type :macro/resolve-bypass :skill :move
+                                 :success? false :dice {:enc-check 12}})
+          m5 (engine/step ds m4 {:type :macro/resolve-bypass :skill :move
+                                 :success? true})]
+      (assert-eq! "transit complication 1-4" 1
+                  (get-in m1 [:macro :last-transit :complications]))
+      (assert-eq! "bypass destination" :salusa-secundus
+                  (get-in m5 [:macro :current-hub]))
+      (assert-eq! "bypass intervals" 2
+                  (get-in m5 [:macro :last-transit :intervals-burned])))))
+  (println "All Iteration 1+2 checks passed.")
 
 (defn -main [& args]
-  (let [[cmd a b c] args dataset dune/dataset]
+  (let [[cmd a b c] args dataset (loader/load-dataset (if (and (= cmd "validate") a) a "datasets/dune.edn"))]
     (case cmd
       "validate"
       (let [{:keys [valid? errors]} (schema/validate-dataset dataset)]

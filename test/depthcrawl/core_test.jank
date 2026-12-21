@@ -1,7 +1,7 @@
 (ns depthcrawl.core-test
   (:require [depthcrawl.schema :as schema]
             [depthcrawl.engine :as engine]
-            [depthcrawl.datasets.dune :as dune]))
+            [depthcrawl.loader :as loader]))
 
 (defn check [label expected actual]
   (println (if (= expected actual) "ok  " "FAIL") label
@@ -17,7 +17,7 @@
                (merge {:type :action :action action :dice dice} extra)))
 
 (defn -main [& args]
-  (let [dataset dune/dataset
+  (let [dataset (loader/load-dataset "datasets/dune.edn")
         ;; entrance: depth 0, threshold 6, check 6 triggers
         e (act dataset (assoc (engine/initial-state dataset) :world :arrakis)
                :entrance dice)
@@ -150,6 +150,80 @@
          (check "seeking presets" [3 5 7]
                 (mapv :target (:seeking-presets dataset)))
          (check "reset" 0 (:depth (engine/step dataset s-back {:type :reset})))
+         (check "epic2 builder two factions" 2
+                (let [s0 (assoc (engine/initial-state dataset) :world :ix :depth 3)
+                      s1 (act dataset s0 :go-around (assoc quiet :evt [10 10]
+                                                           :evt-follow-ups [[4 5] [12 13]]))]
+                  (count (get-in s1 [:encounter-builder :slots]))))
+         (check "epic2 builder customize pin unpin" [1 0]
+                (let [s0 (assoc (engine/initial-state dataset) :world :ix :depth 3)
+                      s1 (act dataset s0 :go-around (assoc quiet :evt [10 10] :evt-follow-ups [[4 5] [12 13]]))
+                      s2 (engine/step dataset s1 {:type :builder/swap-entry :slot-idx 0 :table-index 30})
+                      s3 (engine/step dataset s2 {:type :builder/update-slot :slot-idx 0 :squad-size "2 Squads" :traits "Veteran"})
+                      s4 (engine/step dataset s3 {:type :builder/pin})
+                      s5 (engine/step dataset s4 {:type :builder/unpin :card-id :card-1})]
+                  [(count (:pinned-cards s4)) (count (:pinned-cards s5))]))
+         (check "epic2 macro hubs" 5 (count (get-in dataset [:macro :hubs])))
+         (check "epic2 hidden routes masked" false
+                (let [s0 (engine/initial-state dataset)
+                      s1 (engine/step dataset s0 {:type :macro/travel :route-id :koro-extraction-lane
+                                                  :destination :arrakis :dice {:transit-rolls [3]}})]
+                  (= :arrakis (get-in s1 [:macro :current-hub]))))
+         (check "epic2 travel complications" [1 :arrakis]
+                (let [s1 (engine/step dataset (engine/initial-state dataset)
+                                      {:type :macro/travel :route-id :kaitain-arrakis
+                                       :destination :arrakis :dice {:transit-rolls [3]}})]
+                  [(get-in s1 [:macro :last-transit :complications])
+                   (get-in s1 [:macro :current-hub])]))
+         (check "epic2 travel 2 dots" 2
+                (let [s0 (assoc-in (engine/initial-state dataset) [:macro :current-hub] :arrakis)
+                      s1 (engine/step dataset s0 {:type :macro/travel :route-id :arrakis-ix
+                                                  :destination :ix :dice {:transit-rolls [4 20]}})]
+                  (count (get-in s1 [:macro :last-transit :rolls]))))
+         (check "epic2 discover hidden" :arrakis
+                (let [s0 (assoc-in (engine/initial-state dataset) [:macro :current-hub] :salusa-secundus)
+                      s1 (engine/step dataset s0 {:type :macro/discover-route :route-id :koro-extraction-lane})
+                      s2 (engine/step dataset s1 {:type :macro/travel :route-id :koro-extraction-lane
+                                                  :destination :arrakis :dice {:transit-rolls [20]}})]
+                  (get-in s2 [:macro :current-hub])))
+         (check "epic2 bypass loop" [:salusa-secundus 2]
+                (let [s1 (engine/step dataset (engine/initial-state dataset)
+                                      {:type :macro/start-bypass :target-hub :salusa-secundus :dice {:enc-check 4}})
+                      s2 (engine/step dataset s1 {:type :macro/resolve-bypass :skill :move :success? false :dice {:enc-check 12}})
+                      s3 (engine/step dataset s2 {:type :macro/resolve-bypass :skill :understand :success? true})]
+                  [(get-in s3 [:macro :current-hub])
+                   (get-in s3 [:macro :last-transit :intervals-burned])]))
+         (check "epic2 enter delve depth0" [:arrakis 0 :delve]
+                (let [s0 (assoc-in (engine/initial-state dataset) [:macro :current-hub] :arrakis)
+                      s1 (engine/step dataset s0 {:type :macro/enter-delve})]
+                  [(:world s1) (:depth s1) (:mode s1)]))
+         (check "epic2 return delve preserves" true
+                (let [s0 (assoc (engine/initial-state dataset) :world :ix :active-entrance :sub-crust-gantry)
+                      s1 (act dataset s0 :entrance quiet)
+                      s2 (engine/step dataset s1 {:type :select-world :world :kaitain})
+                      s3 (engine/step dataset s2 {:type :select-world :world :ix})]
+                  (= (count (:nodes s1)) (count (:nodes s3)))))
+         (check "epic2 new entrance fresh" [0 true]
+                (let [s0 (assoc (engine/initial-state dataset) :world :arrakis)
+                      s1 (act dataset s0 :entrance quiet)
+                      s2 (engine/step dataset s1 {:type :select-world :world :arrakis :entrance-id :deep-erg-smuggler})]
+                  [(count (:nodes s2)) (some? (get-in s2 [:worlds-state :arrakis :pointmaps :arrakeen-patrol-edge]))]))
+         (check "epic2 arrakis auto reset" 1
+                (let [s0 (assoc (engine/initial-state dataset) :world :arrakis)
+                      s1 (act dataset s0 :go-deeper (assoc quiet :loc [4 4]))
+                      s2 (act dataset s1 :go-deeper (assoc quiet :loc [5 4]))
+                      s3 (engine/step dataset s2 {:type :select-world :world :ix})
+                      s4 (engine/step dataset s3 {:type :select-world :world :arrakis})]
+                  (count (:nodes s4))))
+         (check "epic2 strict sand buried" true
+                (let [s0 (assoc (engine/initial-state dataset) :world :arrakis)
+                      s1 (act dataset s0 :go-deeper (assoc quiet :loc [5 4]))
+                      sand-id (:current-node-id s1)
+                      s2 (engine/step dataset s1 {:type :campaign/set-arrakis-mode :mode :strict-ever-shifting})
+                      s3 (engine/step dataset s2 {:type :select-world :world :ix})
+                      s4 (engine/step dataset s3 {:type :select-world :world :arrakis})
+                      s5 (act dataset s4 :go-back (assoc quiet :sand-roll 2) {:target-node-id sand-id})]
+                  (boolean (get-in s5 [:last-turn :sand-buried?]))))
          (check "rng deterministic" (engine/rng-next 42 20)
                 (engine/rng-next 42 20))]]
     (println (if (every? true? results) "ALL PASS" "FAILURES"))

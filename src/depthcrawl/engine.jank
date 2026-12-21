@@ -27,7 +27,13 @@
    data; adjust-progress floors at 0; reached when progress>=target.")
 
 (defn initial-state [dataset]
-  {:world (first (sort (keys (:worlds dataset))))
+  {:world (first (:world-order dataset))
+   :active-entrance (get-in dataset [:worlds (first (:world-order dataset)) :entrances 0 :id])
+   :mode :delve :expedition-seq 1
+   :campaign-settings {:arrakis-return-mode :automatic-reset}
+   :worlds-state {} :encounter-builder nil :pinned-cards []
+   :macro {:current-hub (first (get-in dataset [:macro :hub-order]))
+           :discovered-routes #{} :active-bypass nil :last-transit nil}
    :depth 0 :progress 0 :current-node-id nil :nodes {}
    :last-turn nil :next-node-id 1 :node-order [] :pending-confirm nil
    :seeking (let [preset (or (first (filter #(= :standard (:id %)) (:seeking-presets dataset))) (first (:seeking-presets dataset)))]
@@ -76,10 +82,52 @@
   (and (:target (:seeking state))
        (>= (:progress state) (:target (:seeking state)))))
 
+(defn- builder-slot [r]
+  {:title (get-in r [:entry :title]) :read-aloud (get-in r [:entry :read-aloud])
+   :notes (get-in r [:entry :notes]) :key (:key r)
+   :squad-size "1 Squad" :traits ""})
+(defn open-builder [state title results]
+  (assoc state :encounter-builder {:title title :slots (mapv builder-slot results) :gm-notes ""}))
+(defn- maybe-builder [state node]
+  (let [fu (get-in node [:event :follow-ups])]
+    (if (seq fu) (open-builder state (get-in node [:event :entry :title]) fu) state)))
+(defn- snapshot [state]
+  {:nodes (:nodes state) :node-order (:node-order state)
+   :current-node-id (:current-node-id state) :next-node-id (:next-node-id state)
+   :depth (:depth state)})
+(defn- save-pointmap [state]
+  (assoc-in state [:worlds-state (:world state) :pointmaps (:active-entrance state)]
+            (snapshot state)))
+(defn- prune-sand [state world]
+  (let [pms (get-in state [:worlds-state world :pointmaps])]
+    (reduce-kv (fn [st ent pm]
+                 (let [keep (filterv #(not= :open-sand (get-in pm [:nodes % :terrain])) (:node-order pm))]
+                   (assoc-in st [:worlds-state world :pointmaps ent]
+                             (assoc pm :nodes (select-keys (:nodes pm) keep)
+                                    :node-order keep
+                                    :current-node-id (when (contains? (set keep) (:current-node-id pm)) (:current-node-id pm))))))
+               state (or pms {}))))
+(defn select-world* [dataset state world entrance]
+  (if-not (contains? (:worlds dataset) world) state
+    (let [entrance (or entrance (get-in dataset [:worlds world :entrances 0 :id]))
+          saved (save-pointmap state)
+          saved (if (and (= :ever-shifting (get-in dataset [:worlds world :return-rule]))
+                         (= :automatic-reset (get-in state [:campaign-settings :arrakis-return-mode])))
+                  (prune-sand saved world) saved)
+          pm (get-in saved [:worlds-state world :pointmaps entrance])]
+      (-> saved
+          (assoc :world world :active-entrance entrance :pending-confirm nil :last-turn nil)
+          (update :expedition-seq inc)
+          (assoc :nodes (or (:nodes pm) {}) :node-order (or (:node-order pm) [])
+                 :current-node-id (:current-node-id pm)
+                 :next-node-id (or (:next-node-id pm) 1)
+                 :depth (or (:depth pm) 0))))))
+
 (defn- generate [dataset state action depth dice & [opts]]
   (let [depth (cap-depth dataset depth)
         id (:next-node-id state)
-        node {:id id :depth depth
+        node {:id id :depth depth :expedition-id (:expedition-seq state)
+              :terrain (get-in (resolve-roll dataset (:world state) :locations depth (:loc dice)) [:entry :terrain] :rock-anchored)
               :parent-id (if (:unconnected? opts) nil
                              (:current-node-id state))
               :unconnected? (boolean (:unconnected? opts))
@@ -98,7 +146,8 @@
                                  (encounter dataset state depth 6 dice)))
         (update :nodes assoc id node)
         (update :node-order conj id)
-        (update :progress (fn [p] (max 0 (+ p (get opts :progress-delta 0))))))))
+        (update :progress (fn [p] (max 0 (+ p (get opts :progress-delta 0)))))
+        (#(maybe-builder % (get (:nodes %) id))))))
 
 (defn- no-generate [dataset state action depth node-id dice]
   (assoc state :depth depth :current-node-id node-id
@@ -109,35 +158,45 @@
 (defn step [dataset state event]
   (case (:type event)
     :select-world
-    (if (contains? (:worlds dataset) (:world event))
-      (assoc (initial-state dataset) :world (:world event)) state)
+    (select-world* dataset state (:world event) (:entrance-id event))
 
     :action
-    (case (:action event)
+    (let [dice (:dice event)]
+      (case (:action event)
       :entrance (if (and (pos? (:progress state))
                          (not (:confirmed? event)))
                   (assoc state :pending-confirm
-                         {:type :entrance :dice (:dice event)})
-                  (-> (generate dataset (assoc state :progress 0
-                                               :pending-confirm nil)
-                                :entrance 0 (:dice event))))
+                         {:type :entrance  :dice dice})
+                  (-> (generate dataset (assoc state :progress 0 :nodes {} :node-order []
+                                               :current-node-id nil :pending-confirm nil)
+                                :entrance 0 dice)))
       :go-deeper (generate dataset state :go-deeper
-                           (inc (:depth state)) (:dice event))
+                           (inc (:depth state)) dice)
       :go-around (generate dataset state :go-around
-                           (:depth state) (:dice event))
+                           (:depth state) dice)
       :getting-lost
       (generate dataset state :getting-lost
-                (+ (:depth state) (depth-shift (:disp (:dice event))))
-                (:dice event)
+                (+ (:depth state) (depth-shift (:disp dice)))
+                dice
                 {:unconnected? true :progress-delta -1})
       :stay (no-generate dataset state :stay (:depth state)
-                         (:current-node-id state) (:dice event))
-      :go-back (let [target (get (:nodes state) (:target-node-id event))]
-                 (if target
+                         (:current-node-id state) dice)
+      :go-back (let [target (get (:nodes state) (:target-node-id event))
+                     strict? (and target (= :ever-shifting (get-in dataset [:worlds (:world state) :return-rule]))
+                                  (= :strict-ever-shifting (get-in state [:campaign-settings :arrakis-return-mode]))
+                                  (= :open-sand (:terrain target))
+                                  (not= (:expedition-id target) (:expedition-seq state)))
+                     sand (:sand-roll dice)]
+                 (cond
+                   (and strict? (integer? sand) (<= 1 sand 3))
+                   (-> state (assoc :last-turn {:action :go-back :sand-roll sand :sand-buried? true
+                                                :encounter-triggered? false :encounter nil})
+                       (assoc-in [:nodes (:id target) :buried?] true))
+                   target
                    (no-generate dataset state :go-back (:depth target)
-                                (:id target) (:dice event))
-                   state))
-      state)
+                                (:id target) dice)
+                   :else state))
+      state))
 
     :seeking/select-preset
     (let [preset (first (filter #(= (:preset event) (:id %))
@@ -159,5 +218,76 @@
 
     :turn/cancel (assoc state :pending-confirm nil)
 
+    :builder/open (open-builder state (:title event) (:results event))
+    :builder/swap-entry
+    (if (get-in state [:encounter-builder :slots (:slot-idx event)])
+      (assoc-in state [:encounter-builder :slots (:slot-idx event)]
+                (builder-slot (if (:table-index event)
+                                (let [k (max 2 (min 52 (long (:table-index event))))]
+                                  {:key k :entry (get-in dataset [:worlds (:world state) :tables :encounters k])})
+                                (resolve-roll dataset (:world state) :encounters (:depth state) (:dice event)))))
+      state)
+    :builder/update-slot
+    (if (get-in state [:encounter-builder :slots (:slot-idx event)])
+      (update-in state [:encounter-builder :slots (:slot-idx event)]
+                 (fn [slot] (cond-> slot
+                              (:squad-size event) (assoc :squad-size (:squad-size event))
+                              (:traits event) (assoc :traits (:traits event))
+                              (:notes event) (assoc :notes (:notes event)))))
+      state)
+    :builder/pin
+    (if-let [b (:encounter-builder state)]
+      (-> state (update :pinned-cards conj (assoc b :id (keyword (str "card-" (inc (count (:pinned-cards state)))))))
+          (assoc :encounter-builder nil))
+      state)
+    :builder/unpin
+    (update state :pinned-cards (fn [cs] (filterv #(not= (:id %) (:card-id event)) cs)))
+    :macro/set-mode (assoc state :mode (:mode event))
+    :macro/discover-route (update-in state [:macro :discovered-routes] conj (:route-id event))
+    :macro/travel
+    (let [route (first (filter #(= (:id %) (:route-id event)) (get-in dataset [:macro :routes])))
+          cur (get-in state [:macro :current-hub]) dest (:destination event)]
+      (if (and route (or (not (:hidden? route)) (contains? (get-in state [:macro :discovered-routes]) (:id route)))
+               (contains? (:endpoints route) cur) (contains? (:endpoints route) dest) (not= cur dest))
+        (let [rolls (mapv (fn [r] {:roll r :complication? (<= 1 r 4)})
+                          (take (:dots route) (or (get-in event [:dice :transit-rolls]) (repeat 20))))]
+          (-> state (assoc-in [:macro :current-hub] dest)
+              (assoc-in [:macro :last-transit] {:route-id (:id route) :origin cur :destination dest
+                                                :dots (:dots route) :rolls rolls
+                                                :complications (count (filter :complication? rolls))})))
+        state))
+    :macro/start-bypass
+    (let [check (get-in event [:dice :enc-check])]
+      (assoc-in state [:macro :active-bypass]
+                {:target-hub (:target-hub event) :intervals-burned 1
+                 :enc-check check :triggered? (and (integer? check) (<= 1 check 6))
+                 :awaiting-check? true :prompt "Move, Communicate, or Understand"}))
+    :macro/resolve-bypass
+    (if-let [b (get-in state [:macro :active-bypass])]
+      (if (:success? event)
+        (-> state (assoc-in [:macro :current-hub] (:target-hub b))
+            (assoc-in [:macro :active-bypass] nil)
+            (assoc-in [:macro :last-transit] {:bypass? true :destination (:target-hub b)
+                                              :intervals-burned (:intervals-burned b) :skill (:skill event)}))
+        (let [check (get-in event [:dice :enc-check])]
+          (assoc-in state [:macro :active-bypass]
+                    (assoc b :intervals-burned (inc (:intervals-burned b))
+                           :enc-check check :triggered? (and (integer? check) (<= 1 check 6))
+                           :awaiting-check? true))))
+      state)
+    :macro/enter-delve
+    (let [hub (get-in dataset [:macro :hubs (get-in state [:macro :current-hub])])
+          wid (or (:world-id event) (:world-id hub))]
+      (if (contains? (:worlds dataset) wid)
+        (assoc (select-world* dataset state wid (or (:entrance-id event) (:entrance-id hub)))
+               :mode :delve :depth 0)
+        state))
+    :map/link-nodes
+    (if (and (get (:nodes state) (:node-a event)) (get (:nodes state) (:node-b event))
+             (not= (:node-a event) (:node-b event)))
+      (update-in state [:worlds-state (:world state) :links] (fnil conj #{}) #{(:node-a event) (:node-b event)})
+      state)
+    :campaign/set-arrakis-mode
+    (assoc-in state [:campaign-settings :arrakis-return-mode] (:mode event))
     :reset (assoc (initial-state dataset) :world (:world state))
     state))

@@ -3,8 +3,9 @@
    hydrates labels/worlds/seeking presets from the dataset,
    generates dice, sends action events to the pure engine."
   (:require [depthcrawl.engine :as engine]
-            [depthcrawl.datasets.dune :as dune])
+            [depthcrawl.loader :as loader])
   (:include "plot_bridge.hpp")
+  (:include "fs_bridge.hpp")
   (:include "cstdlib")
   (:refer-global :rename {std.getenv getenv
                           ui.set_light_style set-light-style!
@@ -23,12 +24,31 @@
                           ui.separator separator
                           ui.progress progress-bar
                           ui.input_text input-text
-                          ui.combo_search combo-search}))
+                          ui.combo_search combo-search
+                          fs.list_dir list-dir}))
 
+(defn- datasets-dir []
+  (if (getenv "DEPTHCRAWL_DATASETS")
+    (cpp/std.string (getenv "DEPTHCRAWL_DATASETS")) "datasets"))
+(defn- split-lines [s]
+  (loop [i 0 start 0 acc []]
+    (cond (>= i (count s)) (conj acc (subs s start))
+          (= \newline (nth s i)) (recur (inc i) (inc i) (conj acc (subs s start i)))
+          :else (recur (inc i) start acc))))
+(defn- scan-datasets []
+  (let [names (list-dir (datasets-dir))]
+    (if (empty? names) []
+        (vec (filter #(and (> (count %) 4) (= ".edn" (subs % (- (count %) 4))))
+                     (split-lines names))))))
 (defonce app-state
-  (atom {:dataset dune/dataset
-         :session (engine/initial-state dune/dataset)
-         :seed 42 :seed-text "42" :frames 0}))
+  (let [ds (loader/try-load-dataset (str (datasets-dir) "/dune.edn"))]
+    (atom {:dataset ds :dataset-file "dune.edn" :dataset-files []
+           :session (when ds (engine/initial-state ds))
+           :seed 42 :seed-text "42" :frames 0})))
+(defn- load-dataset-file! [file]
+  (when-let [ds (loader/try-load-dataset (str (datasets-dir) "/" file))]
+    (swap! app-state assoc :dataset ds :dataset-file file
+           :session (engine/initial-state ds))))
 
 (def rail-bg [0.949 0.957 0.969])
 (def white [1.0 1.0 1.0])
@@ -55,7 +75,8 @@
               [f3 seed] (engine/rng-next seed die)
               [f4 seed] (engine/rng-next seed die)]
           (swap! app-state assoc :seed seed :seed-text (str seed))
-          (assoc dice :enc-check check :disp disp
+          (assoc dice :enc-check check :disp disp :sand-roll disp
+                 :transit-rolls [check disp f1]
                  :evt-follow-ups [[f1 f2] [f3 f4]]))
         (let [[d1 seed] (engine/rng-next seed die)
               [d2 seed] (engine/rng-next seed die)]
@@ -87,6 +108,7 @@
 (defn draw-frame! []
   (when (= 0 (:frames @app-state))
     (set-light-style!)
+    (swap! app-state assoc :dataset-files (scan-datasets))
     (when (getenv "DEPTHCRAWL_DEMO")
       (action! :entrance) (action! :go-deeper)))
   (swap! app-state update :frames inc)
@@ -111,7 +133,9 @@
                          "   " (:progress labels) " " (:progress session)
                          "/" target
                          (when (engine/seeking-reached? session)
-                           "   SEEKING REACHED")))
+                           "   SEEKING REACHED")
+                         "   mode " (name (:mode session))
+                         "   pinned " (count (:pinned-cards session))))
       (end-pane)
       ;; left rail
       (set-cursor 8.0 68.0)
@@ -129,6 +153,24 @@
           (when (and (= chosen (world-label dataset world))
                      (not= world (:world session)))
             (dispatch! {:type :select-world :world world}))))
+      (separator)
+      (text "Dataset (.edn)")
+      (set-item-width 260.0)
+      (let [files (:dataset-files @app-state)
+            chosen (combo-search "##dataset" (:dataset-file @app-state)
+                                 (apply str (interpose "," files)))]
+        (doseq [f files]
+          (when (and (= chosen f) (not= f (:dataset-file @app-state)))
+            (load-dataset-file! f))))
+      (when (button "Rescan datasets")
+        (swap! app-state assoc :dataset-files (scan-datasets)))
+      (separator)
+      (text "Mode")
+      (when (button (if (= :delve (:mode session)) "[Delve]" "Delve"))
+        (dispatch! {:type :macro/set-mode :mode :delve}))
+      (same-line)
+      (when (button (if (= :macro (:mode session)) "[Macro]" "Macro"))
+        (dispatch! {:type :macro/set-mode :mode :macro}))
       (separator)
       (text "Seeking")
       (set-item-width 260.0)
@@ -173,6 +215,21 @@
       (when (button "Getting Lost") (action! :getting-lost))
       (same-line)
       (when (button "Reset") (dispatch! {:type :reset}))
+      (separator)
+      (text "Entry point")
+      (doseq [ent (get-in dataset [:worlds (:world session) :entrances])]
+        (when (button (str (when (= (:id ent) (:active-entrance session)) "[")
+                           (:label ent)
+                           (when (= (:id ent) (:active-entrance session)) "]")))
+          (dispatch! {:type :select-world :world (:world session)
+                      :entrance-id (:id ent)})))
+      (when (= :ever-shifting (get-in dataset [:worlds (:world session) :return-rule]))
+        (text (str "Return mode: " (name (get-in session [:campaign-settings :arrakis-return-mode]))))
+        (when (button "Automatic Reset")
+          (dispatch! {:type :campaign/set-arrakis-mode :mode :automatic-reset}))
+        (same-line)
+        (when (button "Strict Ever-Shifting")
+          (dispatch! {:type :campaign/set-arrakis-mode :mode :strict-ever-shifting})))
       (when (:pending-confirm session)
         (separator)
         (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
@@ -195,7 +252,86 @@
       (set-cursor (+ 16.0 rail-w) 68.0)
       (begin-pane "cards" right-w (- inner-h 60.0) true
                   (nth white 0) (nth white 1) (nth white 2))
-      (if-not node
+      (when (seq (:pinned-cards session))
+        (text "Pinned scene cards")
+        (doseq [card (:pinned-cards session)]
+          (text (str (:title card) " (" (count (:slots card)) " entries)"))
+          (doseq [slot (:slots card)]
+            (text-colored 0.45 0.48 0.52
+                          (str "  - " (:title slot) " [" (:squad-size slot) "]"
+                               (when (seq (:traits slot)) (str " " (:traits slot))))))
+          (when (button (str "Unpin " (name (:id card))))
+            (dispatch! {:type :builder/unpin :card-id (:id card)})))
+        (separator))
+      (when-let [b (:encounter-builder session)]
+        (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
+                      (str "Encounter Builder: " (:title b)))
+        (doseq [[idx slot] (map-indexed vector (:slots b))]
+          (text (str (inc idx) ". " (:title slot) " [" (:squad-size slot) "]"))
+          (text-colored (nth teal 0) (nth teal 1) (nth teal 2)
+                        (str "Read aloud: " (:read-aloud slot)))
+          (text-colored 0.45 0.48 0.52 (str "GM notes: " (:notes slot)))
+          (when (button (str "Swap slot " (inc idx)))
+            (dispatch! {:type :builder/swap-entry :slot-idx idx
+                        :dice [(first (:loc (roll-dice!))) (second (:loc (roll-dice!)))]}))
+          (same-line)
+          (when (button (str "2 Squads slot " (inc idx)))
+            (dispatch! {:type :builder/update-slot :slot-idx idx :squad-size "2 Squads"}))
+          (same-line)
+          (when (button (str "Veteran slot " (inc idx)))
+            (dispatch! {:type :builder/update-slot :slot-idx idx :traits "Veteran"})))
+        (when (button "Pin scene card") (dispatch! {:type :builder/pin}))
+        (separator))
+      (if (= :macro (:mode session))
+        (let [hubs (get-in dataset [:macro :hubs])
+              cur (get-in session [:macro :current-hub])]
+          (text (str "Current hub: " (get-in hubs [cur :label])))
+          (doseq [hid (get-in dataset [:macro :hub-order])]
+            (text (str (get-in hubs [hid :label])
+                       (when (get-in hubs [hid :world-id])
+                         (str " -- Depth 0 Entrance: "
+                              (:label (first (filter #(= (:id %) (get-in hubs [hid :entrance-id]))
+                                                     (get-in dataset [:worlds (get-in hubs [hid :world-id]) :entrances])))))))))
+          (when (get-in hubs [cur :world-id])
+            (when (button "Step off into Delve Mode")
+              (dispatch! {:type :macro/enter-delve})))
+          (separator)
+          (text "Routes")
+          (doseq [route (get-in dataset [:macro :routes])]
+            (let [disc? (contains? (get-in session [:macro :discovered-routes]) (:id route))]
+              (if (or (not (:hidden? route)) disc?)
+                (do (text (str (:label route) " (" (:path-type route) ", "
+                               (:dots route) " dots)"))
+                    (when (contains? (:endpoints route) cur)
+                      (doseq [dest (disj (:endpoints route) cur)]
+                        (when (button (str "Travel to " (get-in hubs [dest :label])
+                                           " via " (:label route)))
+                          (dispatch! {:type :macro/travel :route-id (:id route)
+                                      :destination dest :dice (roll-dice!)})))))
+                (do (text-colored 0.45 0.48 0.52 "[Hidden Route masked]")
+                    (when (button (str "Mark discovered: " (:label route)))
+                      (dispatch! {:type :macro/discover-route :route-id (:id route)}))))))
+          (separator)
+          (if-let [bypass (get-in session [:macro :active-bypass])]
+            (do (text (str "Bypass to " (get-in hubs [(:target-hub bypass) :label])
+                           " intervals " (:intervals-burned bypass)
+                           " enc-check " (:enc-check bypass)
+                           (when (:triggered? bypass) " ENCOUNTER")
+                           " -- Move, Communicate, or Understand?"))
+                (when (button "Bypass success")
+                  (dispatch! {:type :macro/resolve-bypass :skill :move :success? true}))
+                (same-line)
+                (when (button "Bypass failed (+1 interval)")
+                  (dispatch! {:type :macro/resolve-bypass :skill :move :success? false
+                              :dice (roll-dice!)})))
+            (do (text "Simple Side Route bypass:")
+                (doseq [hid (get-in dataset [:macro :hub-order]) :when (not= hid cur)]
+                  (when (button (str "Bypass to " (get-in hubs [hid :label])))
+                    (dispatch! {:type :macro/start-bypass :target-hub hid
+                                :dice (roll-dice!)}))))))
+          (when-let [tr (get-in session [:macro :last-transit])]
+            (text (str "Last transit: " (pr-str tr)))))
+        (if-not node
         (text "Entrance to generate the first node.")
         (do (text (str "Node " (:id node) " depth " (:depth node)
                        (when (:unconnected? node) " [unconnected]")
@@ -209,7 +345,7 @@
             (when (:encounter-triggered? turn)
               (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
                             "Encounter triggered")
-              (card! "encounters" (:encounter turn) right-w))))
+              (card! "encounters" (:encounter turn) right-w)))))
       (end-pane))
     (end-root)))
 

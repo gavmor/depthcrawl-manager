@@ -13,7 +13,8 @@ table entries are **placeholders** pending real content.
 ```
 src/depthcrawl/schema.jank        dataset contract + validation
 src/depthcrawl/engine.jank        pure (step dataset state event)
-src/depthcrawl/datasets/dune.jank pure data, placeholder tables
+src/depthcrawl/loader.jank       EDN dataset loader (read-eval off)
+datasets/dune.edn                 pure data, placeholder tables
 src/cli/core.jank                 headless validate / simulate
 src/studio/core.jank              ImGui shell, hydrates from dataset
 ```
@@ -25,12 +26,12 @@ the active dataset.
 ## Use
 
 ```
-./depthcrawl-cli.com validate
+./depthcrawl-cli.com validate datasets/dune.edn
 ./depthcrawl-cli.com simulate 42 5 arrakis   # seed, turns, world
 ./depthcrawl-gm.com
 ```
 
-## Expedition loop (stories 1-3)
+## Expedition loop (Epic 1) + Encounter Builder & Macro (Epic 2)
 
 Actions: Entrance (depth 0), Go deeper (+1), Go around (same),
 Stay (no generation, no progress), Go back to a visited node,

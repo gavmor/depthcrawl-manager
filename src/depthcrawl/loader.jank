@@ -1,0 +1,21 @@
+(ns depthcrawl.loader
+  "Dataset loading at the shell boundary: EDN data files read with
+   read-string, *read-eval* false (jank has no clojure.edn yet),
+   validated against depthcrawl.schema before use."
+  (:require [depthcrawl.schema :as schema]))
+
+(defn read-edn [s]
+  (binding [*read-eval* false]
+    (read-string s)))
+
+(defn load-dataset [path]
+  (let [dataset (read-edn (slurp path))
+        check (schema/validate-dataset dataset)]
+    (if (:valid? check)
+      dataset
+      (throw (ex-info (str "Invalid dataset " path) check)))))
+
+(defn try-load-dataset [path]
+  (try (load-dataset path)
+       (catch cpp/std.exception _ nil)
+       (catch cpp/jank.runtime.object_ref _ nil)))
