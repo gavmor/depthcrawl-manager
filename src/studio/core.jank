@@ -345,7 +345,7 @@
             (when (:encounter-triggered? turn)
               (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
                             "Encounter triggered")
-              (card! "encounters" (:encounter turn) right-w)))))
+              (card! "encounters" (:encounter turn) right-w))))
       (end-pane))
     (end-root)))
 
