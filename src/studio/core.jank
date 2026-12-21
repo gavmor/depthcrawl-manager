@@ -5,7 +5,9 @@
   (:require [depthcrawl.engine :as engine]
             [depthcrawl.datasets.dune :as dune])
   (:include "plot_bridge.hpp")
-  (:refer-global :rename {ui.set_light_style set-light-style!
+  (:include "cstdlib")
+  (:refer-global :rename {std.getenv getenv
+                          ui.set_light_style set-light-style!
                           ui.viewport_width viewport-w
                           ui.viewport_height viewport-h
                           ui.begin_root begin-root
@@ -83,7 +85,10 @@
         (card! (str "follow-up encounters " (inc i)) fu right-w)))))
 
 (defn draw-frame! []
-  (when (= 0 (:frames @app-state)) (set-light-style!))
+  (when (= 0 (:frames @app-state))
+    (set-light-style!)
+    (when (getenv "DEPTHCRAWL_DEMO")
+      (action! :entrance) (action! :go-deeper)))
   (swap! app-state update :frames inc)
   (let [{:keys [dataset session seed-text]} @app-state
         labels (:ui/labels dataset)

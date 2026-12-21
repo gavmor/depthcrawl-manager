@@ -96,7 +96,7 @@ jobs:
         run: |
           $out = & .\target\depthcrawl-cli.com validate
           $out
-          if ($out -notmatch "valid") { throw "validate failed" }
+          if (($out -join "`n") -notmatch "valid") { throw "validate failed" }
           $q = & .\target\depthcrawl-cli.com simulate 42 3
           $q
           if (($q -join "`n") -notmatch "locations:") { throw "simulate failed" }
