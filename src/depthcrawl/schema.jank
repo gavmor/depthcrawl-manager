@@ -78,7 +78,7 @@
                                                  (str world-id " " kind " " k
                                                       " " field " must be a string")))
                                         e (cond-> [:title :read-aloud :notes]
-                                            (:domains dataset)
+                                            (:abstract? world)
                                             (conj :domain-tag)))))
                             (check e (map? table)
                                    (str world-id " " kind " table must be a map"))

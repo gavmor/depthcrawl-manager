@@ -110,9 +110,9 @@
       (assert-eq! "bypass destination" :salusa-secundus
                   (get-in m5 [:macro :current-hub]))
       (assert-eq! "bypass intervals" 2
-                  (get-in m5 [:macro :last-transit :intervals-burned]))))
+                  (get-in m5 [:macro :last-transit :intervals-burned])))
     ;; Epic 6 Abstract / Domain-Pivot
-    (let [abs (loader/load-dataset "datasets/abstract.edn")
+    (let [abs (loader/load-dataset "datasets/dune.edn")
           s0 (assoc (engine/initial-state abs) :domain :political
                     :depth 2 :progress 2)
           s1 (engine/step abs s0 {:type :pivot/targeted
@@ -138,8 +138,30 @@
       (assert-eq! "pivot arrival no progress" 2 (:progress s1))
       (assert-eq! "uncover lead progress +1" 3 (:progress s2))
       (assert-eq! "blind failure depth+1" [3 :scientific]
-                  [(:depth blind) (:domain blind)])))
-  (println "All Iteration 1+2 + Epic 6 checks passed.")
+                  [(:depth blind) (:domain blind)])
+      (let [p0 (assoc (engine/initial-state abs) :world :abstract-imperium
+                      :mode :abstract :domain :social :depth 2 :progress 2)
+            p1 (engine/step abs p0 {:type :pivot/blind :domain-roll 2})
+            p2 (engine/step abs p1 {:type :pivot/reroll :domain-roll 10})
+            p3 (engine/step abs p2 {:type :pivot/resolve-check
+                                    :outcome :success :skill :understand
+                                    :dice dice})
+            q1 (engine/step abs p0 {:type :pivot/blind :domain-roll 1})
+            q2 (engine/step abs q1 {:type :pivot/accept-subnetwork})
+            q3 (engine/step abs q2 {:type :pivot/resolve-check
+                                    :outcome :failure :skill :move
+                                    :dice dice})]
+        (assert-eq! "pending same-domain" true
+                    (get-in p1 [:pending-pivot :same-domain?]))
+        (assert-eq! "reroll once to economic" :economic
+                    (get-in p2 [:pending-pivot :target-domain]))
+        (assert-eq! "resolve-check success depth/progress" [2 2]
+                    [(:depth p3) (:progress p3)])
+        (assert-eq! "accept subnetwork node tag" true
+                    (get-in q3 [:nodes (:current-node-id q3) :subnetwork?]))
+        (assert-eq! "resolve-check failure depth/progress" [3 2]
+                    [(:depth q3) (:progress q3)]))))
+  (println "All Iteration 1+2 + Epic 6 checks passed."))
 
 (defn -main [& args]
   (let [[cmd a b c] args dataset (loader/load-dataset (if (and (= cmd "validate") a) a "datasets/dune.edn"))]

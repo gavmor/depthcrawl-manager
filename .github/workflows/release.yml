@@ -38,7 +38,6 @@ jobs:
           chmod +x target/depthcrawl-cli.com target/depthcrawl-gm.com
           ./target/depthcrawl-cli.com validate datasets/dune.edn | tee /tmp/v.out
           grep -q valid /tmp/v.out
-          ./target/depthcrawl-cli.com validate datasets/abstract.edn | tee /tmp/a.out
           grep -q valid /tmp/a.out
           ./target/depthcrawl-cli.com checks | tee /tmp/c.out
           grep -q "Epic 6" /tmp/c.out
@@ -113,11 +112,11 @@ jobs:
         run: |
           tag="main-${GITHUB_SHA::7}"
           cd target
-          cp ../datasets/dune.edn ../datasets/abstract.edn . && sha256sum depthcrawl-cli.com depthcrawl-gm.com dune.edn abstract.edn > SHA256SUMS
+          cp ../datasets/dune.edn . && sha256sum depthcrawl-cli.com depthcrawl-gm.com dune.edn > SHA256SUMS
           notes="APE binaries from ${GITHUB_SHA} (green main), built by cljn-cosmo kit from app.edn."
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" depthcrawl-cli.com depthcrawl-gm.com dune.edn abstract.edn SHA256SUMS --clobber
+            gh release upload "$tag" depthcrawl-cli.com depthcrawl-gm.com dune.edn SHA256SUMS --clobber
           else
-            gh release create "$tag" depthcrawl-cli.com depthcrawl-gm.com dune.edn abstract.edn SHA256SUMS --title "$tag" --notes "$notes" --target "$GITHUB_SHA"
+            gh release create "$tag" depthcrawl-cli.com depthcrawl-gm.com dune.edn SHA256SUMS --title "$tag" --notes "$notes" --target "$GITHUB_SHA"
           fi
 

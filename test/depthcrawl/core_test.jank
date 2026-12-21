@@ -212,22 +212,22 @@
                 (engine/rng-next 42 20))
          ;; Epic 6 Abstract / Domain-Pivot
          (check "epic6 abstract valid + tables" [true 51 51 51 39]
-                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                (let [abs (loader/load-dataset "datasets/dune.edn")
                       t (get-in abs [:worlds :abstract-imperium :tables])]
                   [(:valid? (schema/validate-dataset abs))
                    (count (:locations t)) (count (:details t))
                    (count (:encounters t)) (count (:events t))]))
          (check "epic6 abstract scaling" [26 20 "Abstract (placeholder)"]
-                (let [abs (loader/load-dataset "datasets/abstract.edn")]
+                (let [abs (loader/load-dataset "datasets/dune.edn")]
                   [(:key (engine/resolve-roll abs :abstract-imperium :locations 3 [10 10]))
                    (:key (engine/resolve-roll abs :abstract-imperium :events 3 [10 10]))
                    (get-in abs [:worlds :abstract-imperium :tables :locations 26 :domain-tag])]))
          (check "epic6 blind bands examples"
                 [:social :political :economic :cultural :scientific :psychological]
-                (let [abs (loader/load-dataset "datasets/abstract.edn")]
+                (let [abs (loader/load-dataset "datasets/dune.edn")]
                   (mapv #(engine/domain-for-roll abs %) [2 5 10 13 16 19])))
          (check "epic6 targeted pivot lead depth lens" [2 :economic :economic 6 false 2]
-                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :domain :political :depth 2 :progress 2)
                       s1 (engine/step abs s0 {:type :pivot/targeted :target-domain :economic
                                               :lead? true :dice dice})
@@ -237,7 +237,7 @@
                    (get-in s1 [:last-turn :skill-check?])
                    (:progress s1)]))
          (check "epic6 targeted pivot no lead rejected" [true :no-lead 0]
-                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :domain :political :depth 2)
                       s1 (engine/step abs s0 {:type :pivot/targeted :target-domain :economic
                                               :dice dice})]
@@ -245,7 +245,7 @@
                    (get-in s1 [:last-turn :reason])
                    (count (:nodes s1))]))
          (check "epic6 blind prompt + same-domain" [:social true 2 true]
-                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :domain :social :depth 2)
                       s1 (engine/step abs s0 {:type :pivot/blind :domain-roll 2})]
                   [(get-in s1 [:pending-pivot :target-domain])
@@ -253,7 +253,7 @@
                    (get-in s1 [:pending-pivot :difficulty])
                    (get-in s1 [:last-turn :awaiting-check?])]))
          (check "epic6 blind success/failure depth" [2 3 :scientific]
-                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :domain :cultural :depth 2)
                       ok (engine/step abs s0 {:type :pivot/blind :domain-roll 16
                                               :outcome :success :skill :understand
@@ -263,17 +263,60 @@
                                                :dice quiet})]
                   [(:depth ok) (:depth bad) (:domain bad)]))
          (check "epic6 blind failure cap 6" 6
-                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :depth 6)]
                   (:depth (engine/step abs s0 {:type :pivot/blind :domain-roll 16
                                                :outcome :failure :dice quiet}))))
          (check "epic6 go-around no pivot" [:political 3 nil]
-                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :domain :political :depth 3)
                       s1 (act abs s0 :go-around quiet)]
                   [(:domain s1) (:depth s1) (get-in s1 [:last-turn :pivot])]))
+         (check "epic6 abstract world mode" [:abstract :abstract-imperium]
+                (let [abs (loader/load-dataset "datasets/dune.edn")
+                      s1 (engine/step abs (engine/initial-state abs)
+                                      {:type :select-world :world :abstract-imperium})]
+                  [(:mode s1) (:world s1)]))
+         (check "epic6 band boundaries"
+                [:social :political :political :economic :economic
+                 :cultural :cultural :scientific :scientific
+                 :psychological :psychological]
+                (let [abs (loader/load-dataset "datasets/dune.edn")]
+                  (mapv #(engine/domain-for-roll abs %)
+                        [3 4 7 8 11 12 15 16 17 18 20])))
+         (check "epic6 pending reroll once" [:economic true :economic]
+                (let [abs (loader/load-dataset "datasets/dune.edn")
+                      s0 (assoc (engine/initial-state abs) :world :abstract-imperium
+                                :mode :abstract :domain :social :depth 2)
+                      s1 (engine/step abs s0 {:type :pivot/blind :domain-roll 2})
+                      s2 (engine/step abs s1 {:type :pivot/reroll :domain-roll 10})
+                      s3 (engine/step abs s2 {:type :pivot/reroll :domain-roll 19})]
+                  [(get-in s2 [:pending-pivot :target-domain])
+                   (get-in s2 [:pending-pivot :rerolled?])
+                   (get-in s3 [:pending-pivot :target-domain])]))
+         (check "epic6 accept subnetwork resolve-check" [2 :social true 2]
+                (let [abs (loader/load-dataset "datasets/dune.edn")
+                      s0 (assoc (engine/initial-state abs) :world :abstract-imperium
+                                :mode :abstract :domain :social :depth 2 :progress 2)
+                      s1 (engine/step abs s0 {:type :pivot/blind :domain-roll 1})
+                      s2 (engine/step abs s1 {:type :pivot/accept-subnetwork})
+                      s3 (engine/step abs s2 {:type :pivot/resolve-check
+                                              :outcome :success :skill :communicate
+                                              :dice quiet})
+                      node (get (:nodes s3) (:current-node-id s3))]
+                  [(:depth s3) (:domain node) (:subnetwork? node)
+                   (:progress s3)]))
+         (check "epic6 resolve-check failure cap progress" [6 4]
+                (let [abs (loader/load-dataset "datasets/dune.edn")
+                      s0 (assoc (engine/initial-state abs) :world :abstract-imperium
+                                :mode :abstract :domain :cultural :depth 6 :progress 4)
+                      s1 (engine/step abs s0 {:type :pivot/blind :domain-roll 16})
+                      s2 (engine/step abs s1 {:type :pivot/resolve-check
+                                              :outcome :failure :skill :move
+                                              :dice quiet})]
+                  [(:depth s2) (:progress s2)]))
          (check "epic6 lead-gated progress" [2 3 true]
-                (let [abs (loader/load-dataset "datasets/abstract.edn")
+                (let [abs (loader/load-dataset "datasets/dune.edn")
                       s0 (assoc (engine/initial-state abs) :domain :political :depth 2 :progress 2)
                       s1 (engine/step abs s0 {:type :pivot/targeted :target-domain :economic
                                               :lead? true :dice quiet})

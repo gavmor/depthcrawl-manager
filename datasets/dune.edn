@@ -81,7 +81,20 @@
     {:id :standard :label "Standard (5-6)" :target 5}
     {:id :deep :label "Deep (7-8)" :target 7}
   ]
-  :world-order [:arrakis :ix :kaitain :salusa-secundus]
+  :world-order [:arrakis :ix :kaitain :salusa-secundus :abstract-imperium]
+  ;; Epic 6 Domain-Pivot lens domains (Abstract Imperium world).
+  ;; Blind Pivot 1d20 bands: Social 1-3, Political 4-7, Economic 8-11,
+  ;; Cultural 12-15, Scientific 16-17, Psychological 18-20.
+  ;; The lens frames a rolled node; it never shifts table rows.
+  :default-domain :social
+  :domains [
+    {:id :social :label "Social" :band [1 3]}
+    {:id :political :label "Political" :band [4 7]}
+    {:id :economic :label "Economic" :band [8 11]}
+    {:id :cultural :label "Cultural" :band [12 15]}
+    {:id :scientific :label "Scientific" :band [16 17]}
+    {:id :psychological :label "Psychological" :band [18 20]}
+  ]
   :worlds {
     :arrakis {
       :label "Arrakis"
@@ -959,6 +972,215 @@
         }
       }
     }
+    :abstract-imperium {
+      :label "Abstract Imperium"
+      :abstract? true
+      :mode :abstract
+      :entrances [{:id :abstract-entrance :label "Abstract Entrance"}]
+      :tables {
+        :locations {
+          2 {:title "Abstract Node 2 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 2." :notes "[GM notes placeholder] Structural/lore notes for abstract node 2." :domain-tag "Abstract (placeholder)"}
+          3 {:title "Abstract Node 3 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 3." :notes "[GM notes placeholder] Structural/lore notes for abstract node 3." :domain-tag "Abstract (placeholder)"}
+          4 {:title "Abstract Node 4 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 4." :notes "[GM notes placeholder] Structural/lore notes for abstract node 4." :domain-tag "Abstract (placeholder)"}
+          5 {:title "Abstract Node 5 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 5." :notes "[GM notes placeholder] Structural/lore notes for abstract node 5." :domain-tag "Abstract (placeholder)"}
+          6 {:title "Abstract Node 6 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 6." :notes "[GM notes placeholder] Structural/lore notes for abstract node 6." :domain-tag "Abstract (placeholder)"}
+          7 {:title "Abstract Node 7 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 7." :notes "[GM notes placeholder] Structural/lore notes for abstract node 7." :domain-tag "Abstract (placeholder)"}
+          8 {:title "Abstract Node 8 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 8." :notes "[GM notes placeholder] Structural/lore notes for abstract node 8." :domain-tag "Abstract (placeholder)"}
+          9 {:title "Abstract Node 9 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 9." :notes "[GM notes placeholder] Structural/lore notes for abstract node 9." :domain-tag "Abstract (placeholder)"}
+          10 {:title "Abstract Node 10 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 10." :notes "[GM notes placeholder] Structural/lore notes for abstract node 10." :domain-tag "Abstract (placeholder)"}
+          11 {:title "Abstract Node 11 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 11." :notes "[GM notes placeholder] Structural/lore notes for abstract node 11." :domain-tag "Abstract (placeholder)"}
+          12 {:title "Abstract Node 12 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 12." :notes "[GM notes placeholder] Structural/lore notes for abstract node 12." :domain-tag "Abstract (placeholder)"}
+          13 {:title "Abstract Node 13 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 13." :notes "[GM notes placeholder] Structural/lore notes for abstract node 13." :domain-tag "Abstract (placeholder)"}
+          14 {:title "Abstract Node 14 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 14." :notes "[GM notes placeholder] Structural/lore notes for abstract node 14." :domain-tag "Abstract (placeholder)"}
+          15 {:title "Abstract Node 15 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 15." :notes "[GM notes placeholder] Structural/lore notes for abstract node 15." :domain-tag "Abstract (placeholder)"}
+          16 {:title "Abstract Node 16 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 16." :notes "[GM notes placeholder] Structural/lore notes for abstract node 16." :domain-tag "Abstract (placeholder)"}
+          17 {:title "Abstract Node 17 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 17." :notes "[GM notes placeholder] Structural/lore notes for abstract node 17." :domain-tag "Abstract (placeholder)"}
+          18 {:title "Abstract Node 18 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 18." :notes "[GM notes placeholder] Structural/lore notes for abstract node 18." :domain-tag "Abstract (placeholder)"}
+          19 {:title "Abstract Node 19 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 19." :notes "[GM notes placeholder] Structural/lore notes for abstract node 19." :domain-tag "Abstract (placeholder)"}
+          20 {:title "Abstract Node 20 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 20." :notes "[GM notes placeholder] Structural/lore notes for abstract node 20." :domain-tag "Abstract (placeholder)"}
+          21 {:title "Abstract Node 21 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 21." :notes "[GM notes placeholder] Structural/lore notes for abstract node 21." :domain-tag "Abstract (placeholder)"}
+          22 {:title "Abstract Node 22 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 22." :notes "[GM notes placeholder] Structural/lore notes for abstract node 22." :domain-tag "Abstract (placeholder)"}
+          23 {:title "Abstract Node 23 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 23." :notes "[GM notes placeholder] Structural/lore notes for abstract node 23." :domain-tag "Abstract (placeholder)"}
+          24 {:title "Abstract Node 24 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 24." :notes "[GM notes placeholder] Structural/lore notes for abstract node 24." :domain-tag "Abstract (placeholder)"}
+          25 {:title "Abstract Node 25 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 25." :notes "[GM notes placeholder] Structural/lore notes for abstract node 25." :domain-tag "Abstract (placeholder)"}
+          26 {:title "Abstract Node 26 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 26." :notes "[GM notes placeholder] Structural/lore notes for abstract node 26." :domain-tag "Abstract (placeholder)"}
+          27 {:title "Abstract Node 27 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 27." :notes "[GM notes placeholder] Structural/lore notes for abstract node 27." :domain-tag "Abstract (placeholder)"}
+          28 {:title "Abstract Node 28 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 28." :notes "[GM notes placeholder] Structural/lore notes for abstract node 28." :domain-tag "Abstract (placeholder)"}
+          29 {:title "Abstract Node 29 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 29." :notes "[GM notes placeholder] Structural/lore notes for abstract node 29." :domain-tag "Abstract (placeholder)"}
+          30 {:title "Abstract Node 30 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 30." :notes "[GM notes placeholder] Structural/lore notes for abstract node 30." :domain-tag "Abstract (placeholder)"}
+          31 {:title "Abstract Node 31 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 31." :notes "[GM notes placeholder] Structural/lore notes for abstract node 31." :domain-tag "Abstract (placeholder)"}
+          32 {:title "Abstract Node 32 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 32." :notes "[GM notes placeholder] Structural/lore notes for abstract node 32." :domain-tag "Abstract (placeholder)"}
+          33 {:title "Abstract Node 33 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 33." :notes "[GM notes placeholder] Structural/lore notes for abstract node 33." :domain-tag "Abstract (placeholder)"}
+          34 {:title "Abstract Node 34 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 34." :notes "[GM notes placeholder] Structural/lore notes for abstract node 34." :domain-tag "Abstract (placeholder)"}
+          35 {:title "Abstract Node 35 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 35." :notes "[GM notes placeholder] Structural/lore notes for abstract node 35." :domain-tag "Abstract (placeholder)"}
+          36 {:title "Abstract Node 36 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 36." :notes "[GM notes placeholder] Structural/lore notes for abstract node 36." :domain-tag "Abstract (placeholder)"}
+          37 {:title "Abstract Node 37 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 37." :notes "[GM notes placeholder] Structural/lore notes for abstract node 37." :domain-tag "Abstract (placeholder)"}
+          38 {:title "Abstract Node 38 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 38." :notes "[GM notes placeholder] Structural/lore notes for abstract node 38." :domain-tag "Abstract (placeholder)"}
+          39 {:title "Abstract Node 39 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 39." :notes "[GM notes placeholder] Structural/lore notes for abstract node 39." :domain-tag "Abstract (placeholder)"}
+          40 {:title "Abstract Node 40 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 40." :notes "[GM notes placeholder] Structural/lore notes for abstract node 40." :domain-tag "Abstract (placeholder)"}
+          41 {:title "Abstract Node 41 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 41." :notes "[GM notes placeholder] Structural/lore notes for abstract node 41." :domain-tag "Abstract (placeholder)"}
+          42 {:title "Abstract Node 42 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 42." :notes "[GM notes placeholder] Structural/lore notes for abstract node 42." :domain-tag "Abstract (placeholder)"}
+          43 {:title "Abstract Node 43 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 43." :notes "[GM notes placeholder] Structural/lore notes for abstract node 43." :domain-tag "Abstract (placeholder)"}
+          44 {:title "Abstract Node 44 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 44." :notes "[GM notes placeholder] Structural/lore notes for abstract node 44." :domain-tag "Abstract (placeholder)"}
+          45 {:title "Abstract Node 45 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 45." :notes "[GM notes placeholder] Structural/lore notes for abstract node 45." :domain-tag "Abstract (placeholder)"}
+          46 {:title "Abstract Node 46 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 46." :notes "[GM notes placeholder] Structural/lore notes for abstract node 46." :domain-tag "Abstract (placeholder)"}
+          47 {:title "Abstract Node 47 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 47." :notes "[GM notes placeholder] Structural/lore notes for abstract node 47." :domain-tag "Abstract (placeholder)"}
+          48 {:title "Abstract Node 48 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 48." :notes "[GM notes placeholder] Structural/lore notes for abstract node 48." :domain-tag "Abstract (placeholder)"}
+          49 {:title "Abstract Node 49 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 49." :notes "[GM notes placeholder] Structural/lore notes for abstract node 49." :domain-tag "Abstract (placeholder)"}
+          50 {:title "Abstract Node 50 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 50." :notes "[GM notes placeholder] Structural/lore notes for abstract node 50." :domain-tag "Abstract (placeholder)"}
+          51 {:title "Abstract Node 51 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 51." :notes "[GM notes placeholder] Structural/lore notes for abstract node 51." :domain-tag "Abstract (placeholder)"}
+          52 {:title "Abstract Node 52 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Node entry 52." :notes "[GM notes placeholder] Structural/lore notes for abstract node 52." :domain-tag "Abstract (placeholder)"}
+        }
+        :details {
+          2 {:title "Abstract Detail 2 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 2." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 2." :domain-tag "Abstract (placeholder)"}
+          3 {:title "Abstract Detail 3 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 3." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 3." :domain-tag "Abstract (placeholder)"}
+          4 {:title "Abstract Detail 4 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 4." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 4." :domain-tag "Abstract (placeholder)"}
+          5 {:title "Abstract Detail 5 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 5." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 5." :domain-tag "Abstract (placeholder)"}
+          6 {:title "Abstract Detail 6 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 6." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 6." :domain-tag "Abstract (placeholder)"}
+          7 {:title "Abstract Detail 7 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 7." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 7." :domain-tag "Abstract (placeholder)"}
+          8 {:title "Abstract Detail 8 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 8." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 8." :domain-tag "Abstract (placeholder)"}
+          9 {:title "Abstract Detail 9 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 9." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 9." :domain-tag "Abstract (placeholder)"}
+          10 {:title "Abstract Detail 10 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 10." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 10." :domain-tag "Abstract (placeholder)"}
+          11 {:title "Abstract Detail 11 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 11." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 11." :domain-tag "Abstract (placeholder)"}
+          12 {:title "Abstract Detail 12 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 12." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 12." :domain-tag "Abstract (placeholder)"}
+          13 {:title "Abstract Detail 13 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 13." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 13." :domain-tag "Abstract (placeholder)"}
+          14 {:title "Abstract Detail 14 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 14." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 14." :domain-tag "Abstract (placeholder)"}
+          15 {:title "Abstract Detail 15 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 15." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 15." :domain-tag "Abstract (placeholder)"}
+          16 {:title "Abstract Detail 16 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 16." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 16." :domain-tag "Abstract (placeholder)"}
+          17 {:title "Abstract Detail 17 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 17." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 17." :domain-tag "Abstract (placeholder)"}
+          18 {:title "Abstract Detail 18 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 18." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 18." :domain-tag "Abstract (placeholder)"}
+          19 {:title "Abstract Detail 19 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 19." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 19." :domain-tag "Abstract (placeholder)"}
+          20 {:title "Abstract Detail 20 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 20." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 20." :domain-tag "Abstract (placeholder)"}
+          21 {:title "Abstract Detail 21 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 21." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 21." :domain-tag "Abstract (placeholder)"}
+          22 {:title "Abstract Detail 22 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 22." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 22." :domain-tag "Abstract (placeholder)"}
+          23 {:title "Abstract Detail 23 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 23." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 23." :domain-tag "Abstract (placeholder)"}
+          24 {:title "Abstract Detail 24 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 24." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 24." :domain-tag "Abstract (placeholder)"}
+          25 {:title "Abstract Detail 25 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 25." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 25." :domain-tag "Abstract (placeholder)"}
+          26 {:title "Abstract Detail 26 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 26." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 26." :domain-tag "Abstract (placeholder)"}
+          27 {:title "Abstract Detail 27 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 27." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 27." :domain-tag "Abstract (placeholder)"}
+          28 {:title "Abstract Detail 28 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 28." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 28." :domain-tag "Abstract (placeholder)"}
+          29 {:title "Abstract Detail 29 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 29." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 29." :domain-tag "Abstract (placeholder)"}
+          30 {:title "Abstract Detail 30 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 30." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 30." :domain-tag "Abstract (placeholder)"}
+          31 {:title "Abstract Detail 31 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 31." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 31." :domain-tag "Abstract (placeholder)"}
+          32 {:title "Abstract Detail 32 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 32." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 32." :domain-tag "Abstract (placeholder)"}
+          33 {:title "Abstract Detail 33 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 33." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 33." :domain-tag "Abstract (placeholder)"}
+          34 {:title "Abstract Detail 34 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 34." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 34." :domain-tag "Abstract (placeholder)"}
+          35 {:title "Abstract Detail 35 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 35." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 35." :domain-tag "Abstract (placeholder)"}
+          36 {:title "Abstract Detail 36 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 36." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 36." :domain-tag "Abstract (placeholder)"}
+          37 {:title "Abstract Detail 37 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 37." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 37." :domain-tag "Abstract (placeholder)"}
+          38 {:title "Abstract Detail 38 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 38." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 38." :domain-tag "Abstract (placeholder)"}
+          39 {:title "Abstract Detail 39 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 39." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 39." :domain-tag "Abstract (placeholder)"}
+          40 {:title "Abstract Detail 40 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 40." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 40." :domain-tag "Abstract (placeholder)"}
+          41 {:title "Abstract Detail 41 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 41." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 41." :domain-tag "Abstract (placeholder)"}
+          42 {:title "Abstract Detail 42 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 42." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 42." :domain-tag "Abstract (placeholder)"}
+          43 {:title "Abstract Detail 43 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 43." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 43." :domain-tag "Abstract (placeholder)"}
+          44 {:title "Abstract Detail 44 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 44." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 44." :domain-tag "Abstract (placeholder)"}
+          45 {:title "Abstract Detail 45 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 45." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 45." :domain-tag "Abstract (placeholder)"}
+          46 {:title "Abstract Detail 46 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 46." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 46." :domain-tag "Abstract (placeholder)"}
+          47 {:title "Abstract Detail 47 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 47." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 47." :domain-tag "Abstract (placeholder)"}
+          48 {:title "Abstract Detail 48 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 48." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 48." :domain-tag "Abstract (placeholder)"}
+          49 {:title "Abstract Detail 49 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 49." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 49." :domain-tag "Abstract (placeholder)"}
+          50 {:title "Abstract Detail 50 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 50." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 50." :domain-tag "Abstract (placeholder)"}
+          51 {:title "Abstract Detail 51 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 51." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 51." :domain-tag "Abstract (placeholder)"}
+          52 {:title "Abstract Detail 52 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Detail entry 52." :notes "[GM notes placeholder] Structural/lore notes for abstract detail 52." :domain-tag "Abstract (placeholder)"}
+        }
+        :encounters {
+          2 {:title "Abstract Encounter 2 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 2." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 2." :domain-tag "Abstract (placeholder)"}
+          3 {:title "Abstract Encounter 3 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 3." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 3." :domain-tag "Abstract (placeholder)"}
+          4 {:title "Abstract Encounter 4 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 4." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 4." :domain-tag "Abstract (placeholder)"}
+          5 {:title "Abstract Encounter 5 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 5." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 5." :domain-tag "Abstract (placeholder)"}
+          6 {:title "Abstract Encounter 6 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 6." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 6." :domain-tag "Abstract (placeholder)"}
+          7 {:title "Abstract Encounter 7 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 7." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 7." :domain-tag "Abstract (placeholder)"}
+          8 {:title "Abstract Encounter 8 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 8." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 8." :domain-tag "Abstract (placeholder)"}
+          9 {:title "Abstract Encounter 9 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 9." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 9." :domain-tag "Abstract (placeholder)"}
+          10 {:title "Abstract Encounter 10 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 10." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 10." :domain-tag "Abstract (placeholder)"}
+          11 {:title "Abstract Encounter 11 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 11." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 11." :domain-tag "Abstract (placeholder)"}
+          12 {:title "Abstract Encounter 12 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 12." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 12." :domain-tag "Abstract (placeholder)"}
+          13 {:title "Abstract Encounter 13 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 13." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 13." :domain-tag "Abstract (placeholder)"}
+          14 {:title "Abstract Encounter 14 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 14." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 14." :domain-tag "Abstract (placeholder)"}
+          15 {:title "Abstract Encounter 15 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 15." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 15." :domain-tag "Abstract (placeholder)"}
+          16 {:title "Abstract Encounter 16 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 16." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 16." :domain-tag "Abstract (placeholder)"}
+          17 {:title "Abstract Encounter 17 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 17." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 17." :domain-tag "Abstract (placeholder)"}
+          18 {:title "Abstract Encounter 18 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 18." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 18." :domain-tag "Abstract (placeholder)"}
+          19 {:title "Abstract Encounter 19 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 19." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 19." :domain-tag "Abstract (placeholder)"}
+          20 {:title "Abstract Encounter 20 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 20." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 20." :domain-tag "Abstract (placeholder)"}
+          21 {:title "Abstract Encounter 21 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 21." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 21." :domain-tag "Abstract (placeholder)"}
+          22 {:title "Abstract Encounter 22 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 22." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 22." :domain-tag "Abstract (placeholder)"}
+          23 {:title "Abstract Encounter 23 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 23." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 23." :domain-tag "Abstract (placeholder)"}
+          24 {:title "Abstract Encounter 24 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 24." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 24." :domain-tag "Abstract (placeholder)"}
+          25 {:title "Abstract Encounter 25 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 25." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 25." :domain-tag "Abstract (placeholder)"}
+          26 {:title "Abstract Encounter 26 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 26." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 26." :domain-tag "Abstract (placeholder)"}
+          27 {:title "Abstract Encounter 27 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 27." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 27." :domain-tag "Abstract (placeholder)"}
+          28 {:title "Abstract Encounter 28 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 28." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 28." :domain-tag "Abstract (placeholder)"}
+          29 {:title "Abstract Encounter 29 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 29." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 29." :domain-tag "Abstract (placeholder)"}
+          30 {:title "Abstract Encounter 30 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 30." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 30." :domain-tag "Abstract (placeholder)"}
+          31 {:title "Abstract Encounter 31 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 31." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 31." :domain-tag "Abstract (placeholder)"}
+          32 {:title "Abstract Encounter 32 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 32." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 32." :domain-tag "Abstract (placeholder)"}
+          33 {:title "Abstract Encounter 33 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 33." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 33." :domain-tag "Abstract (placeholder)"}
+          34 {:title "Abstract Encounter 34 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 34." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 34." :domain-tag "Abstract (placeholder)"}
+          35 {:title "Abstract Encounter 35 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 35." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 35." :domain-tag "Abstract (placeholder)"}
+          36 {:title "Abstract Encounter 36 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 36." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 36." :domain-tag "Abstract (placeholder)"}
+          37 {:title "Abstract Encounter 37 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 37." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 37." :domain-tag "Abstract (placeholder)"}
+          38 {:title "Abstract Encounter 38 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 38." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 38." :domain-tag "Abstract (placeholder)"}
+          39 {:title "Abstract Encounter 39 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 39." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 39." :domain-tag "Abstract (placeholder)"}
+          40 {:title "Abstract Encounter 40 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 40." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 40." :domain-tag "Abstract (placeholder)"}
+          41 {:title "Abstract Encounter 41 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 41." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 41." :domain-tag "Abstract (placeholder)"}
+          42 {:title "Abstract Encounter 42 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 42." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 42." :domain-tag "Abstract (placeholder)"}
+          43 {:title "Abstract Encounter 43 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 43." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 43." :domain-tag "Abstract (placeholder)"}
+          44 {:title "Abstract Encounter 44 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 44." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 44." :domain-tag "Abstract (placeholder)"}
+          45 {:title "Abstract Encounter 45 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 45." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 45." :domain-tag "Abstract (placeholder)"}
+          46 {:title "Abstract Encounter 46 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 46." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 46." :domain-tag "Abstract (placeholder)"}
+          47 {:title "Abstract Encounter 47 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 47." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 47." :domain-tag "Abstract (placeholder)"}
+          48 {:title "Abstract Encounter 48 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 48." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 48." :domain-tag "Abstract (placeholder)"}
+          49 {:title "Abstract Encounter 49 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 49." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 49." :domain-tag "Abstract (placeholder)"}
+          50 {:title "Abstract Encounter 50 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 50." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 50." :domain-tag "Abstract (placeholder)"}
+          51 {:title "Abstract Encounter 51 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 51." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 51." :domain-tag "Abstract (placeholder)"}
+          52 {:title "Abstract Encounter 52 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Encounter entry 52." :notes "[GM notes placeholder] Structural/lore notes for abstract encounter 52." :domain-tag "Abstract (placeholder)"}
+        }
+        :events {
+          2 {:title "Abstract Event 2 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 2." :notes "[GM notes placeholder] Structural/lore notes for abstract event 2." :domain-tag "Abstract (placeholder)"}
+          3 {:title "Abstract Event 3 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 3." :notes "[GM notes placeholder] Structural/lore notes for abstract event 3." :domain-tag "Abstract (placeholder)"}
+          4 {:title "Abstract Event 4 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 4." :notes "[GM notes placeholder] Structural/lore notes for abstract event 4." :domain-tag "Abstract (placeholder)"}
+          5 {:title "Abstract Event 5 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 5." :notes "[GM notes placeholder] Structural/lore notes for abstract event 5." :domain-tag "Abstract (placeholder)"}
+          6 {:title "Abstract Event 6 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 6." :notes "[GM notes placeholder] Structural/lore notes for abstract event 6." :domain-tag "Abstract (placeholder)"}
+          7 {:title "Abstract Event 7 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 7." :notes "[GM notes placeholder] Structural/lore notes for abstract event 7." :domain-tag "Abstract (placeholder)"}
+          8 {:title "Abstract Event 8 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 8." :notes "[GM notes placeholder] Structural/lore notes for abstract event 8." :domain-tag "Abstract (placeholder)"}
+          9 {:title "Abstract Event 9 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 9." :notes "[GM notes placeholder] Structural/lore notes for abstract event 9." :domain-tag "Abstract (placeholder)"}
+          10 {:title "Abstract Event 10 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 10." :notes "[GM notes placeholder] Structural/lore notes for abstract event 10." :domain-tag "Abstract (placeholder)"}
+          11 {:title "Abstract Event 11 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 11." :notes "[GM notes placeholder] Structural/lore notes for abstract event 11." :domain-tag "Abstract (placeholder)"}
+          12 {:title "Abstract Event 12 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 12." :notes "[GM notes placeholder] Structural/lore notes for abstract event 12." :domain-tag "Abstract (placeholder)"}
+          13 {:title "Abstract Event 13 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 13." :notes "[GM notes placeholder] Structural/lore notes for abstract event 13." :domain-tag "Abstract (placeholder)"}
+          14 {:title "Abstract Event 14 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 14." :notes "[GM notes placeholder] Structural/lore notes for abstract event 14." :domain-tag "Abstract (placeholder)"}
+          15 {:title "Abstract Event 15 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 15." :notes "[GM notes placeholder] Structural/lore notes for abstract event 15." :domain-tag "Abstract (placeholder)"}
+          16 {:title "Abstract Event 16 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 16." :notes "[GM notes placeholder] Structural/lore notes for abstract event 16." :domain-tag "Abstract (placeholder)"}
+          17 {:title "Abstract Event 17 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 17." :notes "[GM notes placeholder] Structural/lore notes for abstract event 17." :domain-tag "Abstract (placeholder)"}
+          18 {:title "Abstract Event 18 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 18." :notes "[GM notes placeholder] Structural/lore notes for abstract event 18." :domain-tag "Abstract (placeholder)"}
+          19 {:title "Abstract Event 19 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 19." :notes "[GM notes placeholder] Structural/lore notes for abstract event 19." :domain-tag "Abstract (placeholder)"}
+          20 {:title "Abstract Event 20 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 20." :notes "[GM notes placeholder] Structural/lore notes for abstract event 20." :domain-tag "Abstract (placeholder)"}
+          21 {:title "Abstract Event 21 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 21." :notes "[GM notes placeholder] Structural/lore notes for abstract event 21." :domain-tag "Abstract (placeholder)"}
+          22 {:title "Abstract Event 22 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 22." :notes "[GM notes placeholder] Structural/lore notes for abstract event 22." :domain-tag "Abstract (placeholder)"}
+          23 {:title "Abstract Event 23 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 23." :notes "[GM notes placeholder] Structural/lore notes for abstract event 23." :domain-tag "Abstract (placeholder)"}
+          24 {:title "Abstract Event 24 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 24." :notes "[GM notes placeholder] Structural/lore notes for abstract event 24." :domain-tag "Abstract (placeholder)"}
+          25 {:title "Abstract Event 25 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 25." :notes "[GM notes placeholder] Structural/lore notes for abstract event 25." :domain-tag "Abstract (placeholder)"}
+          26 {:title "Abstract Event 26 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 26." :notes "[GM notes placeholder] Structural/lore notes for abstract event 26." :domain-tag "Abstract (placeholder)"}
+          27 {:title "Abstract Event 27 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 27." :notes "[GM notes placeholder] Structural/lore notes for abstract event 27." :domain-tag "Abstract (placeholder)"}
+          28 {:title "Abstract Event 28 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 28." :notes "[GM notes placeholder] Structural/lore notes for abstract event 28." :domain-tag "Abstract (placeholder)"}
+          29 {:title "Abstract Event 29 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 29." :notes "[GM notes placeholder] Structural/lore notes for abstract event 29." :domain-tag "Abstract (placeholder)"}
+          30 {:title "Abstract Event 30 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 30." :notes "[GM notes placeholder] Structural/lore notes for abstract event 30." :domain-tag "Abstract (placeholder)"}
+          31 {:title "Abstract Event 31 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 31." :notes "[GM notes placeholder] Structural/lore notes for abstract event 31." :domain-tag "Abstract (placeholder)"}
+          32 {:title "Abstract Event 32 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 32." :notes "[GM notes placeholder] Structural/lore notes for abstract event 32." :domain-tag "Abstract (placeholder)"}
+          33 {:title "Abstract Event 33 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 33." :notes "[GM notes placeholder] Structural/lore notes for abstract event 33." :domain-tag "Abstract (placeholder)"}
+          34 {:title "Abstract Event 34 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 34." :notes "[GM notes placeholder] Structural/lore notes for abstract event 34." :domain-tag "Abstract (placeholder)"}
+          35 {:title "Abstract Event 35 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 35." :notes "[GM notes placeholder] Structural/lore notes for abstract event 35." :domain-tag "Abstract (placeholder)"}
+          36 {:title "Abstract Event 36 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 36." :notes "[GM notes placeholder] Structural/lore notes for abstract event 36." :domain-tag "Abstract (placeholder)"}
+          37 {:title "Abstract Event 37 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 37." :notes "[GM notes placeholder] Structural/lore notes for abstract event 37." :domain-tag "Abstract (placeholder)"}
+          38 {:title "Abstract Event 38 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 38." :notes "[GM notes placeholder] Structural/lore notes for abstract event 38." :domain-tag "Abstract (placeholder)"}
+          39 {:title "Abstract Event 39 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 39." :notes "[GM notes placeholder] Structural/lore notes for abstract event 39." :domain-tag "Abstract (placeholder)"}
+          40 {:title "Abstract Event 40 (placeholder)" :read-aloud "[Read-aloud placeholder] Abstract Event entry 40." :notes "[GM notes placeholder] Structural/lore notes for abstract event 40." :domain-tag "Abstract (placeholder)"}
+        }
+      }
+    }
+
   }
   :rules {:die-sides 20 :dice-per-roll 2 :max-depth 6}
 }

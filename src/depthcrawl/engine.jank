@@ -131,6 +131,9 @@
           (assoc :nodes (or (:nodes pm) {}) :node-order (or (:node-order pm) [])
                  :current-node-id (:current-node-id pm)
                  :next-node-id (or (:next-node-id pm) 1)
+                 :mode (if (get-in dataset [:worlds world :abstract?])
+                         :abstract :delve)
+                 :pending-pivot nil
                  :depth (or (:depth pm) 0))))))
 
 (defn- generate [dataset state action depth dice & [opts]]
@@ -138,6 +141,7 @@
         id (:next-node-id state)
         node {:id id :depth depth :expedition-id (:expedition-seq state)
               :domain (or (:domain opts) (:domain state))
+              :subnetwork? (boolean (:subnetwork? opts))
               :parent-id (if (:unconnected? opts) nil
                              (:current-node-id state))
               :unconnected? (boolean (:unconnected? opts))
@@ -151,10 +155,12 @@
     (-> state
         (assoc :depth depth :current-node-id id
                :domain (or (:domain opts) (:domain state))
+              :subnetwork? (boolean (:subnetwork? opts))
                :next-node-id (inc id)
                :last-turn (merge {:action action :node-id id :depth depth
                                   :generated? true
-                                  :domain (or (:domain opts) (:domain state))}
+                                  :domain (or (:domain opts) (:domain state))
+              :subnetwork? (boolean (:subnetwork? opts))}
                                  (:turn-extra opts)
                                  (encounter dataset state depth 6 dice)))
         (update :nodes assoc id node)
@@ -200,6 +206,8 @@
         pending {:target-domain target :domain-roll roll
                  :from-domain (:domain state) :same-domain? same?
                  :framing (when same? :rival-faction-or-reroll)
+                 :subnetwork? (boolean (:subnetwork? event))
+                 :rerolled? (boolean (:rerolled? event))
                  :difficulty 2
                  :skills [:understand :communicate :move]
                  :prompt "Difficulty 2 Understand, Communicate, or Move check"}]
@@ -215,6 +223,7 @@
         (generate dataset (assoc state :pending-pivot nil)
                   :blind-pivot depth (:dice event)
                   {:domain target
+                   :subnetwork? (:subnetwork? pending)
                    :turn-extra (merge pending
                                       {:pivot :blind :outcome (:outcome event)
                                        :skill (:skill event)
@@ -272,10 +281,39 @@
 
     :pivot/blind (blind-pivot dataset state event)
 
+    :pivot/reroll
+    ;; Same-domain Blind Pivot may reroll the domain die once.
+    (if-let [pending (:pending-pivot state)]
+      (if (and (:same-domain? pending) (not (:rerolled? pending)))
+        (blind-pivot dataset (assoc state :pending-pivot nil)
+                     {:domain-roll (:domain-roll event) :rerolled? true})
+        state)
+      state)
+
+    :pivot/accept-subnetwork
+    ;; Accept same-domain result as rival faction / parallel
+    ;; sub-network; node will be tagged :subnetwork? true.
+    (if-let [pending (:pending-pivot state)]
+      (assoc state :pending-pivot
+             (assoc pending :subnetwork? true
+                    :framing :rival-faction-subnetwork))
+      state)
+
+    :pivot/resolve-check
+    ;; Difficulty 2 check outcome: success depth same, failure
+    ;; depth+1 capped at 6 (in generate); Progress untouched.
+    (if-let [pending (:pending-pivot state)]
+      (blind-pivot dataset state
+                   (assoc event :domain-roll (:domain-roll pending)
+                          :subnetwork? (:subnetwork? pending)
+                          :rerolled? (:rerolled? pending)))
+      state)
+
     :pivot/resolve
     (if-let [pending (:pending-pivot state)]
       (blind-pivot dataset state
-                   (assoc event :domain-roll (:domain-roll pending)))
+                   (assoc event :domain-roll (:domain-roll pending)
+                          :subnetwork? (:subnetwork? pending)))
       state)
 
     :seeking/select-preset

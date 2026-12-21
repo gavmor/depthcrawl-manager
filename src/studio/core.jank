@@ -221,7 +221,7 @@
       (when (button "Getting Lost") (action! :getting-lost))
       (same-line)
       (when (button "Reset") (dispatch! {:type :reset}))
-      (when (seq (:domains dataset))
+      (when (= :abstract (:mode session))
         (separator)
         (text (str "Domain lens: " (name (:domain session))
                    (when (:active-lead session) "  (lead held)")))
@@ -235,7 +235,7 @@
         (when (button "Gain lead")
           (dispatch! {:type :lead/gain :domain (:domain session)}))
         (same-line)
-        (when (button "Uncover lead (+1 Progress)")
+        (when (button "New Lead (+1 Progress)")
           (dispatch! {:type :lead/uncover :source :discovery}))
         (text "Targeted Pivot (needs lead)")
         (doseq [d (:domains dataset)]
@@ -258,7 +258,21 @@
                         (str "Blind Pivot to " (name (:target-domain pending))
                              ": " (:prompt pending)
                              (when (:same-domain? pending)
-                               " (same domain: rival faction / reroll)")))))
+                               " (same domain: rival faction / reroll)")))
+          (when (and (:same-domain? pending) (not (:rerolled? pending)))
+            (when (button "Reroll domain (once)")
+              (dispatch! {:type :pivot/reroll
+                          :domain-roll (:disp (roll-dice!))}))
+            (same-line)
+            (when (button "Accept sub-network")
+              (dispatch! {:type :pivot/accept-subnetwork})))
+          (when (button "Resolve check: success")
+            (dispatch! {:type :pivot/resolve-check :outcome :success
+                        :skill :understand :dice (roll-dice!)}))
+          (same-line)
+          (when (button "Resolve check: failure (Depth +1)")
+            (dispatch! {:type :pivot/resolve-check :outcome :failure
+                        :skill :understand :dice (roll-dice!)})))
       (separator)
       (text "Entry point")
       (doseq [ent (get-in dataset [:worlds (:world session) :entrances])]
