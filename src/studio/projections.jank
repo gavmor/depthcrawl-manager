@@ -524,6 +524,15 @@
            :skill-roller (skill-roller party ui)
            :conflict (conflict-pane party ui)
            :character (character-pane dataset party ui)
+           :pinned-scene (first (:pinned-cards session))
+           :encounter-builder
+           (when-let [b (:encounter-builder session)]
+             (assoc b :slots
+                    (mapv (fn [[i slot]]
+                            (assoc slot :slot-idx i
+                                   :table-label (str "Table #" (inc i))
+                                   :reroll-label "Re-roll"))
+                          (map-indexed vector (:slots b)))))
            :depthcrawl (depthcrawl-pane dataset session ui)})))
 
 ;; ---------- aggregate invariants (checked in tests/scenarios) ----------

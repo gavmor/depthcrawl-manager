@@ -869,40 +869,56 @@
              {:cmd :action :action :go-back
               :extra {:target-node-id (:id n)}})))))
 
+(defn- draw-encounter-slot! [slot emit!]
+  (let [{:keys [btn]} (controls emit!) idx (:slot-idx slot)]
+    (components/muted! (:table-label slot))
+    (text (str (inc idx) ". " (:title slot)
+               " [" (:squad-size slot) "]"))
+    (components/teal! (str "READ ALOUD: " (:read-aloud slot)))
+    (components/muted! (str "GM ONLY: " (:notes slot)))
+    (components/row!
+     #(btn (str (:reroll-label slot) " slot " (inc idx))
+           (eng-cmd {:type :builder/swap-entry :slot-idx idx
+                     :dice :swap-roll}))
+     #(btn (str "2 Squads slot " (inc idx))
+           (eng-cmd {:type :builder/update-slot :slot-idx idx
+                     :squad-size "2 Squads"}))
+     #(btn (str "Veteran slot " (inc idx))
+           (eng-cmd {:type :builder/update-slot :slot-idx idx
+                     :traits "Veteran"})))))
+
+(defn draw-pinned-strip! [card emit! inner-w]
+  (when card
+    (let [{:keys [btn]} (controls emit!)]
+      (components/pane!
+       "pinned-strip" nil nil inner-w 44.0 false
+       [0.98 0.94 0.88]
+       (fn []
+         (components/row!
+          #(components/ink! (str "PINNED SCENE: " (:title card)
+                                 " (" (count (:slots card))
+                                 " entries)"))
+          #(btn "Unpin scene"
+                (eng-cmd {:type :builder/unpin
+                          :card-id (:id card)})))
+         (doseq [slot (:slots card)]
+           (components/muted!
+            (str "  - " (:title slot) " [" (:squad-size slot) "]"
+                 (when (seq (:traits slot))
+                   (str " " (:traits slot)))))))))))
+
 (defn- draw-builder! [slice emit!]
   (let [{:keys [btn]} (controls emit!)]
-    (when (seq (:pinned-cards slice))
-      (text (labels/label :pinned))
-      (doseq [card (:pinned-cards slice)]
-        (text (str (:title card) " (" (count (:slots card))
-                   " entries)"))
-        (doseq [slot (:slots card)]
-          (components/muted!
-           (str "  - " (:title slot) " [" (:squad-size slot) "]"
-                (when (seq (:traits slot))
-                  (str " " (:traits slot))))))
-        (btn (str "Unpin " (name (:id card)))
-             (eng-cmd {:type :builder/unpin :card-id (:id card)})))
-      (separator))
     (when-let [b (:encounter-builder slice)]
-      (components/amber! (str "Encounter Builder: " (:title b)))
+      (components/ink! (str "ENCOUNTER BUILDER: " (:title b)))
+      (btn ">> PIN SCENE CARD <<"
+           (eng-cmd {:type :builder/pin}))
       (doseq [[idx slot] (map-indexed vector (:slots b))]
-        (text (str (inc idx) ". " (:title slot)
-                   " [" (:squad-size slot) "]"))
-        (components/teal! (str "Read aloud: "
-                               (:read-aloud slot)))
-        (components/muted! (str "GM notes: " (:notes slot)))
-        (components/row!
-         #(btn (str "Swap slot " (inc idx))
-               (eng-cmd {:type :builder/swap-entry :slot-idx idx
-                         :dice :swap-roll}))
-         #(btn (str "2 Squads slot " (inc idx))
-               (eng-cmd {:type :builder/update-slot :slot-idx idx
-                         :squad-size "2 Squads"}))
-         #(btn (str "Veteran slot " (inc idx))
-               (eng-cmd {:type :builder/update-slot :slot-idx idx
-                         :traits "Veteran"}))))
-      (btn "Pin scene card" (eng-cmd {:type :builder/pin}))
+        (draw-encounter-slot!
+         (assoc slot :slot-idx idx
+                :table-label (str "Table #" (inc idx))
+                :reroll-label "Re-roll")
+         emit!))
       (separator))))
 
 (defn- draw-macro! [slice emit!]

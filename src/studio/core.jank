@@ -335,6 +335,8 @@
         inner-w (- vw 16.0) inner-h (- vh 16.0)]
     (when (begin-root "Depthcrawl Manager")
       (panes/draw-header! (:header view) emit! inner-w)
+      (panes/draw-pinned-strip! (:pinned-scene view) emit!
+                                inner-w)
       (if (= :character (:view @app-state))
         (panes/draw-character! (:character view) emit! inner-w inner-h)
         (panes/draw-depthcrawl! (:depthcrawl view) emit! inner-w inner-h))
