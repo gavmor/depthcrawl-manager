@@ -18,7 +18,9 @@
                           ui.combo_search combo-search
                           ui.slider_double slider-double
                           ui.checkbox checkbox
-                          ui.toggle toggle}))
+                          ui.toggle toggle
+                          ui.selectable selectable
+                          ui.button_width button-width}))
 
 (def ink [0.12 0.14 0.18])
 (def teal [0.024 0.588 0.412])
@@ -58,6 +60,21 @@
   (body-fn))
 
 (defn kv! [label value] (text (str label ": " value)))
+
+(defn tab!
+  "Loud mode tab: active gets ImGui selectable fill + caps +
+   markers (two distinctions, no bold font in bridge)."
+  [label active? emit! cmd]
+  (when (selectable (if active? (str ">> " label " <<") label)
+                    (boolean active?))
+    (emit! cmd)))
+
+(defn toggle-btn!
+  "Sub-mode/current-item button with selectable fill when active."
+  [label active? emit! cmd]
+  (when (selectable (if active? (str ">> " label) label)
+                    (boolean active?))
+    (emit! cmd)))
 
 (defn error-banner! [error]
   (when error
@@ -147,18 +164,22 @@
 (defn card! [label r right-w]
   (when r
     (let [entry (:entry r)]
-      (ink! (str label " -- " (:title entry)
-                 "   [2d20 " (pr-str (:dice r)) " = " (:raw r)
-                 " + depth-bonus " (:depth-bonus r)
-                 " -> key " (:key r)
-                 (when (:clamped? r) " clamped") "]"))
-      (begin-pane (str "read-aloud-" label) (- right-w 24.0) 54.0
-                  false 0.93 0.97 0.94)
-      (teal! (str "Read aloud: " (:read-aloud entry)))
+      (ink! (str label " -- " (:title entry)))
+      (muted! (str "roll: 2d20 " (pr-str (:dice r)) " = " (:raw r)
+                   " + depth-bonus " (:depth-bonus r)
+                   " -> key " (:key r)
+                   (when (:clamped? r) " clamped")))
+      (begin-pane (str "read-aloud-" label) (- right-w 24.0) 64.0
+                  false 0.90 0.96 0.92)
+      (ink! (str "READ ALOUD: " (:read-aloud entry)))
       (end-pane)
       (when (:domain-tag entry)
         (amber! (str "Domain tag: " (:domain-tag entry))))
-      (muted! (str "GM notes: " (:notes entry)))
+      (begin-pane (str "gm-notes-" label) (- right-w 24.0) 40.0
+                  false 0.98 0.94 0.88)
+      (muted! (str "GM ONLY (do not read aloud): "
+                   (:notes entry)))
+      (end-pane)
       (separator)
       (doseq [[i fu] (map-indexed vector (:follow-ups r))]
         (card! (str "follow-up encounters " (inc i)) fu right-w)))))

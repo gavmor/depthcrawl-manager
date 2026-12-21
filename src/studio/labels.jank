@@ -37,7 +37,15 @@
    :pinned "Pinned scene cards"
    :routes "Routes"
    :hidden-route "[Hidden Route masked]"
-   :entrance-first "Entrance to generate the first node."
+   :entrance-first "Start here: pick a world on the left, then click Entrance."
+   :macro-help "Travel between worlds (routes, layovers, bypasses)."
+   :delve-help "Explore one world, node by node."
+   :abstract-help "Abstract: intrigue instead of geography -- pivot between domains (social, political, ...)."
+   :pivot-help "Pivot = shift the scene to another domain. Targeted needs a lead; Blind rolls for the domain."
+   :sheet-toggle-show "Show character sheet editing + advancement"
+   :sheet-toggle-hide "Hide character sheet editing + advancement"
+   :live-play "Live play: pools + skill roller"
+   :dataset-help "Setup utility: dataset file (datasets/*.edn beside the binary)."
    :unavailable-suffix " (unavailable)"})
 
 (def error-labels

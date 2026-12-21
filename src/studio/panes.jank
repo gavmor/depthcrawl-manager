@@ -676,15 +676,24 @@
      (fn []
        (if-not (:active slice)
          (text (labels/label :create-first))
-         (do (draw-identity! slice emit!)
+         (let [{:keys [btn]} (controls emit!)
+               show? (boolean (or (get-in slice [:ui :show-sheet?])
+                                  (= :draft (:status (:active slice)))))]
+           (components/ink! (labels/label :live-play))
+           (draw-roller! slice emit!)
+           (draw-determination! slice emit!)
+           (draw-extended! slice emit!)
+           (draw-conflict! slice emit!)
+           (separator)
+           (btn (labels/label (if show? :sheet-toggle-hide
+                                   :sheet-toggle-show))
+                (ui-set :show-sheet? (not show?)))
+           (when show?
+             (draw-identity! slice emit!)
              (draw-focuses-talents! slice emit!)
              (draw-drives! slice emit!)
              (draw-assets! slice emit!)
-             (draw-advancement! slice emit!)
-             (draw-determination! slice emit!)
-             (draw-roller! slice emit!)
-             (draw-extended! slice emit!)
-             (draw-conflict! slice emit!)))))))
+             (draw-advancement! slice emit!))))))))
 
 (defn draw-header! [slice emit! inner-w]
   (let [{:keys [btn]} (controls emit!)]
@@ -692,13 +701,13 @@
      "header" nil nil inner-w 52.0 false components/rail-bg
      (fn []
        (components/row!
-        #(components/ink! (:header-line slice))
-        #(btn (labels/bracket (= :depthcrawl (:view slice))
-                              "Depthcrawl")
-              {:cmd :view :view :depthcrawl})
-        #(btn (labels/bracket (= :character (:view slice))
-                              "Characters")
-              {:cmd :view :view :character}))))))
+        #(components/tab! "DEPTHCRAWL"
+                          (= :depthcrawl (:view slice)) emit!
+                          {:cmd :view :view :depthcrawl})
+        #(components/tab! "CHARACTERS"
+                          (= :character (:view slice)) emit!
+                          {:cmd :view :view :character})
+        #(components/muted! (:header-line slice)))))))
 
 (defn- draw-abstract! [slice emit!]
   (let [{:keys [btn]} (controls emit!)
@@ -706,15 +715,17 @@
         pending (:pending-pivot slice)]
     (when (= :abstract (:mode slice))
       (separator)
+      (components/muted! (labels/label :abstract-help))
+      (components/muted! (labels/label :pivot-help))
       (text (str "Domain lens: " (name (:domain slice))
                  (when (:active-lead slice) "  (lead held)")))
       (apply components/row!
              (map (fn [d]
-                    (fn [] (btn (labels/bracket
-                                 (= (:id d) (:domain slice))
-                                 (:label d))
-                                (eng-cmd {:type :domain/select
-                                          :domain (:id d)}))))
+                    (fn [] (components/toggle-btn!
+                            (:label d)
+                            (= (:id d) (:domain slice)) emit!
+                            (eng-cmd {:type :domain/select
+                                      :domain (:id d)}))))
                   (:domains slice)))
       (text "Lead-gated Progress")
       (components/row!
@@ -776,7 +787,8 @@
     (combo "##world" (:world slice) (:worlds slice) 260.0
            (fn [v] (eng-cmd {:type :select-world :world v})))
     (separator)
-    (text (labels/label :dataset))
+    (components/muted! (labels/label :dataset-help))
+    (components/muted! (labels/label :dataset))
     (combo "##dataset" (:dataset-file slice)
            (mapv (fn [f] {:id f :label f}) (:dataset-files slice))
            260.0 (fn [v] {:cmd :dataset/load :file v}))
@@ -784,10 +796,17 @@
     (separator)
     (text (labels/label :mode))
     (components/row!
-     #(btn (labels/bracket (= :delve (:mode slice)) "Delve")
-           (eng-cmd {:type :macro/set-mode :mode :delve}))
-     #(btn (labels/bracket (= :macro (:mode slice)) "Macro")
-           (eng-cmd {:type :macro/set-mode :mode :macro})))
+     #(components/toggle-btn! "Delve" (= :delve (:mode slice))
+                              emit!
+                              (eng-cmd {:type :macro/set-mode
+                                        :mode :delve}))
+     #(components/toggle-btn! "Macro (travel)"
+                              (= :macro (:mode slice)) emit!
+                              (eng-cmd {:type :macro/set-mode
+                                        :mode :macro})))
+    (components/muted! (labels/label
+                        (if (= :macro (:mode slice))
+                          :macro-help :delve-help)))
     (separator)
     (text (labels/label :seeking))
     (combo "##seeking" (get-in slice [:seeking :preset])
@@ -835,11 +854,18 @@
     (separator)
     (text (labels/label :visited))
     (doseq [n (:nodes slice)]
-      (btn (str "Node " (:id n) " depth " (:depth n)
-                (when (:unconnected? n) " [unconnected]")
-                (when (:current? n) " *"))
-           {:cmd :action :action :go-back
-            :extra {:target-node-id (:id n)}}))))
+      (if (:current? n)
+        (components/toggle-btn!
+         (str "YOU ARE HERE: Node " (:id n)
+              " depth " (:depth n)
+              (when (:unconnected? n) " [unconnected]"))
+         true emit!
+         {:cmd :action :action :go-back
+          :extra {:target-node-id (:id n)}})
+        (btn (str "Go back: Node " (:id n) " depth " (:depth n)
+                  (when (:unconnected? n) " [unconnected]"))
+             {:cmd :action :action :go-back
+              :extra {:target-node-id (:id n)}})))))
 
 (defn- draw-builder! [slice emit!]
   (let [{:keys [btn]} (controls emit!)]
@@ -935,7 +961,9 @@
     (if (= :macro (:mode slice))
       (draw-macro! slice emit!)
       (if-not node
-        (text (labels/label :entrance-first))
+        (do (components/ink! (labels/label :entrance-first))
+            (components/muted!
+             "Entrance rolls the first location, detail and event. Read the green READ ALOUD box to your players; amber GM ONLY notes stay secret."))
         (do (text (str "Node " (:id node) " depth " (:depth node)
                        (when (:domain node)
                          (str "  domain lens "
