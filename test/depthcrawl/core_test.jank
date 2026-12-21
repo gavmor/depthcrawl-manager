@@ -172,6 +172,44 @@
      (check "char skill test crit1 complication" [1 2 1]
             [(:crit-threshold test2) (:successes test2)
              (:complications test2)])
+     (check "adr002 pools bonus ally cost" [6 2 2 :invalid true 1]
+            (let [ev (fn [p e] (party-event dataset p e))
+                  bought (-> finalized
+                             (ev {:type :pool/adjust :pool :momentum
+                                  :delta 9})
+                             (ev {:type :pool/buy-bonus-die
+                                  :payment :momentum})
+                             (ev {:type :pool/buy-bonus-die
+                                  :payment :threat})
+                             (ev {:type :pool/buy-bonus-die
+                                  :payment :momentum}))
+                  capped (ev bought {:type :pool/buy-bonus-die
+                                     :payment :threat})
+                  d0 (character/resolve-skill-test
+                      dataset fch {:skill :battle :drive :duty
+                                   :difficulty 0 :focus? true
+                                   :dice [8 16] :momentum 5})
+                  failed (ev finalized {:type :char/skill-test
+                                        :skill :battle :drive :duty
+                                        :difficulty 3
+                                        :dice [19 18]})
+                  costly (ev failed {:type :pool/succeed-at-cost})]
+              [(:momentum-after d0)
+               (get-in bought [:pools :momentum])
+               (get-in bought [:pools :threat])
+               (first (:last-result capped))
+               (get-in costly [:last-skill-test :passed?])
+               (get-in costly [:last-skill-test :complications])]))
+     (check "adr002 monoid identity assoc" true
+            (let [combine (:combine character/roll-outcome-monoid)
+                  empty (:empty character/roll-outcome-monoid)
+                  mk (fn [d id]
+                       (character/score-die->outcome
+                        (character/score-die d 14 8 5) [id]))
+                  a (mk 20 :pc-1) b (mk 16 :pc-1) c (mk 1 :pc-2)]
+              (and (= a (combine empty a)) (= a (combine a empty))
+                   (= (combine a (combine b c))
+                      (combine (combine a b) c)))))
      (check "char lcg deterministic" (validation/draw-d20 42)
             (validation/draw-d20 42))
      (check "gen combinators" [[1 2] 3 true]

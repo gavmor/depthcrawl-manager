@@ -9,8 +9,9 @@
    Advancement attempts before eligibility return [:blocked errors].
    Validation accumulates every error, field-keyed, never fail-fast.
 
-   No Momentum/Threat pools anywhere (Gavin, 2026-12-20): excess
-   successes are reported on the skill-test result only."
+   Active play (ADR-002): composable 2d20 resolution over a
+   RollOutcome monoid, group Momentum (cap 6) / Threat pools,
+   escalating bonus dice, ally assistance, success at a cost."
   (:require [depthcrawl.validation :as v]
             [depthcrawl.gen :as gen]))
 
@@ -517,79 +518,226 @@
 (defn remove-talent [dataset ch idx] (remove-entry dataset ch :talents idx))
 (defn remove-asset [dataset ch idx] (remove-entry dataset ch :assets idx))
 
-;; ---------- 2d20 skill tests ----------
+;; ---------- 2d20 skill tests (ADR-002) ----------
 
-(defn- die-successes [die target crit-threshold]
-  (cond (<= die crit-threshold) 2
-        (<= die target) 1
-        :else 0))
+(defn comp-min-for-level
+  "Complication range floor: Level 1 Normal 20 .. Level 5
+   Treacherous 16-20."
+  [level]
+  (- 21 (v/clamp (or level 1) 1 5)))
+
+(defn score-die
+  "One die vs target: critical (1, or <= skill with focus) = 2
+   successes, <= target = 1, else 0. Complication at/above the
+   level's range floor."
+  [die target crit-threshold comp-level]
+  {:die die
+   :successes (cond (<= die crit-threshold) 2
+                    (<= die target) 1
+                    :else 0)
+   :critical? (<= die crit-threshold)
+   :complication? (>= die (comp-min-for-level comp-level))})
+
+(def roll-outcome-monoid
+  "Uniform aggregation for lead + ally dice: dice concatenate,
+   successes/complications add, complications-by-char merges
+   pointwise. Identity + associative combine (law-checked in CLI)."
+  {:empty {:dice [] :successes 0
+           :complications-by-char {} :total-complications 0}
+   :combine (fn [a b]
+              {:dice (into (:dice a) (:dice b))
+               :successes (+ (:successes a) (:successes b))
+               :complications-by-char
+               (v/merge-maps-with + (:complications-by-char a)
+                                  (:complications-by-char b))
+               :total-complications (+ (:total-complications a)
+                                       (:total-complications b))})})
+
+(defn score-die->outcome
+  "Lift a scored die into a RollOutcome; a complication is
+   attributed to every id in comp-targets (lead, or lead+ally)."
+  [scored comp-targets]
+  {:dice [scored]
+   :successes (:successes scored)
+   :complications-by-char (if (:complication? scored)
+                            (into {} (map (fn [id] [id 1])
+                                          comp-targets))
+                            {})
+   :total-complications (if (:complication? scored) 1 0)})
+
+(defn- outcome-of-dice [dice target crit comp-level comp-targets]
+  (v/fold-map roll-outcome-monoid
+              (fn [d] (score-die->outcome
+                       (score-die d target crit comp-level)
+                       comp-targets))
+              dice))
+
+(defn- focus-applies? [ch skill opts]
+  (boolean (or (:focus? opts)
+               (some (fn [f]
+                       (and (= skill (:skill f))
+                            (= (:focus-label opts) (:label f))))
+                     (:focuses ch)))))
+
+(defn resolve-ally-outcome
+  "Ally assistance: strictly 1d20 vs ally skill+drive, optional
+   focus crit. Complications attribute to lead and ally. Successes
+   are zeroed by the caller when the lead scored none."
+  [lead-id ally comp-level]
+  (let [crit (if (:focus? ally) (:skill-rating ally) 1)]
+    (score-die->outcome
+     (score-die (:die ally) (:target ally) crit comp-level)
+     [lead-id (:id ally)])))
 
 (defn resolve-skill-test
-  "2d20 vs skill+drive. Focus on the skill widens the critical
-   range to the skill rating (else critical on 1 only); a critical
-   die counts 2 successes. Natural 20 is a complication flag.
-   Optional ally assistance: {:ally {:die :target :skill-rating
-   :focus?}} adds its successes. Excess successes are reported,
-   never banked into a pool."
+  "Composable 2d20 resolution. opts: :skill :drive :difficulty
+   0-5 :focus?/:focus-label :dice (2-5 explicit d20; bonus dice
+   already purchased) :comp-level 1-5 :momentum (current pool, for
+   banking) :allies [{:id :die :target :skill-rating :focus?}]
+   (legacy single :ally also accepted). Difficulty 0 passes and
+   banks every success; surplus banks into Momentum capped at 6.
+   Ally successes count only if the lead scored at least 1."
   [dataset ch opts]
   (let [skill (:skill opts) drive (:drive opts)
         skill-rating (get (:skills ch) skill)
         drive-rating (get-in ch [:drives drive :rating])
         dice (vec (:dice opts))
-        difficulty (or (:difficulty opts) 1)]
+        difficulty (v/clamp (or (:difficulty opts) 1) 0 5)
+        comp-level (v/clamp (or (:comp-level opts) 1) 1 5)
+        allies (vec (or (:allies opts)
+                        (when (:ally opts) [(:ally opts)])))
+        valid-die? (fn [d] (and (integer? d) (<= 1 d 20)))]
     (if-not (and (integer? skill-rating) (integer? drive-rating)
-                 (= 2 (count dice))
-                 (every? (fn [d] (and (integer? d) (<= 1 d 20))) dice))
+                 (<= 2 (count dice) 5)
+                 (every? valid-die? dice)
+                 (every? (fn [a] (and (valid-die? (:die a))
+                                      (integer? (:target a))))
+                         allies))
       {:valid? false
        :errors {:skill-test [(err :skill-test-invalid
-                                  "Need rated skill+drive and two d20")]}}
+                                  "Need rated skill+drive, 2-5 d20, ally 1d20 each")]}}
       (let [target (+ skill-rating drive-rating)
-            focus? (boolean (or (:focus? opts)
-                                (some (fn [f]
-                                        (and (= skill (:skill f))
-                                             (= (:focus-label opts)
-                                                (:label f))))
-                                      (:focuses ch))))
+            focus? (focus-applies? ch skill opts)
             crit (if focus? skill-rating 1)
-            per-die (mapv (fn [d] {:die d
-                                   :successes (die-successes d target crit)
-                                   :critical? (<= d crit)
-                                   :complication? (= 20 d)})
-                          dice)
-            ally (:ally opts)
-            ally-result (when ally
-                          (let [a-crit (if (:focus? ally)
-                                         (:skill-rating ally) 1)]
-                            {:die (:die ally) :target (:target ally)
-                             :successes (die-successes (:die ally)
-                                                       (:target ally)
-                                                       a-crit)
-                             :critical? (<= (:die ally) a-crit)
-                             :complication? (= 20 (:die ally))}))
-            successes (+ (reduce + 0 (map :successes per-die))
-                         (or (:successes ally-result) 0))]
-        {:valid? true :skill skill :drive drive
+            lead (outcome-of-dice dice target crit comp-level [(:id ch)])
+            ally-outcomes (mapv (fn [a]
+                                  (resolve-ally-outcome (:id ch) a
+                                                        comp-level))
+                                allies)
+            ally-succ (if (pos? (:successes lead))
+                        (reduce + 0 (map :successes ally-outcomes))
+                        0)
+            combined (reduce (:combine roll-outcome-monoid)
+                             lead ally-outcomes)
+            successes (+ (:successes lead) ally-succ)
+            passed? (>= successes difficulty)
+            surplus (if passed? (- successes difficulty) 0)
+            momentum (or (:momentum opts) 0)
+            banked (min surplus (- 6 momentum))]
+        {:valid? true :skill skill :drive drive :char-id (:id ch)
          :skill-rating skill-rating :drive-rating drive-rating
          :target target :difficulty difficulty :focus? focus?
-         :crit-threshold crit :dice dice :per-die per-die
-         :ally ally-result :successes successes
-         :passed? (>= successes difficulty)
-         :excess-successes (max 0 (- successes difficulty))
-         :complications (count (filter :complication?
-                                        (conj per-die ally-result)))}))))
+         :crit-threshold crit :comp-level comp-level
+         :comp-min (comp-min-for-level comp-level)
+         :dice dice :per-die (vec (take (count dice)
+                                        (:dice combined)))
+         :lead-successes (:successes lead)
+         :ally-successes ally-succ
+         :allies allies
+         :outcome combined
+         :successes successes
+         :passed? passed?
+         :excess-successes surplus
+         :momentum-generated banked
+         :momentum-after (+ momentum banked)
+         :complications (:total-complications combined)
+         :complications-by-char (:complications-by-char combined)}))))
 
 (defn roll-skill-test
-  "Draw dice from the LCG: [result next-seed]. Ally die drawn last."
+  "Draw dice via State combinators: lead pool (2 + :bonus-dice,
+   cap 5) then one die per ally. [result next-seed]; no manual
+   rng threading at the call site."
   [dataset ch opts seed]
-  (let [[dice seed] (v/draw-dice seed 2)
-        [ally-die seed] (if (:ally opts)
-                          (v/draw-d20 seed)
-                          [nil seed])
-        opts (assoc opts :dice dice)
-        opts (if (:ally opts)
-               (assoc-in opts [:ally :die] ally-die)
-               opts)]
+  (let [pool (v/clamp (+ 2 (or (:bonus-dice opts) 0)) 2 5)
+        allies (vec (or (:allies opts)
+                        (when (:ally opts) [(:ally opts)])))
+        draw (v/state-map2 (v/draw-n-d20 pool)
+                           (v/draw-n-d20 (count allies))
+                           (fn [lead-dice ally-dice]
+                             [lead-dice ally-dice]))
+        [[dice ally-dice] seed] (draw seed)
+        opts (assoc opts :dice dice
+                    :allies (vec (map (fn [a d] (assoc a :die d))
+                                      allies ally-dice)))]
     [(resolve-skill-test dataset ch opts) seed]))
+
+;; ---------- resource pools (ADR-002) ----------
+
+(def momentum-cap 6)
+(def bonus-die-costs [1 2 3])
+
+(defn buy-bonus-die
+  "Pre-roll: purchase the next bonus die (pool 2->5d20 max) at
+   escalating cost 1/2/3, paid from Momentum or added to Threat.
+   Total transition: [:valid party] / [:invalid errors]."
+  [party payment]
+  (let [bought (or (:bonus-dice party) 0)
+        pools (or (:pools party) {:momentum 0 :threat 0})]
+    (cond
+      (>= bought 3)
+      [:invalid {:bonus-dice [(err :bonus-cap
+                                   "Pool capped at 5d20")]}]
+      (not (contains? #{:momentum :threat} payment))
+      [:invalid {:bonus-dice [(err :bonus-payment
+                                   "Pay Momentum or add Threat")]}]
+      (and (= payment :momentum)
+           (< (:momentum pools) (nth bonus-die-costs bought)))
+      [:invalid {:bonus-dice [(err :bonus-momentum
+                                   "Insufficient Momentum")]}]
+      :else
+      [:valid (-> party
+                  (assoc :pools
+                         (if (= payment :momentum)
+                           (update pools :momentum
+                                   - (nth bonus-die-costs bought))
+                           (update pools :threat
+                                   + (nth bonus-die-costs bought))))
+                  (assoc :bonus-dice (inc bought)))])))
+
+(defn adjust-pool
+  "GM adjustment: Momentum clamped 0-6, Threat floored at 0."
+  [party pool delta]
+  (let [pools (or (:pools party) {:momentum 0 :threat 0})]
+    (assoc party :pools
+           (case pool
+             :momentum (update pools :momentum
+                               (fn [m] (v/clamp (+ m delta)
+                                                0 momentum-cap)))
+             :threat (update pools :threat
+                             (fn [t] (max 0 (+ t delta))))
+             pools))))
+
+(defn succeed-at-cost
+  "Convert a failed Difficulty 1-5 test to a bare pass: 0 Momentum
+   generated, +1 Complication on the lead. [:valid party] /
+   [:invalid errors]."
+  [party]
+  (let [r (:last-skill-test party)]
+    (if (and r (:valid? r) (not (:passed? r))
+             (<= 1 (:difficulty r) 5)
+             (not (:success-at-cost? r)))
+      [:valid (assoc party :last-skill-test
+                     (-> r
+                         (assoc :passed? true
+                                :success-at-cost? true
+                                :excess-successes 0
+                                :momentum-generated 0)
+                         (update :complications inc)
+                         (update-in [:complications-by-char
+                                     (:char-id r)]
+                                    (fn [n] (inc (or n 0))))))]
+      [:invalid {:skill-test [(err :success-at-cost
+                                   "Only a failed Difficulty 1-5 test")]}])))
 
 ;; ---------- procedural generation (constructive, no rejection) ----------
 
@@ -748,6 +896,7 @@
 
 (defn new-party []
   {:characters {} :order [] :active-id nil :next-id 1 :rng 42
+   :pools {:momentum 0 :threat 0} :bonus-dice 0
    :last-result nil :last-skill-test nil})
 
 (defn validate-party [dataset party]
@@ -770,6 +919,12 @@
                                          (count chars))
                                       (every? #(contains? chars %)
                                               (:order party))))]
+                 :pools [(err :party-pools
+                              "Momentum 0-6, Threat >= 0")
+                         (fn [_] (let [pools (:pools party)]
+                                   (or (nil? pools)
+                                       (and (<= 0 (:momentum pools) 6)
+                                            (>= (:threat pools) 0)))))]
                  :active-id [(err :party-active
                                   "Active character must exist")
                              (fn [_] (or (nil? (:active-id party))
@@ -778,6 +933,17 @@
     {:valid? (empty? errors) :errors errors}))
 
 (defn party->edn [party] (pr-str party))
+
+(defn ally-opts
+  "Build ally assistance opts from a roster character: their own
+   skill+drive target and focus crit. nil when unrated/missing."
+  [party ally-id skill drive focus?]
+  (let [a (get (:characters party) ally-id)
+        sr (get (:skills a) skill)
+        dr (get-in a [:drives drive :rating])]
+    (when (and a (integer? sr) (integer? dr))
+      {:id ally-id :target (+ sr dr) :skill-rating sr
+       :focus? (boolean focus?)})))
 
 (defn- active-character [party]
   (get (:characters party) (:active-id party)))
@@ -846,6 +1012,22 @@
           (assoc (:party event) :last-result [:valid :loaded])
           (assoc party :last-result [:invalid (:errors check)])))
 
+      :pool/buy-bonus-die
+      (let [result (buy-bonus-die party (:payment event))]
+        (if (= :valid (first result))
+          (assoc (second result) :last-result [:valid :bonus-die])
+          (assoc party :last-result result)))
+
+      :pool/adjust
+      (assoc (adjust-pool party (:pool event) (or (:delta event) 0))
+             :last-result [:valid :pool])
+
+      :pool/succeed-at-cost
+      (let [result (succeed-at-cost party)]
+        (if (= :valid (first result))
+          (assoc (second result) :last-result [:valid :success-at-cost])
+          (assoc party :last-result result)))
+
       ;; everything below acts on the active character
       (if-not ch
         (assoc party :last-result
@@ -913,12 +1095,30 @@
           (with-result party (spend-advancement dataset ch
                                                 (:points event)))
           :char/skill-test
-          (if (:dice event)
-            (assoc party :last-skill-test
-                   (resolve-skill-test dataset ch event)
-                   :last-result [:valid :skill-test])
-            (let [[result seed] (roll-skill-test dataset ch event
-                                                 (:rng party))]
-              (assoc party :rng seed :last-skill-test result
-                     :last-result [:valid :skill-test])))
+          (let [event (assoc event
+                             :bonus-dice (or (:bonus-dice event)
+                                             (:bonus-dice party) 0)
+                             :momentum (get-in party
+                                               [:pools :momentum] 0)
+                             :allies (or (:allies event)
+                                         (when (:ally-id event)
+                                           (let [a (ally-opts
+                                                    party (:ally-id event)
+                                                    (:skill event)
+                                                    (:drive event)
+                                                    (:ally-focus? event))]
+                                             (when a [a])))))
+                [result seed] (if (:dice event)
+                                [(resolve-skill-test dataset ch event)
+                                 (:rng party)]
+                                (roll-skill-test dataset ch event
+                                                 (:rng party)))]
+            (-> party
+                (assoc :rng seed :last-skill-test result
+                       :bonus-dice 0
+                       :last-result [:valid :skill-test])
+                (assoc-in [:pools :momentum]
+                          (if (:valid? result)
+                            (:momentum-after result)
+                            (get-in party [:pools :momentum] 0)))))
           party)))))

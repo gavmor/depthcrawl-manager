@@ -2,7 +2,8 @@
   (:require [depthcrawl.schema :as schema]
             [depthcrawl.engine :as engine]
             [depthcrawl.loader :as loader]
-            [depthcrawl.character :as character]))
+            [depthcrawl.character :as character]
+            [depthcrawl.validation :as validation]))
 
 (defn- usage []
   (println "usage:")
@@ -164,9 +165,8 @@
         (assert-eq! "resolve-check failure depth/progress" [3 2]
                     [(:depth q3) (:progress q3)]))))
 
-    ;; Character creation (ADR-001): planned finalize, in-play
-    ;; lock + auto-complete, advancement gate, skill roller,
-    ;; party EDN roundtrip. No Momentum/Threat pools.
+    ;; Character creation (ADR-001) + active play (ADR-002):
+    ;; pools, bonus dice, ally gating, algebraic law checks.
     (let [ds (loader/load-dataset "datasets/dune.edn")
           ev (fn [p e] (character/party-step ds p e))
           active (fn [p] (get (:characters p) (:active-id p)))
@@ -218,6 +218,63 @@
                    (:advancement-points (active finalized))])
       (assert-eq! "character skill roller" [16 3 true]
                   [(:target roll) (:successes roll) (:passed? roll)])
+      ;; ADR-002: difficulty 0 banks all, cap 6; ally gating;
+      ;; complication levels; bonus dice; success at a cost.
+      (let [ch (active finalized)
+            d0 (character/resolve-skill-test
+                ds ch {:skill :battle :drive :duty :difficulty 0
+                       :focus? true :dice [8 16] :momentum 5})
+            ally-gated (character/resolve-skill-test
+                        ds ch {:skill :battle :drive :duty
+                               :difficulty 1 :dice [19 18]
+                               :allies [{:id :pc-2 :die 20
+                                         :target 14
+                                         :skill-rating 8
+                                         :focus? true}]})
+            comp5 (character/resolve-skill-test
+                   ds ch {:skill :battle :drive :duty
+                          :difficulty 1 :dice [16 17]
+                          :comp-level 5})
+            bought (-> finalized
+                       (ev {:type :pool/adjust :pool :momentum
+                            :delta 6})
+                       (ev {:type :pool/buy-bonus-die
+                            :payment :momentum})
+                       (ev {:type :pool/buy-bonus-die
+                            :payment :threat})
+                       (ev {:type :pool/buy-bonus-die
+                            :payment :momentum}))
+            capped (ev bought {:type :pool/buy-bonus-die
+                               :payment :threat})
+            failed (ev finalized {:type :char/skill-test
+                                  :skill :battle :drive :duty
+                                  :difficulty 3 :dice [19 18]})
+            costly (ev failed {:type :pool/succeed-at-cost})]
+        (assert-eq! "difficulty 0 banks capped" [true 3 1 6]
+                    [(:passed? d0) (:successes d0)
+                     (:momentum-generated d0) (:momentum-after d0)])
+        (assert-eq! "ally successes gated by lead" [0 0 false 1]
+                    [(:lead-successes ally-gated)
+                     (:ally-successes ally-gated)
+                     (:passed? ally-gated)
+                     (get-in ally-gated
+                             [:complications-by-char :pc-2])])
+        (assert-eq! "comp level 5 range 16-20" [16 2]
+                    [(:comp-min comp5) (:complications comp5)])
+        (assert-eq! "bonus dice escalate 1/2/3 mixed" [3 2 2]
+                    [(:bonus-dice bought)
+                     (get-in bought [:pools :momentum])
+                     (get-in bought [:pools :threat])])
+        (assert-eq! "fourth bonus die rejected" :invalid
+                    (first (:last-result capped)))
+        (assert-eq! "success at a cost" [true true 0 1]
+                    [(get-in costly [:last-skill-test :passed?])
+                     (get-in costly
+                             [:last-skill-test :success-at-cost?])
+                     (get-in costly
+                             [:last-skill-test :momentum-generated])
+                     (get-in costly
+                             [:last-skill-test :complications])]))
       (let [generated (map (fn [seed]
                              (first (character/random-planned-character
                                      ds seed {})))
@@ -243,7 +300,58 @@
         (assert-eq! "party edn roundtrip" [true :play-ready]
                     [(:valid? (character/validate-party ds loaded))
                      (:status (active loaded))])))
-  (println "All Iteration 1+2 + Epic 6 + Character checks passed."))
+
+    ;; ADR-002 algebraic verification: RollOutcome monoid laws and
+    ;; State monad laws, 100 seeded iterations each.
+    (let [combine (:combine character/roll-outcome-monoid)
+          empty (:empty character/roll-outcome-monoid)
+          gen-outcome (fn [seed]
+                        (let [[d1 seed] (validation/draw-d20 seed)
+                              [d2 seed] (validation/draw-d20 seed)
+                              [lvl seed] (validation/draw-d20 seed)]
+                          [(character/score-die->outcome
+                            (character/score-die
+                             d1 14 8 (inc (mod lvl 5)))
+                            [(if (even? d2) :pc-1 :pc-2)])
+                           seed]))
+          monoid-ok (loop [i 0 seed 42]
+                      (if (>= i 100)
+                        true
+                        (let [[a seed] (gen-outcome seed)
+                              [b seed] (gen-outcome seed)
+                              [c seed] (gen-outcome seed)]
+                          (and (= a (combine empty a))
+                               (= a (combine a empty))
+                               (= (combine a (combine b c))
+                                  (combine (combine a b) c))
+                               (recur (inc i) seed)))))
+          f (fn [x] (validation/state-map validation/draw-d20
+                                          (fn [d] (+ x d))))
+          g (fn [x] (validation/state-unit (* x 2)))
+          m (validation/state-map validation/draw-d20 inc)
+          monad-ok (loop [i 0 seed 7]
+                     (if (>= i 100)
+                       true
+                       (let [a (mod seed 50)]
+                         (and (= ((validation/state-flat-map
+                                   (validation/state-unit a) f) seed)
+                                 ((f a) seed))
+                              (= ((validation/state-flat-map
+                                   m validation/state-unit) seed)
+                                 (m seed))
+                              (= ((validation/state-flat-map
+                                   (validation/state-flat-map m f) g)
+                                  seed)
+                                 ((validation/state-flat-map
+                                   m (fn [x]
+                                       (validation/state-flat-map
+                                        (f x) g)))
+                                  seed))
+                              (recur (inc i)
+                                     (validation/rng-step seed))))))]
+      (assert-eq! "ADR-002 roll-outcome monoid laws x100" true monoid-ok)
+      (assert-eq! "ADR-002 state monad laws x100" true monad-ok))
+  (println "All Iteration 1+2 + Epic 6 + Character + ADR-002 checks passed."))
 
 (defn -main [& args]
   (let [[cmd a b c] args dataset (loader/load-dataset (if (and (= cmd "validate") a) a "datasets/dune.edn"))]

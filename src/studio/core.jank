@@ -52,7 +52,8 @@
            :view (if (getenv "DEPTHCRAWL_VIEW") :character :depthcrawl)
            :party (character/new-party)
            :roll-skill :battle :roll-drive :duty
-           :roll-difficulty 1 :roll-focus? false
+           :roll-difficulty 1 :roll-focus? false :roll-comp-level 1
+           :roll-ally-id nil
            :seed 42 :seed-text "42" :frames 0})))
 (defn- load-dataset-file! [file]
   (when-let [ds (loader/try-load-dataset (str (datasets-dir) "/" file))]
@@ -373,6 +374,32 @@
                       (:ambition ch))
         (separator)
         (text "Skill roller (2d20 vs skill+drive, LCG dice)")
+        (text (str "Momentum " (get-in party [:pools :momentum] 0)
+                   "/6   Threat " (get-in party [:pools :threat] 0)
+                   "   Bonus dice bought " (:bonus-dice party 0)
+                   " (pool " (+ 2 (:bonus-dice party 0)) "d20)"))
+        (when (button "Momentum -1")
+          (char-dispatch! {:type :pool/adjust :pool :momentum
+                           :delta -1}))
+        (same-line)
+        (when (button "Momentum +1")
+          (char-dispatch! {:type :pool/adjust :pool :momentum
+                           :delta 1}))
+        (same-line)
+        (when (button "Threat -1")
+          (char-dispatch! {:type :pool/adjust :pool :threat
+                           :delta -1}))
+        (same-line)
+        (when (button "Threat +1")
+          (char-dispatch! {:type :pool/adjust :pool :threat
+                           :delta 1}))
+        (when (button "Buy bonus die (Momentum)")
+          (char-dispatch! {:type :pool/buy-bonus-die
+                           :payment :momentum}))
+        (same-line)
+        (when (button "Buy bonus die (+Threat)")
+          (char-dispatch! {:type :pool/buy-bonus-die
+                           :payment :threat}))
         (set-item-width 200.0)
         (let [chosen (combo-id "##roll-skill" (:roll-skill @app-state)
                                (:skills cdata))]
@@ -390,7 +417,37 @@
                  (fn [d] (max 0 (dec d)))))
         (same-line)
         (when (button "Difficulty +")
-          (swap! app-state update :roll-difficulty inc))
+          (swap! app-state update :roll-difficulty
+                 (fn [d] (min 5 (inc d)))))
+        (text (str "Complication level "
+                   (:roll-comp-level @app-state)
+                   " (range "
+                   (character/comp-min-for-level
+                    (:roll-comp-level @app-state)) "-20)"))
+        (when (button "Comp level -")
+          (swap! app-state update :roll-comp-level
+                 (fn [d] (max 1 (dec d)))))
+        (same-line)
+        (when (button "Comp level +")
+          (swap! app-state update :roll-comp-level
+                 (fn [d] (min 5 (inc d)))))
+        (text "Ally assistance (1d20, counts only if lead scores)")
+        (when (button (str (when (nil? (:roll-ally-id @app-state))
+                             "[") "No ally"
+                           (when (nil? (:roll-ally-id @app-state))
+                             "]")))
+          (swap! app-state assoc :roll-ally-id nil))
+        (doseq [id (:order party)]
+          (when (not= id (:active-id party))
+            (same-line)
+            (when (button (str (when (= id (:roll-ally-id @app-state))
+                                 "[")
+                               (let [n (:name (get (:characters party)
+                                                   id))]
+                                 (if (empty? n) (name id) n))
+                               (when (= id (:roll-ally-id @app-state))
+                                 "]")))
+              (swap! app-state assoc :roll-ally-id id))))
         (same-line)
         (let [f (toggle "Focus applies" (boolean (:roll-focus? @app-state)))]
           (when (not= f (boolean (:roll-focus? @app-state)))
@@ -400,7 +457,14 @@
                            :skill (:roll-skill @app-state)
                            :drive (:roll-drive @app-state)
                            :difficulty (:roll-difficulty @app-state)
+                           :comp-level (:roll-comp-level @app-state)
+                           :ally-id (:roll-ally-id @app-state)
                            :focus? (:roll-focus? @app-state)}))
+        (when (and (:last-skill-test party)
+                   (:valid? (:last-skill-test party))
+                   (not (:passed? (:last-skill-test party))))
+          (when (button "Succeed at a Cost (+1 Complication)")
+            (char-dispatch! {:type :pool/succeed-at-cost})))
         (when-let [r (:last-skill-test party)]
           (if (:valid? r)
             (text-colored (nth teal 0) (nth teal 1) (nth teal 2)
@@ -412,7 +476,11 @@
                                " (difficulty " (:difficulty r)
                                ", excess " (:excess-successes r)
                                ", complications "
-                               (:complications r) ")"))
+                               (:complications r)
+                               ", Momentum banked "
+                               (:momentum-generated r)
+                               (when (:success-at-cost? r)
+                                 ", success at a cost") ")"))
             (text-colored (nth amber 0) (nth amber 1) (nth amber 2)
                           (str "Skill test invalid: "
                                (pr-str (:errors r))))))))
@@ -575,7 +643,8 @@
            :view (if (getenv "DEPTHCRAWL_VIEW") :character :depthcrawl)
            :party (character/new-party)
            :roll-skill :battle :roll-drive :duty
-           :roll-difficulty 1 :roll-focus? false))
+           :roll-difficulty 1 :roll-focus? false :roll-comp-level 1
+           :roll-ally-id nil))
         (same-line)
         (when (button (if (= :communicate pivot-skill)
                         "[Communicate]" "Communicate"))

@@ -7,20 +7,13 @@
 
 (defn run-gen [gen seed] (gen seed))
 
-(defn gen-unit
-  "State[RNG,A] unit: value without consuming randomness."
-  [x]
-  (fn [seed] [x seed]))
+;; Generators are State[RNG,A] actions (ADR-002): reuse the generic
+;; State combinators from validation.jank rather than duplicating.
+(def gen-unit v/state-unit)
 
-(defn gen-map [f gen]
-  (fn [seed]
-    (let [[x seed] (gen seed)]
-      [(f x) seed])))
+(defn gen-map [f gen] (v/state-map gen f))
 
-(defn gen-flat-map [gen f]
-  (fn [seed]
-    (let [[x seed] (gen seed)]
-      ((f x) seed))))
+(def gen-flat-map v/state-flat-map)
 
 (defn gen-int
   "Uniform-ish integer in [lo hi] inclusive (modulo bias accepted;

@@ -53,3 +53,53 @@
       [acc seed]
       (let [[roll seed] (draw-d20 seed)]
         (recur seed (dec n) (conj acc roll))))))
+
+;; ---------- State combinators & monoid folding (ADR-002) ----------
+;; A stateful computation is (fn [s] [value next-s]). RNG draws are
+;; State actions over the seed; gen.jank generators are the same
+;; shape and reuse these combinators.
+
+(defn fold-map
+  "Reduce coll through f into a monoid {:empty :combine}."
+  [{:keys [empty combine]} f coll]
+  (reduce (fn [acc x] (combine acc (f x))) empty coll))
+
+(defn merge-maps-with
+  "Pointwise map monoid lifting: merge maps combining values with f."
+  [f a b]
+  (reduce (fn [acc [k v]]
+            (assoc acc k (if (contains? acc k) (f (get acc k) v) v)))
+          a b))
+
+(defn state-unit [a] (fn [s] [a s]))
+
+(defn state-flat-map [sa f]
+  (fn [s]
+    (let [[a s1] (sa s)]
+      ((f a) s1))))
+
+(defn state-map [sa f]
+  (state-flat-map sa (fn [a] (state-unit (f a)))))
+
+(defn state-map2 [sa sb f]
+  (state-flat-map sa (fn [a] (state-map sb (fn [b] (f a b))))))
+
+(defn state-get [] (fn [s] [s s]))
+(defn state-set [s] (fn [_] [nil s]))
+(defn state-modify [f] (state-flat-map (state-get)
+                                       (fn [s] (state-set (f s)))))
+
+(defn state-sequence [sas]
+  (reduce (fn [acc sa] (state-map2 acc sa conj))
+          (state-unit []) sas))
+
+(defn state-traverse [f coll]
+  (state-sequence (map f coll)))
+
+(defn state-replicate [n sa]
+  (state-sequence (repeat n sa)))
+
+(defn draw-n-d20
+  "State action: n d20 rolls, seed threaded by state-replicate."
+  [n]
+  (state-replicate n draw-d20))
