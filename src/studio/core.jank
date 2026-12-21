@@ -1162,7 +1162,6 @@
                             "Encounter triggered")
               (components/card! "encounters" (:encounter turn) right-w))))
       (end-pane)))
-      ))
 
 (defn draw-frame! []
   (when (= 0 (:frames @app-state))
@@ -1188,7 +1187,7 @@
       (if (= :character (:view @app-state))
         (draw-character! (:character view) emit! inner-w inner-h)
         (draw-depthcrawl! (:depthcrawl view) emit! inner-w inner-h))
-      (end-root))))
+      (end-root)))))
 
 (defn -main [& args]
   (println "studio.core loaded; GUI entry is kit gui_main"))
