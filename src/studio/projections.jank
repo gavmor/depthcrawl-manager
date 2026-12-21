@@ -355,10 +355,12 @@
      :lead-held? (boolean (:active-lead session))
      :pinned-count (count (:pinned-cards session))
      :view view
-     :tabs [{:id :depthcrawl :label "DEPTHCRAWL"
-             :active? (= :depthcrawl view)}
-            {:id :character :label "CHARACTERS"
-             :active? (= :character view)}]
+     :tabs [{:id :setup :label "1 SETUP & PARTY"
+             :active? (= :setup view)}
+            {:id :delve :label "2 DELVE"
+             :active? (= :delve view)}
+            {:id :conflict :label "3 CONFLICT"
+             :active? (= :conflict view)}]
      :utilities {:quiet? true
                  :world-label (world-label dataset
                                            (:world session))
@@ -475,6 +477,20 @@
       :active-lead (:active-lead session)
       :pending-pivot (:pending-pivot session)
       :pending-confirm (:pending-confirm session)
+     ;; state-driven primary affordance (Krug): exactly one loud
+     ;; next action per phase, encoded here, drawn by panes
+     :phase (cond (or (:encounter-builder session)
+                      (:encounter-triggered?
+                       (:last-turn session))) :escalation
+                  (:current-node-id session) :mid-delve
+                  :else :pre-delve)
+     :primary-action (cond (or (:encounter-builder session)
+                               (:encounter-triggered?
+                                (:last-turn session)))
+                           :pin-or-run-conflict
+                           (:current-node-id session)
+                           :go-deeper-or-around
+                           :else :entrance)
       :entrances (get-in dataset [:worlds (:world session) :entrances])
       :active-entrance (:active-entrance session)
       :nodes (mapv (fn [id]
@@ -597,7 +613,23 @@
                                    :table-label (str "Table #" (inc i))
                                    :reroll-label "Re-roll"))
                           (map-indexed vector (:slots b)))))
-           :depthcrawl (depthcrawl-pane dataset session ui)})))
+           :depthcrawl (depthcrawl-pane dataset session ui)
+           ;; persistent tabletop utilities: Momentum/Threat +
+           ;; active-PC 2d20 roller, visible in Delve + Conflict
+           :utilities-bar
+           {:visible? (contains? #{:delve :conflict} (:view ui))
+            :resource-bar (resource-bar party)
+            :skill-roller (skill-roller party ui)
+            :options (or (:character dataset) {})
+            :active-name (let [ch (active-char party)]
+                           (when ch
+                             (if (empty? (:name ch))
+                               "(unnamed)" (:name ch))))
+            :ui ui}
+           ;; Setup & Party: dataset/world/seeking (from the
+           ;; depthcrawl slice) + roster/creation (character)
+           :setup {:depthcrawl (depthcrawl-pane dataset session ui)
+                   :character (character-pane dataset party ui)}})))
 
 ;; ---------- aggregate invariants (checked in tests/scenarios) ----------
 

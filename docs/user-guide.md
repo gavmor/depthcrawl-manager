@@ -50,16 +50,21 @@ Environment variables:
 | Variable | Effect |
 |---|---|
 | `DEPTHCRAWL_DATASETS` | Directory scanned for `.edn` datasets (default `datasets`) |
-| `DEPTHCRAWL_VIEW=character` | Open in Characters mode instead of Depthcrawl |
+| `DEPTHCRAWL_VIEW=delve` / `=conflict` | Open in that phase (default: Setup & Party) |
 | `KIT_WINDOW_W` / `KIT_WINDOW_H` | Initial window size in pixels |
 
 ## The screen
 
-Two modes, switched in the header: **Depthcrawl** and
-**Characters**. The header also holds the dataset switcher
-(autocomplete over `.edn` files found in the datasets directory,
-with Rescan), world selector, and light/dark toggle. Light mode is
-the default.
+Three chronological phase tabs in the header: **1 Setup &
+Party** (dataset switcher with Rescan, world/entrance, Seeking
+preset, seed, roster and character creation — all setup, out of
+the way once play starts) → **2 Delve** → **3 Conflict**. In
+Delve and Conflict a persistent utilities bar sits under the
+header: **Momentum (0–6)**, **Threat**, and the active PC's
+**2d20 skill roller**, one glance away in both phases. The loud
+primary button follows the state: **Entrance** alone before the
+delve, **Go deeper / Go around** mid-delve (Entrance demoted to a
+quiet reset), **Pin scene card / Run Conflict** on escalation.
 
 Every generated result is a card with three zones: header (table,
 title, roll math), a distinct **read-aloud** pane (safe to read to
@@ -68,7 +73,7 @@ read aloud).
 
 ## Depthcrawl loop
 
-Pick a world, set a Seeking preset, and delve.
+Pick a world and Seeking preset in **Setup & Party**, hit **Start Delve**, then **Entrance**.
 
 **Seeking / Progress.** Presets: Quick (3–4) target 3, Standard
 (5–6) target 5, Deep (7–8) target 7. Progress is shown as X/Y;
@@ -119,7 +124,7 @@ When Two Factions Engage fires (or you load an encounter manually),
 the builder holds two encounter slots. You can swap a slot (by
 index or re-roll), adjust squad size / traits / GM notes with the
 builder controls, and **Pin scene card** so the combined encounter
-stays visible in the header during the scene. Unpin when done.
+stays visible as a strip under the header during the scene (Unpin on the strip). **Run Conflict** jumps one click to phase 3.
 
 ## Macro pointcrawl
 
@@ -161,8 +166,11 @@ shifting table rows. Table text is placeholder; replace it in
 
 ## Characters
 
-**Characters** mode: party roster, creation, skill tests, pools,
-conflict, advancement. Save/load the roster as `party.edn`
+Roster and creation live in **Setup & Party**; skill tests and
+pools are in the persistent utilities bar (Delve + Conflict);
+conflict, determination and extended tests are phase **3
+Conflict**; advancement is on the Setup sheet. Save/load the
+roster as `party.edn`
 (EDN, read with `*read-eval*` off).
 
 ### Planned Creation

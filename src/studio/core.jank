@@ -37,7 +37,13 @@
     (atom {:dataset ds :dataset-file "dune.edn" :dataset-files []
            :session (when ds (engine/initial-state ds))
            :pivot-skill :understand
-           :view (if (getenv "DEPTHCRAWL_VIEW") :character :depthcrawl)
+           :view (let [v (when (getenv "DEPTHCRAWL_VIEW")
+                           (cpp/std.string
+                            (getenv "DEPTHCRAWL_VIEW")))]
+                   (cond (getenv "DEPTHCRAWL_DEMO") :delve
+                         (= "delve" v) :delve
+                         (= "conflict" v) :conflict
+                         :else :setup))
            :party (character/new-party)
            :roll-skill :battle :roll-drive :duty
            :roll-difficulty 1 :roll-focus? false :roll-comp-level 1
@@ -340,9 +346,15 @@
       (panes/draw-header! (:header view) emit! inner-w)
       (panes/draw-pinned-strip! (:pinned-scene view) emit!
                                 inner-w)
-      (if (= :character (:view @app-state))
-        (panes/draw-character! (:character view) emit! inner-w inner-h)
-        (panes/draw-depthcrawl! (:depthcrawl view) emit! inner-w inner-h))
+      (panes/draw-utilities-bar! (:utilities-bar view) emit!
+                                 inner-w)
+      (case (:view @app-state)
+        :setup (panes/draw-setup! (:setup view) emit!
+                                  inner-w inner-h)
+        :conflict (panes/draw-conflict-tab! (:character view)
+                                            emit! inner-w inner-h)
+        (panes/draw-depthcrawl! (:depthcrawl view) emit!
+                                inner-w inner-h))
       (end-root))))
 
 (defn -main [& args]

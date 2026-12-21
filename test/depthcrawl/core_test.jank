@@ -1586,8 +1586,22 @@
         party (party-event dataset (character/new-party)
                            {:type :party/randomize-agent})
         view (projections/project-all dataset session party
-                                      {:view :character})]
-    [(check "labels lookup maps"
+                                      {:view :delve})]
+    [(check "macro tabs chronological setup/delve/conflict"
+            [:setup :delve :conflict]
+            (mapv :id (:tabs (:header view))))
+     (check "utilities bar visible in delve, hidden setup"
+            [true false]
+            [(:visible? (:utilities-bar view))
+             (:visible? (:utilities-bar
+                         (projections/project-all
+                          dataset session party
+                          {:view :setup})))])
+     (check "pre-delve phase primary is entrance"
+            [:pre-delve :entrance]
+            [(:phase (:depthcrawl view))
+             (:primary-action (:depthcrawl view))])
+     (check "labels lookup maps"
             ["Party roster" "Dueling (Body Zones)"
              "No Determination remaining." "[Move]"]
             [(labels/label :party-roster)

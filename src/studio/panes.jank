@@ -695,6 +695,129 @@
              (draw-assets! slice emit!)
              (draw-advancement! slice emit!))))))))
 
+(defn draw-utilities-bar!
+  "Persistent tabletop utilities (Delve + Conflict): Momentum
+   0-6, Threat, active-PC 2d20 quick roller. One glance away,
+   never buried in a tab."
+  [slice emit! inner-w]
+  (when (:visible? slice)
+    (let [{:keys [btn combo]} (controls emit!)
+          r (:resource-bar slice) roller (:skill-roller slice)
+          ui (:ui slice) cdata (:options slice)
+          pool (fn [p d] (char-cmd {:type :pool/adjust :pool p
+                                    :delta d}))]
+      (components/pane!
+       "utilities" nil nil inner-w 58.0 false [0.93 0.95 0.93]
+       (fn []
+         (components/row!
+          #(components/ink!
+            (str "Momentum " (:momentum r) "/" (:momentum-cap r)
+                 "   Threat " (:threat r)
+                 (when (:active-name slice)
+                   (str "   Active PC: " (:active-name slice)))))
+          #(btn "Momentum -1" (pool :momentum -1))
+          #(btn "Momentum +1" (pool :momentum 1))
+          #(btn "Threat -1" (pool :threat -1))
+          #(btn "Threat +1" (pool :threat 1)))
+         (components/row!
+          #(combo "##util-skill" (:roll-skill ui) (:skills cdata)
+                  180.0 (fn [v] (ui-set :roll-skill v)))
+          #(combo "##util-drive" (:roll-drive ui) (:drives cdata)
+                  180.0 (fn [v] (ui-set :roll-drive v)))
+          #(components/muted!
+            (str "Diff " (:roll-difficulty ui)
+                 " target " (:target-number roller)))
+          #(btn "Diff -" (ui-upd :roll-difficulty :dec 0 nil))
+          #(btn "Diff +" (ui-upd :roll-difficulty :inc nil 5))
+          #(btn ">> Roll 2d20 <<"
+                (char-cmd {:type :char/skill-test
+                           :skill (:roll-skill ui)
+                           :drive (:roll-drive ui)
+                           :difficulty (:roll-difficulty ui)
+                           :comp-level (:roll-comp-level ui)
+                           :ally-id (:roll-ally-id ui)
+                           :modifiers (:modifiers roller)
+                           :impossible? (:roll-impossible? ui)
+                           :focus? (:roll-focus? ui)}))
+          #(when-let [lr (:last-roll-summary roller)]
+             (components/teal!
+              (str (pr-str (:dice lr)) " "
+                   (:successes lr) " successes "
+                   (if (:passed? lr) "PASSED" "failed"))))))))))
+
+(defn- draw-setup-controls! [slice emit!]
+  (let [{:keys [btn inp combo]} (controls emit!)
+        lbls (:labels slice) target (:target slice)]
+    (components/ink! "Session setup (out of the way once play starts)")
+    (components/muted! (labels/label :dataset-help))
+    (components/muted! (labels/label :dataset))
+    (combo "##dataset" (:dataset-file slice)
+           (mapv (fn [f] {:id f :label f}) (:dataset-files slice))
+           260.0 (fn [v] {:cmd :dataset/load :file v}))
+    (btn (labels/label :rescan) {:cmd :datasets/rescan})
+    (separator)
+    (text (:world lbls))
+    (combo "##world" (:world slice) (:worlds slice) 260.0
+           (fn [v] (eng-cmd {:type :select-world :world v})))
+    (text (labels/label :entry-point))
+    (doseq [ent (:entrances slice)]
+      (btn (labels/bracket (= (:id ent) (:active-entrance slice))
+                           (:label ent))
+           (eng-cmd {:type :select-world :world (:world slice)
+                     :entrance-id (:id ent)})))
+    (separator)
+    (text (labels/label :seeking))
+    (combo "##seeking" (get-in slice [:seeking :preset])
+           (:seeking-presets slice) 260.0
+           (fn [v] (eng-cmd {:type :seeking/select-preset
+                             :preset v})))
+    (text (str (:progress lbls) " " (:progress slice) "/" target))
+    (separator)
+    (text (labels/label :seed))
+    (inp "##seed" (:seed-text slice) 160.0
+         (fn [v] {:cmd :ui/seed :value v}))
+    (separator)
+    (components/primary-btn! "Start Delve" 300.0 emit!
+                             {:cmd :view :view :delve})))
+
+(defn draw-setup!
+  "Phase 1: dataset/world/seeking + roster/character creation."
+  [slice emit! inner-w inner-h]
+  (let [rail-w 340.0 right-w (- inner-w rail-w 8.0)
+        dc (:depthcrawl slice) ch (:character slice)]
+    (components/pane! "setup-rail" 8.0 68.0 rail-w
+                      (- inner-h 60.0) true components/rail-bg
+                      (fn []
+                        (draw-setup-controls! dc emit!)
+                        (separator)
+                        (draw-roster! ch emit!)))
+    (components/pane!
+     "setup-sheet" (+ 16.0 rail-w) 68.0 right-w
+     (- inner-h 60.0) true components/white
+     (fn []
+       (if-not (:active ch)
+         (text (labels/label :create-first))
+         (do (components/ink! "Character creation & sheet")
+             (draw-identity! ch emit!)
+             (draw-focuses-talents! ch emit!)
+             (draw-drives! ch emit!)
+             (draw-assets! ch emit!)
+             (draw-advancement! ch emit!)))))))
+
+(defn draw-conflict-tab!
+  "Phase 3: conflict, determination, extended tests. The
+   roller/pools live in the persistent utilities bar above."
+  [slice emit! inner-w inner-h]
+  (components/pane!
+   "conflict-tab" 8.0 68.0 (- inner-w 8.0) (- inner-h 60.0)
+   true components/white
+   (fn []
+     (if-not (:active slice)
+       (text "Create a character in Setup & Party first.")
+       (do (draw-conflict! slice emit!)
+           (draw-determination! slice emit!)
+           (draw-extended! slice emit!))))))
+
 (defn draw-header! [slice emit! inner-w]
   (let [{:keys [btn]} (controls emit!)]
     (components/pane!
@@ -816,18 +939,11 @@
         (draw-dag-node! n expanded? emit!)))))
 
 (defn- draw-rail! [slice emit!]
-  (let [{:keys [btn inp combo]} (controls emit!)
-        lbls (:labels slice) target (:target slice)]
-    (text (:world lbls))
-    (combo "##world" (:world slice) (:worlds slice) 260.0
-           (fn [v] (eng-cmd {:type :select-world :world v})))
-    (separator)
-    (components/muted! (labels/label :dataset-help))
-    (components/muted! (labels/label :dataset))
-    (combo "##dataset" (:dataset-file slice)
-           (mapv (fn [f] {:id f :label f}) (:dataset-files slice))
-           260.0 (fn [v] {:cmd :dataset/load :file v}))
-    (btn (labels/label :rescan) {:cmd :datasets/rescan})
+  (let [{:keys [btn]} (controls emit!)
+        lbls (:labels slice) target (:target slice)
+        phase (:phase slice) pre? (= :pre-delve phase)]
+    (components/muted!
+     (str (:world-label slice) " - setup lives in Setup & Party"))
     (separator)
     (text (labels/label :mode))
     (components/row!
@@ -843,11 +959,6 @@
                         (if (= :macro (:mode slice))
                           :macro-help :delve-help)))
     (separator)
-    (text (labels/label :seeking))
-    (combo "##seeking" (get-in slice [:seeking :preset])
-           (:seeking-presets slice) 260.0
-           (fn [v] (eng-cmd {:type :seeking/select-preset
-                             :preset v})))
     (text (str (:progress lbls) " " (:progress slice) "/" target
                (when (:seeking-reached? slice) "  REACHED")))
     (progress-bar (:progress-fraction slice)
@@ -858,27 +969,38 @@
      #(btn "-1"
            (eng-cmd {:type :seeking/adjust-progress :delta -1})))
     (separator)
-    (text (labels/label :seed))
-    (inp "##seed" (:seed-text slice) 160.0
-         (fn [v] {:cmd :ui/seed :value v}))
-    (separator)
     (text (labels/label :actions))
-    (components/row!
-     #(btn "Entrance" {:cmd :action :action :entrance})
-     #(btn "Go deeper" {:cmd :action :action :go-deeper})
-     #(btn "Go around" {:cmd :action :action :go-around}))
-    (components/row!
-     #(btn "Stay" {:cmd :action :action :stay})
-     #(btn "Getting Lost" {:cmd :action :action :getting-lost})
-     #(btn "Reset" (eng-cmd {:type :reset})))
+    (if pre?
+      ;; sole oversized primary; everything else disabled
+      (do (components/primary-btn! "ENTRANCE - start the delve"
+                                   320.0 emit!
+                                   {:cmd :action :action :entrance})
+          (components/muted!
+           "Entrance rolls the first location, detail and event.")
+          (btn "Go deeper" false {:cmd :action :action :go-deeper})
+          (btn "Go around" false {:cmd :action :action :go-around})
+          (btn "Stay" false {:cmd :action :action :stay})
+          (btn "Getting Lost" false
+               {:cmd :action :action :getting-lost}))
+      ;; mid-delve / escalation: advance is primary, Entrance is
+      ;; a quiet reset (confirm guard when Progress > 0)
+      (do (components/row!
+           #(components/primary-btn! "Go deeper" 150.0 emit!
+                                     {:cmd :action
+                                      :action :go-deeper})
+           #(components/primary-btn! "Go around" 150.0 emit!
+                                     {:cmd :action
+                                      :action :go-around}))
+          (components/row!
+           #(btn "Stay" {:cmd :action :action :stay})
+           #(btn "Getting Lost"
+                 {:cmd :action :action :getting-lost}))
+          (components/muted! "Reset:")
+          (components/row!
+           #(btn "Entrance (reset)"
+                 {:cmd :action :action :entrance})
+           #(btn "Reset" (eng-cmd {:type :reset})))))
     (draw-abstract! slice emit!)
-    (separator)
-    (text (labels/label :entry-point))
-    (doseq [ent (:entrances slice)]
-      (btn (labels/bracket (= (:id ent) (:active-entrance slice))
-                           (:label ent))
-           (eng-cmd {:type :select-world :world (:world slice)
-                     :entrance-id (:id ent)})))
     (when (:pending-confirm slice)
       (separator)
       (components/amber!
@@ -931,8 +1053,11 @@
   (let [{:keys [btn]} (controls emit!)]
     (when-let [b (:encounter-builder slice)]
       (components/ink! (str "ENCOUNTER BUILDER: " (:title b)))
-      (btn ">> PIN SCENE CARD <<"
-           (eng-cmd {:type :builder/pin}))
+      (components/row!
+       #(components/primary-btn! "PIN SCENE CARD" 220.0 emit!
+                                 (eng-cmd {:type :builder/pin}))
+       #(components/primary-btn! "RUN CONFLICT" 220.0 emit!
+                                 {:cmd :view :view :conflict}))
       (doseq [[idx slot] (map-indexed vector (:slots b))]
         (draw-encounter-slot!
          (assoc slot :slot-idx idx
@@ -1019,6 +1144,10 @@
             (components/card! "events" (:event node) right-w)
             (when (:encounter-triggered? turn)
               (components/amber! "Encounter triggered")
+              (let [{:keys [btn]} (controls emit!)]
+                (components/primary-btn!
+                 "RUN CONFLICT" 260.0 emit!
+                 {:cmd :view :view :conflict}))
               (components/card! "encounters" (:encounter turn)
                                 right-w)))))))
 

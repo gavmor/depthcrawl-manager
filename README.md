@@ -99,7 +99,7 @@ Pivots may reroll once or accept a rival sub-network
 
 ## Character creation (ADR-001)
 
-Same binary, **Characters** mode beside Depthcrawl. Stratified
+Same binary, three chronological phases: **Setup & Party → Delve → Conflict**, with Momentum/Threat + 2d20 roller persistent across Delve/Conflict. Stratified
 pure core: `kernel.jank` (accumulating field-keyed errors,
 LCG `draw-d20`) under `character.jank` (lifecycle
 `:draft -> :play-ready`, `:draft -> :in-play -> :complete`,

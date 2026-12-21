@@ -71,6 +71,13 @@
                     (boolean active?))
     (emit! cmd)))
 
+(defn primary-btn!
+  "Oversized sole-primary affordance: full-width button with
+   markers; the one loud next action for the current phase."
+  [label width emit! cmd]
+  (when (button-width (str ">> " label " <<") width)
+    (emit! cmd)))
+
 (defn toggle-btn!
   "Sub-mode/current-item button with selectable fill when active."
   [label active? emit! cmd]
