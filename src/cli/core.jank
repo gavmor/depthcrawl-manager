@@ -167,7 +167,8 @@
     ;; Character creation (ADR-001): planned finalize, in-play
     ;; lock + auto-complete, advancement gate, skill roller,
     ;; party EDN roundtrip. No Momentum/Threat pools.
-    (let [ev (fn [p e] (character/party-step ds p e))
+    (let [ds (loader/load-dataset "datasets/dune.edn")
+          ev (fn [p e] (character/party-step ds p e))
           active (fn [p] (get (:characters p) (:active-id p)))
           planned (-> (ev (character/new-party)
                           {:type :party/new :mode :planned})
