@@ -206,6 +206,59 @@
           :asset-zones (:asset-zones c)
           :keep-initiative-cost (:keep-initiative-cost c)
           :can-keep-initiative? (boolean (:can-keep-initiative? c))
+          :last-kept-side (:last-kept-side c)
+          :next-action-diff-mod (or (:next-action-diff-mod c) 0)
+          :active-actor (:active-actor c)
+          :last-attack (:last-attack c)
+          :combatants
+          (mapv (fn [[id combatant]]
+                  (let [track (get (:defeat-tracks c) id)
+                        requirement
+                        (conflict/defeat-requirement c combatant)
+                        resist-cost
+                        (inc (or (:pending-defeat-quality combatant)
+                                 (get-in c [:last-attack :quality])
+                                 0))]
+                    {:id id
+                     :side (:side combatant)
+                     :tier (:tier combatant)
+                     :skill (:skill combatant)
+                     :zone (:zone combatant)
+                     :status (:status combatant)
+                     :resisted-defeat?
+                     (boolean (:resisted-defeat? combatant))
+                     :complications (or (:complications combatant) 0)
+                     :lasting-traits (:lasting-traits combatant)
+                     :defeat-progress (or (:progress track) 0)
+                     :defeat-requirement requirement
+                     :effective-defense-bonus
+                     (count (conflict/defensive-assets
+                             c (:zone combatant)))
+                     :resist-defeat-cost resist-cost
+                     :can-resist-defeat?
+                     (boolean
+                      (and (= :pending-defeat (:status combatant))
+                           (contains? #{:pc :notable :major}
+                                      (:tier combatant))
+                           (not (:resisted-defeat? combatant))))}))
+                (sort-by first (:combatants c)))
+          :target-defeat-tracks
+          (mapv (fn [[id track]]
+                  {:id id
+                   :progress (:progress track)
+                   :requirement
+                   (conflict/defeat-requirement
+                    c (get (:combatants c) id))})
+                (sort-by first (:defeat-tracks c)))
+          :assets
+          (mapv (fn [[id asset]]
+                  {:id id
+                   :owner (:owner asset)
+                   :quality (or (:quality asset) 0)
+                   :defensive? (boolean (:defensive? asset))
+                   :wielded? (boolean (:wielded? asset))
+                   :zone (get (:asset-zones c) id)})
+                (sort-by first (:assets c)))
           :extra-action-granted? (boolean (:extra-action-granted? c))
           :pending-opposing-shift? (boolean (:pending-opposing-shift? c))
           :pending-enemy-shift? (boolean (:pending-enemy-shift? c))
@@ -413,11 +466,29 @@
 
 (defn invariants-hold?
   "Momentum 0..6, Threat >= 0, every character's drive ratings a
-   permutation of 8 7 6 5 4 (when fully assigned)."
+   permutation of 8 7 6 5 4 (when fully assigned). Conflict
+   (3.3): a Minor never enters :pending-defeat, pending defeat
+   implies resist-eligible and not yet resisted, defeat track
+   progress never negative."
   [party]
-  (let [{:keys [momentum threat]} (:pools party)]
+  (let [{:keys [momentum threat]} (:pools party)
+        conflict (:conflict party)]
     (and (<= 0 (or momentum 0) 6)
          (<= 0 (or threat 0))
+         (every? (fn [[_ combatant]]
+                   (and (not (and (= :minor (:tier combatant))
+                                  (= :pending-defeat
+                                     (:status combatant))))
+                        (or (not= :pending-defeat
+                                  (:status combatant))
+                            (and (contains? #{:pc :notable :major}
+                                            (:tier combatant))
+                                 (not (:resisted-defeat?
+                                       combatant))))))
+                 (:combatants conflict))
+         (every? (fn [[_ track]]
+                   (<= 0 (or (:progress track) 0)))
+                 (:defeat-tracks conflict))
          (every? (fn [ch]
                    (let [ratings (mapv :rating (vals (:drives ch)))]
                      (or (some nil? ratings)

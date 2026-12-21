@@ -12,6 +12,51 @@
 (def ^:private dice {:loc [10 12] :det [5 5] :evt [10 12]
                      :enc-check 20 :enc [20 20]})
 
+
+;; Section 3.3 fixture: hero (Battle 6 + Duty 8 = target 14)
+;; with a Quality 1 blade; Minor + Notable foes (Skill 6) in
+;; :mid behind a defensive asset. Defensive Quality 0 here so
+;; the Gherkin numbers hold exactly (3 points toward 6);
+;; Quality adding to the requirement is unit-tested.
+(defn- conflict-fixture [momentum]
+  (let [party (-> (character/new-party)
+                  (assoc :characters
+                         {:hero {:id :hero
+                                 :skills {:battle 6}
+                                 :drives {:duty {:rating 8
+                                                 :status :active}}
+                                 :focuses []}}
+                         :order [:hero] :active-id :hero
+                         :pools {:momentum momentum :threat 0}))
+        started (conflict/start-conflict
+                 party
+                 {:type :skirmish
+                  :zones {:guard #{:mid} :mid #{:guard :core}
+                          :core #{:mid}}
+                  :asset-zones {:blade :guard :shield :mid
+                                :cover :mid}
+                  :assets {:blade {:owner :hero :quality 1
+                                   :wielded? true}
+                           :shield {:owner :notable-foe :quality 0
+                                    :defensive? true
+                                    :wielded? true}
+                           :cover {:owner :notable-foe :quality 0
+                                   :defensive? false}}
+                  :combatants
+                  {:hero {:side :pc :tier :pc :skill 6
+                          :zone :guard}
+                   :minor-foe {:side :enemy :tier :minor
+                               :skill 6 :zone :mid}
+                   :notable-foe {:side :enemy :tier :notable
+                                 :skill 6 :zone :mid}}})]
+    (second started)))
+
+(def ^:private attack-spec
+  {:attacker-id :hero :asset-id :blade
+   :defense-dice [15 16]
+   :test-spec {:char-id :hero :skill :battle :drive :duty
+               :dice [2 3]}})
+
 (def catalog
   [{:name "scenario: entrance depth 0"
     :context :depthcrawl
@@ -56,7 +101,90 @@
     :context :conflict
     :init (fn [_] (character/new-party))
     :cmds [{:type :conflict/bogus}]
-    :expect (fn [r] (= :invalid (first r)))}])
+    :expect (fn [r] (= :invalid (first r)))}
+   {:name "scenario: 3.3 attack minor vs notable"
+    :context :conflict
+    :init (fn [_] (conflict-fixture 4))
+    :cmds [{:type :conflict/attack
+            :spec (assoc attack-spec :target-id :minor-foe)}
+           {:type :conflict/attack
+            :spec (assoc attack-spec :target-id :notable-foe)}]
+    :expect (fn [s]
+              (and (= :defeated
+                      (get-in s [:conflict :combatants
+                                 :minor-foe :status]))
+                   (= 3 (get-in s [:conflict :defeat-tracks
+                                   :notable-foe :progress]))
+                   (= 6 (get-in s [:conflict :defeat-tracks
+                                   :notable-foe :requirement]))
+                   ;; +1 Difficulty from the defensive asset
+                   (= 1 (get-in s [:conflict :last-attack
+                                   :difficulty]))))}
+   {:name "scenario: 3.3 target asset wielded vs unwielded"
+    :context :conflict
+    :init (fn [_] (conflict-fixture 4))
+    :cmds [{:type :conflict/target-asset
+            :spec {:attacker-id :hero :target-asset-id :cover
+                   :test-spec {:char-id :hero :skill :battle
+                               :drive :duty :dice [2 3]}}}
+           {:type :conflict/target-asset
+            :spec {:attacker-id :hero :target-asset-id :shield
+                   :defense-dice [15 16]
+                   :test-spec {:char-id :hero :skill :battle
+                               :drive :duty :dice [2 3]}}}]
+    :expect (fn [s]
+              (and (not (contains? (get-in s [:conflict :assets])
+                                   :cover))
+                   (not (contains? (get-in s [:conflict :assets])
+                                   :shield))
+                   (not (contains?
+                         (get-in s [:conflict :asset-zones])
+                         :shield))))}
+   {:name "scenario: 3.3 keep initiative lock"
+    :context :conflict
+    :init (fn [_] (conflict-fixture 4))
+    :cmds [{:type :conflict/attack
+            :spec (assoc attack-spec :target-id :minor-foe)}
+           {:type :conflict/keep-initiative
+            :spec {:side :pc :mode :extra-action}}]
+    :expect (fn [s]
+              (and (= :pc (get-in s [:conflict :last-kept-side]))
+                   (= 1 (get-in s [:conflict
+                                   :next-action-diff-mod]))
+                   (false? (get-in s [:conflict
+                                      :can-keep-initiative?]))
+                   ;; second Keep before enemy acts is invalid
+                   (= :conflict/keep-initiative-locked
+                      (:code (second
+                              (conflict/keep-initiative
+                               s {:side :pc
+                                  :mode :extra-action}))))
+                   ;; enemy acting clears the lock
+                   (nil? (get-in (second
+                                  (conflict/end-turn
+                                   s {:side :enemy}))
+                                 [:conflict :last-kept-side]))))}
+   {:name "scenario: 3.3 resist and lasting defeat"
+    :context :conflict
+    :init (fn [_] (conflict-fixture 6))
+    :cmds [{:type :conflict/attack
+            :spec (assoc attack-spec :target-id :notable-foe
+                         :bonus-momentum? true)}
+           {:type :conflict/attack
+            :spec (assoc attack-spec :target-id :notable-foe)}
+           {:type :conflict/resist-defeat
+            :spec {:target-id :notable-foe
+                   :payment-type :momentum}}]
+    :expect (fn [s]
+              (let [foe (get-in s [:conflict :combatants
+                                   :notable-foe])]
+                (and (= :active (:status foe))
+                     (true? (:resisted-defeat? foe))
+                     (= 1 (:complications foe))
+                     ;; 6 cap-blocked bank, -2 bonus point,
+                     ;; +1 banked surplus, -2 resist (1+Quality 1)
+                     (= 3 (get-in s [:pools :momentum])))))}
+])
 
 (defn- step-for [context]
   (case context

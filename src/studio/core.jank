@@ -159,6 +159,15 @@
                                        (second (:loc d))]))
       event)))
 
+
+(defn- conflict-test-spec [app party]
+  {:char-id (:active-id party)
+   :skill (:roll-skill app)
+   :drive (:roll-drive app)
+   :focus? (:roll-focus? app)
+   :comp-level (:roll-comp-level app)
+   :modifiers (:modifiers (projections/skill-roller party app))})
+
 (defn- emit! [cmd]
   (case (:cmd cmd)
     :engine (dispatch! (fill-dice (:event cmd)))
@@ -193,8 +202,45 @@
                              (:modifiers
                               (projections/skill-roller party app))}})
                :asset-moved)
+        :attack (let [d (roll-dice!)]
+                  (party-result!
+                   (conflict/attack
+                    (:dataset app) party
+                    {:attacker-id :hero
+                     :target-id (:target-id cmd)
+                     :asset-id :asset-1
+                     :bonus-momentum? (:bonus-momentum? cmd)
+                     :defense-dice (:enc d)
+                     :test-spec (conflict-test-spec app party)})
+                   :attack-resolved))
+        :target-asset (let [d (roll-dice!)]
+                        (party-result!
+                         (conflict/target-asset
+                          (:dataset app) party
+                          {:attacker-id :hero
+                           :target-asset-id (:target-asset-id cmd)
+                           :defense-dice (:enc d)
+                           :test-spec (conflict-test-spec
+                                       app party)})
+                         :asset-targeted))
+        :resist-defeat (party-result!
+                        (conflict/resist-defeat
+                         party {:target-id (:target-id cmd)
+                                :payment-type (:payment-type cmd)})
+                        :defeat-resisted)
+        :lasting-defeat (party-result!
+                         (conflict/inflict-lasting-defeat
+                          party {:victor-id :hero
+                                 :target-id (:target-id cmd)
+                                 :trait "Lasting defeat"})
+                         :lasting-defeat)
+        :end-turn (party-result!
+                   (conflict/end-turn party {:side (:side cmd)})
+                   :turn-ended)
         :keep-initiative (party-result!
-                          (conflict/keep-initiative party)
+                          (conflict/keep-initiative
+                           party {:side :pc :mode (:mode cmd)
+                                  :ally-id (:active-id party)})
                           :kept-initiative)
         :end (party-result! (conflict/end-conflict party)
                             :conflict-ended)
@@ -205,7 +251,22 @@
                                 :mid #{:guard :core}
                                 :core #{:mid}}
                         :asset-zones {:asset-1 :guard
-                                      :opposing-asset :mid}})
+                                      :opposing-asset :mid}
+                        :assets {:asset-1 {:owner :hero
+                                           :quality 1
+                                           :wielded? true}
+                                 :opposing-asset
+                                 {:owner :notable-foe :quality 1
+                                  :defensive? true
+                                  :wielded? true}}
+                        :combatants
+                        {:hero {:side :pc :tier :pc :skill 6
+                                :zone :guard}
+                         :minor-foe {:side :enemy :tier :minor
+                                     :skill 6 :zone :mid}
+                         :notable-foe {:side :enemy
+                                       :tier :notable
+                                       :skill 6 :zone :mid}}})
                 :conflict-started)))
     :ui/set (swap! app-state
                    (fn [app]

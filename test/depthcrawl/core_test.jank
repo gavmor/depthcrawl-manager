@@ -780,6 +780,171 @@
               [(first kept) (get-in (second kept) [:pools :momentum])
                (get-in (second kept) [:conflict :can-keep-initiative?])
                (get-in (second kept) [:conflict :keep-initiative-cost])]))
+     ;; --- section 3.3 attack sequence ---
+     (check "3.3 defensive quality adds defeat requirement"
+            [7 3 :active]
+            (let [party (-> (character/new-party)
+                            (assoc :characters
+                                   {:hero {:id :hero
+                                           :skills {:battle 6}
+                                           :drives {:duty {:rating 8
+                                                           :status :active}}
+                                           :focuses []}}
+                                   :order [:hero] :active-id :hero
+                                   :pools {:momentum 4 :threat 0}))
+                  started (second
+                           (conflict/start-conflict
+                            party
+                            {:type :skirmish
+                             :zones {:guard #{:mid}
+                                     :mid #{:guard :core}
+                                     :core #{:mid}}
+                             :asset-zones {:blade :guard
+                                           :shield :mid}
+                             :assets {:blade {:owner :hero
+                                              :quality 1
+                                              :wielded? true}
+                                      :shield {:owner :foe
+                                               :quality 1
+                                               :defensive? true
+                                               :wielded? true}}
+                             :combatants
+                             {:hero {:side :pc :tier :pc
+                                     :skill 6 :zone :guard}
+                              :foe {:side :enemy :tier :notable
+                                    :skill 6 :zone :mid}}}))
+                  hit (second
+                       (conflict/attack
+                        dataset started
+                        {:attacker-id :hero :target-id :foe
+                         :asset-id :blade :defense-dice [15 16]
+                         :test-spec {:char-id :hero
+                                     :skill :battle :drive :duty
+                                     :dice [2 3]}}))]
+              [(get-in started [:conflict :defeat-tracks
+                                :foe :requirement])
+               (get-in hit [:conflict :defeat-tracks
+                            :foe :progress])
+               (get-in hit [:conflict :combatants
+                            :foe :status])]))
+     (check "3.3 tie does not win, failure cannot keep"
+            [:active false]
+            (let [party (-> (character/new-party)
+                            (assoc :characters
+                                   {:hero {:id :hero
+                                           :skills {:battle 6}
+                                           :drives {:duty {:rating 8
+                                                           :status :active}}
+                                           :focuses []}}
+                                   :order [:hero] :active-id :hero
+                                   :pools {:momentum 4 :threat 0}))
+                  started (second
+                           (conflict/start-conflict
+                            party
+                            {:type :skirmish
+                             :zones {:guard #{:mid}
+                                     :mid #{:guard :core}
+                                     :core #{:mid}}
+                             :asset-zones {:blade :guard}
+                             :assets {:blade {:owner :hero
+                                              :quality 1}}
+                             :combatants
+                             {:hero {:side :pc :tier :pc
+                                     :skill 6 :zone :guard}
+                              :foe {:side :enemy :tier :minor
+                                    :skill 6 :zone :mid}}}))
+                  ;; defender 2 successes (target 11, dice 2/3),
+                  ;; attacker 2 successes: tie, no win
+                  tied (second
+                        (conflict/attack
+                         dataset started
+                         {:attacker-id :hero :target-id :foe
+                          :asset-id :blade :defense-dice [2 3]
+                          :test-spec {:char-id :hero
+                                      :skill :battle :drive :duty
+                                      :dice [2 3]}}))]
+              [(get-in tied [:conflict :combatants :foe :status])
+               (get-in tied [:conflict :can-keep-initiative?])]))
+     (check "3.3 resist once via threat, then lasting defeat"
+            [:active 2 :conflict/already-resisted
+             :defeated ["Captured"] 4]
+            (let [party (-> (character/new-party)
+                            (assoc :characters
+                                   {:hero {:id :hero
+                                           :skills {:battle 6}
+                                           :drives {:duty {:rating 8
+                                                           :status :active}}
+                                           :focuses []}}
+                                   :order [:hero] :active-id :hero
+                                   :pools {:momentum 6 :threat 0}))
+                  started (second
+                           (conflict/start-conflict
+                            party
+                            {:type :skirmish
+                             :zones {:guard #{:mid}
+                                     :mid #{:guard :core}
+                                     :core #{:mid}}
+                             :asset-zones {:blade :guard}
+                             :assets {:blade {:owner :hero
+                                              :quality 1}}
+                             :combatants
+                             {:hero {:side :pc :tier :pc
+                                     :skill 6 :zone :guard}
+                              :foe {:side :enemy :tier :notable
+                                    :skill 6 :zone :mid}}}))
+                  spec {:attacker-id :hero :target-id :foe
+                        :asset-id :blade :defense-dice [15 16]
+                        :test-spec {:char-id :hero
+                                    :skill :battle :drive :duty
+                                    :dice [2 3]}}
+                  hit1 (second (conflict/attack dataset started
+                                                spec))
+                  hit2 (second (conflict/attack dataset hit1
+                                                spec))
+                  resisted (second
+                            (conflict/resist-defeat
+                             hit2 {:target-id :foe
+                                   :payment-type :threat}))
+                  hit3 (second (conflict/attack dataset resisted
+                                                spec))
+                  again (conflict/resist-defeat
+                         hit3 {:target-id :foe
+                               :payment-type :threat})
+                  lasting (second
+                           (conflict/inflict-lasting-defeat
+                            hit3 {:victor-id :hero :target-id :foe
+                                  :trait "Captured"}))]
+              [(get-in resisted [:conflict :combatants
+                                 :foe :status])
+               (get-in resisted [:pools :threat])
+               (:code (second again))
+               (get-in hit3 [:conflict :combatants :foe :status])
+               (get-in lasting [:conflict :combatants
+                                :foe :lasting-traits])
+               ;; 6, surplus banks capped at 6 en route, -2 lasting
+               (get-in lasting [:pools :momentum])]))
+     (check "3.3 enemy keep adds threat, pass to ally"
+            [2 :enemy :foe2 0]
+            (let [started (second
+                           (conflict/start-conflict
+                            (character/new-party)
+                            {:type :intrigue
+                             :zones {:a #{:b} :b #{:a}}
+                             :asset-zones {}
+                             :combatants
+                             {:foe {:side :enemy :tier :notable
+                                    :skill 6 :zone :b}
+                              :foe2 {:side :enemy :tier :minor
+                                     :skill 4 :zone :b}}}))
+                  kept (second
+                        (conflict/keep-initiative
+                         started {:side :enemy
+                                  :mode :pass-to-ally
+                                  :ally-id :foe2}))]
+              [(get-in kept [:pools :threat])
+               (get-in kept [:conflict :last-kept-side])
+               (get-in kept [:conflict :active-actor])
+               (get-in kept [:conflict :next-action-diff-mod])]))
      (check "adr005 shortest path" [[:mid :core] [] nil]
             [(conflict/shortest-path zones :guard :core)
              (conflict/shortest-path zones :guard :guard)

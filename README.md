@@ -19,7 +19,7 @@ src/depthcrawl/kernel.jank    accumulating validation + LCG d20
                                   + result-bind + graph primitives (ADR-005)
 src/depthcrawl/character.jank     facade/router over character/{creation,resolution,
                                   pools,drives} (ADR-001/002/003/006)
-src/depthcrawl/conflict.jank      conflict zones + asset movement (ADR-004/005)
+src/depthcrawl/conflict.jank      conflict zones, movement, attack sequence (ADR-004/005, 3.3)
 src/depthcrawl/gen.jank           State[RNG,A] generator combinators
 src/depthcrawl/loader.jank       EDN dataset loader (read-eval off)
 src/depthcrawl/scenarios.jank     single-source scenario catalog (tests + CLI checks)
@@ -197,6 +197,19 @@ Boldly unlocks shifting an opposing asset 1 zone. Failure keeps
 the asset in place, forfeits Keep the Initiative, and leaves an
 enemy shift pending; `shift-asset-one-zone` validates adjacency
 and clears the pending flag.
+
+Attack sequence (section 3.3): opposed Contest attacks where each
+defensive asset in the target zone adds +1 Difficulty and its
+Quality adds to the target's defeat-track requirement (Skill +
+defensive Quality). Minor NPCs are defeated immediately;
+Notable/Major/PC targets take 2 + attacking Asset Quality points
+(+1 for 2 Momentum). Assets can be targeted directly (Difficulty 2
+unwielded, Contest wielded) and removed on success. Keep the
+Initiative (2 Momentum, or 2 Threat for enemies) grants an extra
+action at +1 Difficulty or passes to an ally, never twice before
+the opposing side acts. Resist Defeat once per scene costs
+1 + attacking Quality (Momentum or Threat) plus a Complication;
+Lasting Defeat costs 2 Momentum and adds a lasting Trait.
 
 **Supersession (ADR-005 over ADR-004/003 where they conflict):**
 conflict state and movement live in `src/depthcrawl/conflict.jank`,

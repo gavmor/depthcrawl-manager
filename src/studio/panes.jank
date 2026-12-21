@@ -502,10 +502,80 @@
                                   {:cmd :conflict :op :move
                                    :path (:path option)})))
                     (:move-options conf)))
+        (doseq [combatant (:combatants conf)]
+          (text (str (name (:id combatant)) " ["
+                     (name (:tier combatant)) "/"
+                     (name (:side combatant)) "] "
+                     (name (:status combatant))
+                     " defeat " (:defeat-progress combatant)
+                     "/" (:defeat-requirement combatant)
+                     (when (pos? (:effective-defense-bonus
+                                  combatant))
+                       (str " (+" (:effective-defense-bonus
+                                   combatant)
+                            " defensive)"))
+                     (when (:resisted-defeat? combatant)
+                       " resisted")
+                     (when (seq (:lasting-traits combatant))
+                       (str " lasting: "
+                            (apply str
+                                   (interpose
+                                    ", "
+                                    (:lasting-traits
+                                     combatant)))))))
+          (when (= :enemy (:side combatant))
+            (components/row!
+             #(btn (str "Attack " (name (:id combatant)))
+                   (= :active (:status combatant))
+                   {:cmd :conflict :op :attack
+                    :target-id (:id combatant)})
+             #(btn (str "Attack +1 pt (2 Momentum) "
+                        (name (:id combatant)))
+                   (= :active (:status combatant))
+                   {:cmd :conflict :op :attack
+                    :target-id (:id combatant)
+                    :bonus-momentum? true})
+             #(btn (str "Resist Defeat ("
+                        (:resist-defeat-cost combatant)
+                        " Momentum)")
+                   (:can-resist-defeat? combatant)
+                   {:cmd :conflict :op :resist-defeat
+                    :target-id (:id combatant)
+                    :payment-type :momentum})
+             #(btn (str "Lasting Defeat "
+                        (name (:id combatant)) " (2 Momentum)")
+                   (= :defeated (:status combatant))
+                   {:cmd :conflict :op :lasting-defeat
+                    :target-id (:id combatant)}))))
+        (doseq [asset (:assets conf)]
+          (when (:defensive? asset)
+            (btn (str "Target asset " (name (:id asset))
+                      (if (:wielded? asset)
+                        " (wielded: Contest)"
+                        " (Difficulty 2)"))
+                 {:cmd :conflict :op :target-asset
+                  :target-asset-id (:id asset)})))
+        (when (:last-attack conf)
+          (text (str "Last attack: "
+                     (name (:target-id (:last-attack conf)))
+                     (if (:won? (:last-attack conf))
+                       (str " hit for "
+                            (:points (:last-attack conf))
+                            " pts")
+                       " missed")
+                     " (Difficulty "
+                     (:difficulty (:last-attack conf)) ")")))
         (components/row!
-         #(btn "Keep the Initiative"
+         #(btn "Keep the Initiative (extra action +1 Diff)"
                (:can-keep-initiative? conf)
-               {:cmd :conflict :op :keep-initiative})
+               {:cmd :conflict :op :keep-initiative
+                :mode :extra-action})
+         #(btn "Keep the Initiative (pass to ally)"
+               (:can-keep-initiative? conf)
+               {:cmd :conflict :op :keep-initiative
+                :mode :pass-to-ally})
+         #(btn "Enemy acted (clear initiative lock)"
+               {:cmd :conflict :op :end-turn :side :enemy})
          #(btn "End conflict" {:cmd :conflict :op :end})))
       (do
         (text "Start a conflict (demo zones guard-mid-core):")
