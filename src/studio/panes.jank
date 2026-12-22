@@ -522,26 +522,119 @@
                       :requirement
                       (:extended-requirement ui)})))))
 
-(defn- draw-conflict! [slice emit!]
+(defn- draw-conflict!
+  "High-frequency turn actions (attack / resist / lasting /
+   target asset / keep initiative) first and loud; position &
+   movement quiet below; roster/sheet live in Setup, never
+   here. Pinned strip above stays muted reference."
+  [slice emit!]
   (let [{:keys [btn check]} (controls emit!)
         conf (:conflict slice)]
     (separator)
-    (text (labels/label :conflict))
+    (components/ink! (labels/label :conflict))
     (if conf
       (do
-        (text (str (:domain-label conf) " - " (:zone-kind conf)
-                   "   Keep Initiative cost "
-                   (:keep-initiative-cost conf)
-                   (when-not (:can-keep-initiative? conf)
-                     " (cannot keep)")
-                   (when (:extra-action-granted? conf)
-                     "   EXTRA ACTION GRANTED")))
+        (components/muted!
+         (str (:domain-label conf) " - " (:zone-kind conf)
+              "   Keep Initiative cost "
+              (:keep-initiative-cost conf)
+              (when-not (:can-keep-initiative? conf)
+                " (cannot keep)")
+              (when (:extra-action-granted? conf)
+                "   EXTRA ACTION GRANTED")))
+        (components/ink! "TURN ACTIONS")
+        (doseq [combatant (:combatants conf)]
+          (components/ink!
+           (str (or (:label combatant)
+                    (name (:id combatant)))
+                (when (seq (:squad-size combatant))
+                  (str " [" (:squad-size combatant) "]"))
+                (when (seq (:traits combatant))
+                  (str " (" (:traits combatant) ")"))
+                " [" (name (:tier combatant)) "/"
+                (name (:side combatant)) "] "
+                (name (:status combatant))
+                " defeat " (:defeat-progress combatant)
+                "/" (:defeat-requirement combatant)
+                (when (pos? (:effective-defense-bonus
+                             combatant))
+                  (str " (+" (:effective-defense-bonus
+                              combatant)
+                       " defensive)"))
+                (when (:resisted-defeat? combatant)
+                  " resisted")
+                (when (seq (:lasting-traits combatant))
+                  (str " lasting: "
+                       (apply str
+                              (interpose
+                               ", "
+                               (:lasting-traits
+                                combatant)))))))
+          (when (= :enemy (:side combatant))
+            (components/row!
+             #(btn (str ">> Attack " (name (:id combatant))
+                        " <<")
+                   (= :active (:status combatant))
+                   {:cmd :conflict :op :attack
+                    :target-id (:id combatant)})
+             #(btn (str "Attack +1 pt (2 Momentum) "
+                        (name (:id combatant)))
+                   (= :active (:status combatant))
+                   {:cmd :conflict :op :attack
+                    :target-id (:id combatant)
+                    :bonus-momentum? true})
+             #(btn (str "Resist Defeat ("
+                        (:resist-defeat-cost combatant)
+                        " Momentum)")
+                   (:can-resist-defeat? combatant)
+                   {:cmd :conflict :op :resist-defeat
+                    :target-id (:id combatant)
+                    :payment-type :momentum})
+             #(btn (str "Lasting Defeat "
+                        (name (:id combatant))
+                        " (2 Momentum)")
+                   (= :defeated (:status combatant))
+                   {:cmd :conflict :op :lasting-defeat
+                    :target-id (:id combatant)}))))
+        (doseq [asset (:assets conf)]
+          (when (:defensive? asset)
+            (btn (str "Target asset " (name (:id asset))
+                      (if (:wielded? asset)
+                        " (wielded: Contest)"
+                        " (Difficulty 2)"))
+                 {:cmd :conflict :op :target-asset
+                  :target-asset-id (:id asset)})))
+        (when (:last-attack conf)
+          (components/teal!
+           (str "Last attack: "
+                (name (:target-id (:last-attack conf)))
+                (if (:won? (:last-attack conf))
+                  (str " hit for "
+                       (:points (:last-attack conf))
+                       " pts")
+                  " missed")
+                " (Difficulty "
+                (:difficulty (:last-attack conf)) ")")))
+        (components/row!
+         #(btn ">> Keep the Initiative (extra action +1 Diff) <<"
+               (:can-keep-initiative? conf)
+               {:cmd :conflict :op :keep-initiative
+                :mode :extra-action})
+         #(btn "Keep the Initiative (pass to ally)"
+               (:can-keep-initiative? conf)
+               {:cmd :conflict :op :keep-initiative
+                :mode :pass-to-ally})
+         #(btn "Enemy acted (clear initiative lock)"
+               {:cmd :conflict :op :end-turn :side :enemy}))
+        (separator)
+        (components/muted! "Position & movement")
         (doseq [card (:zone-cards conf)]
-          (text (str (name (:zone-id card)) ": "
-                     (apply str (interpose ", "
-                                           (map name
-                                                (:assets
-                                                 card)))))))
+          (components/muted!
+           (str (name (:zone-id card)) ": "
+                (apply str (interpose ", "
+                                      (map name
+                                           (:assets
+                                            card)))))))
         (when (:pending-shift-prompt conf)
           (components/amber! (:pending-shift-prompt conf)))
         (apply components/row!
@@ -562,7 +655,7 @@
                                    :to-zone zone
                                    :kind :enemy})))
                     (:enemy-shift-targets conf)))
-        (text "Approach:")
+        (components/muted! "Approach:")
         (components/row!
          #(btn (labels/bracket (= :subtly (:approach conf))
                                "Subtly")
@@ -581,87 +674,8 @@
                                   {:cmd :conflict :op :move
                                    :path (:path option)})))
                     (:move-options conf)))
-        (doseq [combatant (:combatants conf)]
-          (text (str (or (:label combatant)
-                         (name (:id combatant)))
-                     (when (seq (:squad-size combatant))
-                       (str " [" (:squad-size combatant) "]"))
-                     (when (seq (:traits combatant))
-                       (str " (" (:traits combatant) ")"))
-                     " ["
-                     (name (:tier combatant)) "/"
-                     (name (:side combatant)) "] "
-                     (name (:status combatant))
-                     " defeat " (:defeat-progress combatant)
-                     "/" (:defeat-requirement combatant)
-                     (when (pos? (:effective-defense-bonus
-                                  combatant))
-                       (str " (+" (:effective-defense-bonus
-                                   combatant)
-                            " defensive)"))
-                     (when (:resisted-defeat? combatant)
-                       " resisted")
-                     (when (seq (:lasting-traits combatant))
-                       (str " lasting: "
-                            (apply str
-                                   (interpose
-                                    ", "
-                                    (:lasting-traits
-                                     combatant)))))))
-          (when (= :enemy (:side combatant))
-            (components/row!
-             #(btn (str "Attack " (name (:id combatant)))
-                   (= :active (:status combatant))
-                   {:cmd :conflict :op :attack
-                    :target-id (:id combatant)})
-             #(btn (str "Attack +1 pt (2 Momentum) "
-                        (name (:id combatant)))
-                   (= :active (:status combatant))
-                   {:cmd :conflict :op :attack
-                    :target-id (:id combatant)
-                    :bonus-momentum? true})
-             #(btn (str "Resist Defeat ("
-                        (:resist-defeat-cost combatant)
-                        " Momentum)")
-                   (:can-resist-defeat? combatant)
-                   {:cmd :conflict :op :resist-defeat
-                    :target-id (:id combatant)
-                    :payment-type :momentum})
-             #(btn (str "Lasting Defeat "
-                        (name (:id combatant)) " (2 Momentum)")
-                   (= :defeated (:status combatant))
-                   {:cmd :conflict :op :lasting-defeat
-                    :target-id (:id combatant)}))))
-        (doseq [asset (:assets conf)]
-          (when (:defensive? asset)
-            (btn (str "Target asset " (name (:id asset))
-                      (if (:wielded? asset)
-                        " (wielded: Contest)"
-                        " (Difficulty 2)"))
-                 {:cmd :conflict :op :target-asset
-                  :target-asset-id (:id asset)})))
-        (when (:last-attack conf)
-          (text (str "Last attack: "
-                     (name (:target-id (:last-attack conf)))
-                     (if (:won? (:last-attack conf))
-                       (str " hit for "
-                            (:points (:last-attack conf))
-                            " pts")
-                       " missed")
-                     " (Difficulty "
-                     (:difficulty (:last-attack conf)) ")")))
-        (components/row!
-         #(btn "Keep the Initiative (extra action +1 Diff)"
-               (:can-keep-initiative? conf)
-               {:cmd :conflict :op :keep-initiative
-                :mode :extra-action})
-         #(btn "Keep the Initiative (pass to ally)"
-               (:can-keep-initiative? conf)
-               {:cmd :conflict :op :keep-initiative
-                :mode :pass-to-ally})
-         #(btn "Enemy acted (clear initiative lock)"
-               {:cmd :conflict :op :end-turn :side :enemy})
-         #(btn "End conflict" {:cmd :conflict :op :end})))
+        (separator)
+        (btn "End conflict" {:cmd :conflict :op :end}))
       (do
         (text "Start a conflict (demo zones guard-mid-core):")
         (apply components/row!
@@ -821,6 +835,9 @@
      (if-not (:active slice)
        (text "Create a character in Setup & Party first.")
        (do (draw-conflict! slice emit!)
+           (separator)
+           (components/muted!
+            "Occasional: determination & extended tests")
            (draw-determination! slice emit!)
            (draw-extended! slice emit!))))))
 
@@ -1087,15 +1104,18 @@
            (eng-cmd {:type :builder/update-slot :slot-idx idx
                      :traits "Veteran"})))))
 
-(defn draw-pinned-strip! [card emit! inner-w]
+(defn draw-pinned-strip!
+  "Quiet reference strip: muted title/slots on near-white, so
+   active Conflict turn actions below always outrank it."
+  [card emit! inner-w]
   (when card
     (let [{:keys [btn]} (controls emit!)]
       (components/pane!
        "pinned-strip" nil nil inner-w 44.0 false
-       [0.98 0.94 0.88]
+       [0.965 0.965 0.955]
        (fn []
          (components/row!
-          #(components/ink! (str "PINNED SCENE: " (:title card)
+          #(components/muted! (str "Pinned scene: " (:title card)
                                  " (" (count (:slots card))
                                  " entries)"))
           #(btn "RUN CONFLICT"
