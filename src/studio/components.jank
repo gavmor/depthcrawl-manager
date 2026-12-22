@@ -39,6 +39,13 @@
                           ui.pop_font pop-font
                           ui.begin_child_bordered
                           begin-child-bordered
+                          ui.begin_child_plain
+                          begin-child-plain
+                          ui.separator_text separator-text
+                          ui.begin_table_plain
+                          begin-table-plain
+                          ui.indent indent
+                          ui.unindent unindent
                           ui.end_child end-child
                           ui.push_id push-id
                           ui.pop_id pop-id
@@ -157,7 +164,9 @@
 
 ;; ---------- layout guards ----------
 (defn pane!
-  "Bordered child pane: bg is an rgb triple from a resolved
+  "Borderless child pane (surface shift only -- one bordered
+   layer per zone, filigree reserved for the header): bg is
+   an rgb triple from a resolved
    token (rail-bg/white/header-bg) pushed as ChildBg under
    with-tokens-style scoping via :surface/card + explicit bg
    override through theme tokens is not expressible for house
@@ -170,15 +179,16 @@
                     [:scoped-tokens :surface/pane :colors]
                     [[(:child-bg theme/imgui-col) bg 1.0]])]
     (theme/with-tokens r :surface/pane
-      (theme/with-child id w h scroll?
+      (theme/with-inset id w h scroll?
         (body-fn)))))
 
 (defn table!
-  "Tables API layout (never deprecated Columns): begin-table,
+  "Borderless Tables API layout (RowBg only, no Borders
+   flags; never deprecated Columns): begin-table-plain,
    body thunk emits table-next-row/table-set-column-index via
    row!/cell! helpers, end-table in finally when begun."
   [id cols body-fn]
-  (when (begin-table id cols)
+  (when (begin-table-plain id cols)
     (try (body-fn)
          (finally (end-table)))))
 (defn table-row! [] (table-next-row))
@@ -203,8 +213,10 @@
       (recur (rest fs)))))
 
 (defn section! [title body-fn]
-  (diamond!)
-  (ink! title)
+  ;; Spanning heading + rule, space above / tight below:
+  ;; grouping by proximity, no box around the section.
+  (dummy 1.0 10.0)
+  (separator-text title)
   (body-fn))
 
 (defn kv! [label value] (text (str label ": " value)))
@@ -353,11 +365,11 @@
                    " + depth-bonus " (:depth-bonus r)
                    " -> key " (:key r)
                    (when (:clamped? r) " clamped"))))
-      ;; Illuminated read-aloud inset: :surface/inset-read
-      ;; (tinted ChildBg + Border + default-font push) scoped
-      ;; by with-tokens; EndChild unconditional via with-child.
+      ;; Illuminated read-aloud inset: borderless surface shift
+      ;; (:surface/inset-read ChildBg + font push); the card
+      ;; heading + slate tint carry grouping, no inner frame.
       (theme/with-tokens (resolved) :surface/inset-read
-        (theme/with-child (str "read-aloud-" label)
+        (theme/with-inset (str "read-aloud-" label)
           (- right-w 24.0) 72.0 false
           (text-scaled-wrapped (nth read-ink 0) (nth read-ink 1)
                                (nth read-ink 2) 1.15
@@ -366,12 +378,17 @@
       (when (and show-math? (:domain-tag entry))
         (amber! (str "Domain tag: " (:domain-tag entry))))
       (theme/with-tokens (resolved) :surface/inset-gm
-        (theme/with-child (str "gm-notes-" label)
+        (theme/with-inset (str "gm-notes-" label)
           (- right-w 24.0) 52.0 false
           (text-wrapped (nth gm-ink 0) (nth gm-ink 1)
                         (nth gm-ink 2)
                         (str "GM ONLY (do not read aloud): "
                              (:notes entry)))))
-      (doseq [[i fu] (map-indexed vector (:follow-ups r))]
-        (card! (str "follow-up encounters " (inc i)) fu right-w
-               show-math?)))))
+      ;; Nested encounters: indent + spanning heading, no
+      ;; extra frame inside the parent card.
+      (when (seq (:follow-ups r))
+        (indent 18.0)
+        (try (doseq [[i fu] (map-indexed vector (:follow-ups r))]
+               (card! (str "follow-up encounters " (inc i)) fu
+                      (- right-w 18.0) show-math?))
+             (finally (unindent 18.0))))))

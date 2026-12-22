@@ -7,7 +7,8 @@
    Pure and host-loadable: no bridge include, no domain rules.
    The macros emit unqualified bridge symbols (push-color-slot,
    pop-style-colors, push-font-default, pop-font,
-   begin-child-bordered, end-child, push-id, pop-id,
+   begin-child-bordered, begin-child-plain, end-child,
+   push-id, pop-id,
    channels-split, channels-set-current, channels-merge) which
    the CALLER namespace binds via (:refer-global :rename {...})
    against plot_bridge.hpp -- the same pattern studio.components
@@ -121,8 +122,8 @@
   {:surface/canvas      {:target "WindowBg"}
    :surface/card        {:target "ChildBg, FrameBg"}
    :surface/rail        {:target "scoped ChildBg"}
-   :surface/inset-read  {:target "scoped ChildBg + Border + PushFont"}
-   :surface/inset-gm    {:target "scoped ChildBg + Border"}
+   :surface/inset-read  {:target "scoped ChildBg + PushFont (borderless inset; surface shift only)"}
+   :surface/inset-gm    {:target "scoped ChildBg (borderless inset)"}
    :ink/primary         {:target "Text"}
    :ink/muted           {:target "TextDisabled (V/contrast floored)"}
    :ink/interactive     {:target "Button, ButtonHovered, ButtonActive, TextLink"}
@@ -224,10 +225,10 @@
                                     (if dark? 0.10 0.06)) 1.0]]}
      :surface/rail {:colors [[(:child-bg imgui-col)
                                (:rail pal) 1.0]]}
+     ;; Borderless inset: dark slate surface shift carries the
+     ;; separation; a Border slot here double-frames the card.
      :surface/inset-read {:colors [[(:child-bg imgui-col)
                                      (:read-bg pal) 1.0]
-                                    [(:border imgui-col)
-                                     (:determination pal) 1.0]
                                     [(:text imgui-col)
                                      (:read-ink pal) 1.0]]
                           :font :default}
@@ -422,6 +423,19 @@
   [id width height scroll? & body]
   (let [vis (gensym "visible")]
     (list 'let [vis (list 'begin-child-bordered id width height
+                          (list 'boolean scroll?))]
+          (list 'try
+                (list 'when vis (cons 'do body))
+                (list 'finally (list 'end-child))))))
+
+(defmacro with-inset
+  "Borderless BeginChild (kit begin-child-plain, no
+   ImGuiChildFlags_Borders): inner grouping by surface shift /
+   whitespace so a card keeps ONE bordered layer. EndChild
+   unconditional in finally, body only when visible."
+  [id width height scroll? & body]
+  (let [vis (gensym "visible")]
+    (list 'let [vis (list 'begin-child-plain id width height
                           (list 'boolean scroll?))]
           (list 'try
                 (list 'when vis (cons 'do body))

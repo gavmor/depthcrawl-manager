@@ -19,6 +19,8 @@
                           ui.pop_font pop-font
                           ui.begin_child_bordered
                           begin-child-bordered
+                          ui.begin_child_plain
+                          begin-child-plain
                           ui.end_child end-child
                           ui.push_id push-id
                           ui.pop_id pop-id
@@ -847,8 +849,7 @@
                                     :delta d}))]
       (components/pane!
        "utilities" nil nil inner-w 58.0 false (components/rail-bg)
-       (fn [] (components/frame! 42.0)
-         (components/row!
+       (fn [] (components/row!
           #(components/badge! :momentum
                               (str "Momentum " (:momentum r) "/"
                                    (:momentum-cap r)))
@@ -947,12 +948,12 @@
                  (get-in lounge [:current-hub :label]) ")"))
       (when-let [card (:layover-card lounge)]
         (separator)
-        ;; Conditional card: accent rule + bordered child +
-        ;; scoped threat token; stack stays balanced on every
-        ;; branch (with-tokens/with-child try/finally).
+        ;; Conditional card: accent rule + borderless inset +
+        ;; scoped threat token (no box inside the sheet pane);
+        ;; stack balanced on every branch (try/finally).
         (theme/with-tokens (components/resolved)
           [:signal/threat]
-          (theme/with-child "layover-card" 640.0 150.0 false
+          (theme/with-inset "layover-card" 640.0 150.0 false
             (components/accent-rule! :signal/threat)
             (components/threat!
              (str "LAYOVER (rolled " (:roll card) "): "

@@ -1037,6 +1037,12 @@
                             (:button theme/imgui-col))
                  (contains? (slots parch :state/current)
                             (:border theme/imgui-col))))
+     (check "border discipline insets carry no Border slot"
+            [true true]
+            [(empty? (filter (slots parch :surface/inset-read)
+                             [(:border theme/imgui-col)]))
+             (empty? (filter (slots parch :surface/inset-gm)
+                             [(:border theme/imgui-col)]))])
      (check "adr011 inset-read carries font push"
             :default
             (get-in parch [:scoped-tokens
