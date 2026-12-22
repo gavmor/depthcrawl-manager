@@ -982,8 +982,8 @@
                      :load-label "LOAD CAMPAIGN"
                      :file-label "campaign.edn"}
      :lifecycle (when active?
-                  {:save-label "Save Campaign (campaign.edn)"
-                   :load-label "Load Campaign (campaign.edn)"
+                  {:save-label "Save Campaign"
+                   :load-label "Load Campaign"
                    :party-save-label "Save party.edn"
                    :party-load-label "Load party.edn"})
      ;; ADR-010 quarantine: lounge exists only in the hub
