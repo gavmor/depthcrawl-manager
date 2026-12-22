@@ -11,6 +11,20 @@ entries are placeholders.
 
 ![Depthcrawl studio](depthcrawl-gm.png)
 
+## Visual modes: Parchment / Ibad Night
+
+Header buttons toggle **Parchment** (warm desert folio, day/prep)
+and **Ibad Night** (deep blue-obsidian, live table), and cycle the
+**House banner** tint (None / Atreides green / Harkonnen crimson /
+Corrino gold) across the header. Semantic colors hold in both
+modes: Momentum spice-amber, Threat sapho crimson, Determination
+Corrino gold, defensive shields Holtzman blue-violet (shimmering).
+Read-aloud text always sits on a dark memocorder slate. Dice show
+`[1 CRIT]` / `[20 COMPLICATION]` marks; challenged Drive
+statements are struck through; a lasgun in a shielded conflict
+raises an atomic-hazard warning. `DEPTHCRAWL_THEME=ibad` and
+`DEPTHCRAWL_HOUSE=atreides` set the opening look.
+
 ## Install
 
 Download from the

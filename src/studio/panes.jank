@@ -57,7 +57,7 @@
     (separator)
     (when ch
       (text (:status-line ch))
-      (text (:determination-line ch))
+      (components/determination! (:determination-line ch))
       (check "GM edit mode (unlock filled slots)"
              (:gm-edit-mode? ch)
              (fn [v] (char-cmd {:type :char/gm-edit :on? v})))
@@ -173,9 +173,11 @@
     (doseq [drive (:drives cdata)]
       (let [d (get (:drives ch) (:id drive))]
         (if (= :crossed-out (:status d))
-          (components/amber!
-           (str (:label drive) ": " (or (:rating d) "blank")
-                "  [CROSSED OUT - locked]"))
+          (do (components/amber!
+               (str (:label drive) ": " (or (:rating d) "blank")
+                    "  [CROSSED OUT - locked]"))
+              (when (seq (:statement d))
+                (components/strike! (:statement d))))
           (text (str (:label drive) ": " (or (:rating d) "blank")
                      "  [active]")))
         (when (nil? (:rating d))
@@ -373,7 +375,7 @@
         ch (:active slice) ui (:ui slice)
         roller (:skill-roller slice)]
     (separator)
-    (text (str "Determination spends (drive: "
+    (components/determination! (str "Determination spends (drive: "
                (name (:roll-drive ui))
                ", auto-ones queued " (:auto-ones roller)
                (when (:must-change-drive? roller)
@@ -414,7 +416,7 @@
   (let [{:keys [btn]} (controls emit!)
         pool (fn [p d] (char-cmd {:type :pool/adjust :pool p
                                   :delta d}))]
-    (components/kv! "Momentum" (:resource-line resource))
+    (components/momentum! (str "Momentum " (:resource-line resource)))
     (components/row!
      #(btn "Momentum -1" (pool :momentum -1))
      #(btn "Momentum +1" (pool :momentum 1))
@@ -521,7 +523,11 @@
                                        (count (:dice r))))}))])))
     (when r
       (if (:valid? r)
-        (components/teal!
+        (do (apply components/row!
+                   (map (fn [die]
+                          (fn [] (components/die! die (:comp-min roller))))
+                        (:dice r)))
+            (components/teal!
          (str "Dice " (pr-str (:dice r))
               " vs target " (:target r)
               " crit<=" (:crit-threshold r)
@@ -532,7 +538,7 @@
               ", complications " (:complications r)
               ", Momentum banked " (:momentum-generated r)
               (when (:success-at-cost? r)
-                ", success at a cost") ")"))
+                ", success at a cost") ")")))
         (components/amber!
          (str "Skill test invalid: " (pr-str (:errors r))))))))
 
@@ -597,6 +603,10 @@
                                   (get-in conf [:initiative :label])
                                   "]"))
           (components/teal! "[INITIATIVE: Keep the Initiative available]"))
+        (when (:lasgun-warning? conf)
+          (components/threat!
+           "!! LASGUN + SHIELD: atomic hazard - Great Convention violation !!"))
+        (components/diamond!)
         (components/ink! "ZONES")
         (doseq [card (:zone-cards conf)]
           (components/ink! (str "Zone: " (:label card)))
@@ -615,12 +625,17 @@
                      {:cmd :conflict :op :resist-defeat
                       :target-id (:id c) :payment-type :threat}))))
           (doseq [a (:assets card)]
-            (components/muted!
-             (str "  Asset " (name (:id a)) " Q" (:quality a)
-                  (when (:defensive? a) " defensive")
-                  (when (:wielded? a) " wielded")))))
+            (if (:defensive? a)
+              (components/shield!
+               (str "  <> Shield asset " (or (:label a) (name (:id a)))
+                    " Q" (:quality a) " defensive"
+                    (when (:wielded? a) " wielded")))
+              (components/muted!
+               (str "  Asset " (or (:label a) (name (:id a)))
+                    " Q" (:quality a)
+                    (when (:wielded? a) " wielded"))))))
         (when-let [dp (:drive-panel conf)]
-          (components/muted!
+          (components/determination!
            (str "Determination " (:determination dp) "/"
                 (:determination-max dp) "  Drives: "
                 (apply str (interpose ", "
@@ -767,11 +782,11 @@
 (defn draw-character! [slice emit! inner-w inner-h]
   (let [rail-w 340.0 right-w (- inner-w rail-w 8.0)]
     (components/pane! "char-rail" 8.0 68.0 rail-w
-                      (- inner-h 60.0) true components/rail-bg
+                      (- inner-h 60.0) true (components/rail-bg)
                       (fn [] (draw-roster! slice emit!)))
     (components/pane!
      "char-form" (+ 16.0 rail-w) 68.0 right-w
-     (- inner-h 60.0) true components/white
+     (- inner-h 60.0) true (components/white)
      (fn []
        (if-not (:active slice)
          (text (labels/label :create-first))
@@ -807,12 +822,13 @@
           pool (fn [p d] (char-cmd {:type :pool/adjust :pool p
                                     :delta d}))]
       (components/pane!
-       "utilities" nil nil inner-w 58.0 false [0.93 0.95 0.93]
+       "utilities" nil nil inner-w 58.0 false (components/rail-bg)
        (fn []
          (components/row!
-          #(components/ink!
-            (str "Momentum " (:momentum r) "/" (:momentum-cap r)
-                 "   Threat " (:threat r)
+          #(components/momentum!
+            (str "Momentum " (:momentum r) "/" (:momentum-cap r)))
+          #(components/threat!
+            (str "Threat " (:threat r)
                  (when (:active-name slice)
                    (str "   Active PC: " (:active-name slice)))))
           #(btn "Momentum -1" (pool :momentum -1))
@@ -920,9 +936,18 @@
       (doseq [dest (:destinations lounge)]
         (components/muted! (str "To " (:label dest)))
         (doseq [route (:routes dest)]
-          (btn (str "Transit to " (:label dest) " via "
-                    (:label route) " [" (:micro-label route)
-                    ", " (:dots route) " dots]")
+          (btn (str (case (:kind route)
+                      :hidden "- - - "
+                      :side-route ". . . "
+                      "===== ")
+                    "Transit to " (:label dest) " via "
+                    (:label route) " ["
+                    (case (:kind route)
+                      :hidden "Confidential Smuggler Berth"
+                      :side-route "Off-Guild FTL"
+                      "Official Heighliner Berth")
+                    ", " (:micro-label route)
+                    ", layover " (apply str (repeat (:dots route) "o")) "]")
                (eng-cmd {:type :macro/transit
                          :to-world (:id dest)
                          :route-id (:route-id route)
@@ -992,7 +1017,7 @@
         hub? (= :hub (:view-state slice))
         {:keys [btn]} (controls emit!)]
     (components/pane! "setup-rail" 8.0 68.0 rail-w
-                      (- inner-h 60.0) true components/rail-bg
+                      (- inner-h 60.0) true (components/rail-bg)
                       (fn []
                         (components/ink! (:title slice))
                         (when hub?
@@ -1034,7 +1059,7 @@
                         (draw-roster! ch emit!)))
     (components/pane!
      "setup-sheet" (+ 16.0 rail-w) 68.0 right-w
-     (- inner-h 60.0) true components/white
+     (- inner-h 60.0) true (components/white)
      (fn []
        (when hub?
          (draw-transit-lounge! (:transit-lounge slice) emit!))
@@ -1054,7 +1079,7 @@
   [slice emit! inner-w inner-h]
   (components/pane!
    "conflict-tab" 8.0 126.0 (- inner-w 8.0) (- inner-h 118.0)
-   true components/white
+   true (components/white)
    (fn []
      (if-not (:active slice)
        (text "Create a character in Setup & Party first.")
@@ -1066,23 +1091,36 @@
            (draw-extended! slice emit!))))))
 
 (defn draw-header! [slice emit! inner-w]
-  (let [{:keys [btn]} (controls emit!)]
+  (let [{:keys [btn]} (controls emit!)
+        house (:house slice)
+        bg (if house
+             (components/mix (components/rail-bg)
+                             (:primary house) 0.30)
+             (components/rail-bg))]
     (components/pane!
-     "header" nil nil inner-w 52.0 false components/rail-bg
+     "header" nil nil inner-w 52.0 false bg
      (fn []
-       (if-not (:tabs-visible? slice)
-         (components/ink!
-          (str (:title slice) " -- Setup & Party"))
-         (apply components/row!
-              (concat (map (fn [tab]
-                             (fn [] (components/tab!
-                                     (:label tab) (:active? tab)
-                                     emit!
-                                     {:cmd :view
-                                      :view (:id tab)})))
-                           (:tabs slice))
-                      [#(components/muted!
-                         (:header-line slice))])))))))
+       (apply components/row!
+              (concat
+               (when (:tabs-visible? slice)
+                 (map (fn [tab]
+                        (fn [] (components/tab!
+                                (:label tab) (:active? tab)
+                                emit!
+                                {:cmd :view :view (:id tab)})))
+                      (:tabs slice)))
+               [#(components/muted!
+                  (str (when house
+                         (str "(<>) " (:label house) "  "))
+                       (:header-line slice)))
+                #(btn (if (= :ibad (:theme slice))
+                        "Parchment" "Ibad Night")
+                      (ui-set :theme
+                              (if (= :ibad (:theme slice))
+                                :parchment :ibad)))
+                #(btn (str "House: "
+                           (or (:label house) "None"))
+                      (ui-set :house (:next-house slice)))]))))))
 
 (defn- draw-abstract! [slice emit!]
   (let [{:keys [btn]} (controls emit!)
@@ -1328,7 +1366,7 @@
     (let [{:keys [btn]} (controls emit!)]
       (components/pane!
        "pinned-strip" nil nil inner-w 44.0 false
-       [0.965 0.965 0.955]
+       (components/surface)
        (fn []
          (components/row!
           #(components/muted! (str "Pinned scene: " (:title card)
@@ -1350,9 +1388,9 @@
     (when-let [b (:encounter-builder slice)]
       (components/ink! (str "ENCOUNTER BUILDER: " (:title b)))
       (components/row!
-       #(components/primary-btn! "PIN SCENE CARD" 220.0 emit!
+       #(components/escalation-btn! "PIN SCENE CARD" 220.0 emit!
                                  (eng-cmd {:type :builder/pin}))
-       #(components/primary-btn! "RUN CONFLICT" 220.0 emit!
+       #(components/escalation-btn! "RUN CONFLICT" 220.0 emit!
                                  {:cmd :run-conflict
                                   :source :builder}))
       (doseq [[idx slot] (map-indexed vector (:slots b))]
@@ -1386,9 +1424,9 @@
             (components/card! "details" (:detail node) right-w)
             (components/card! "events" (:event node) right-w)
             (when (:encounter-triggered? turn)
-              (components/amber! "Encounter triggered")
+              (components/threat! "!! Encounter triggered - wormsign !!")
               (let [{:keys [btn]} (controls emit!)]
-                (components/primary-btn!
+                (components/escalation-btn!
                  "RUN CONFLICT" 260.0 emit!
                  {:cmd :run-conflict :source :triggered}))
               (components/card! "encounters" (:encounter turn)
@@ -1397,10 +1435,10 @@
 (defn draw-depthcrawl! [slice emit! inner-w inner-h]
   (let [rail-w (if (:map-expanded? slice) 560.0 340.0) right-w (- inner-w rail-w 8.0)]
     (components/pane! "rail" 8.0 126.0 rail-w (- inner-h 118.0)
-                      true components/rail-bg
+                      true (components/rail-bg)
                       (fn [] (draw-rail! slice emit!)))
     (components/pane! "cards" (+ 16.0 rail-w) 126.0 right-w
-                      (- inner-h 118.0) true components/white
+                      (- inner-h 118.0) true (components/white)
                       (fn [] (draw-cards! slice emit!
                                           right-w)))))
 

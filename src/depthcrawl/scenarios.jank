@@ -143,6 +143,25 @@
                      (false? (get-in view
                                      [:skill-roller
                                       :can-succeed-at-cost?])))))}
+   {:name "visual: header theme/house + lasgun warning"
+    :context :conflict
+    :init (fn [_] (conflict-fixture 4))
+    :cmds []
+    :expect (fn [s]
+              (let [view (projections/project-all
+                          nil nil s {:view :delve :theme :ibad
+                                     :house :atreides})
+                    armed (assoc-in s [:conflict :assets :blade
+                                       :label] "Lasgun")]
+                (and (= :ibad (get-in view [:header :theme]))
+                     (= "House Atreides"
+                        (get-in view [:header :house :label]))
+                     (= :harkonnen
+                        (get-in view [:header :next-house]))
+                     (false? (:lasgun-warning?
+                              (projections/conflict-pane s)))
+                     (true? (:lasgun-warning?
+                             (projections/conflict-pane armed))))))}
    {:name "scenario: conflict unknown command invalid"
     :context :conflict
     :init (fn [_] (character/new-party))

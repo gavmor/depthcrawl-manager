@@ -460,6 +460,7 @@
                    :assets (vec (keep (fn [[asset z]]
                                         (when (= z zone)
                                           {:id asset
+                                           :label (:label (get (:assets c) asset))
                                            :quality (or (:quality (get (:assets c) asset)) 0)
                                            :defensive? (boolean (:defensive? (get (:assets c) asset)))
                                            :wielded? (boolean (:wielded? (get (:assets c) asset)))}))
@@ -515,9 +516,22 @@
                    (conflict/defeat-requirement
                     c (get (:combatants c) id))})
                 (sort-by first (:defeat-tracks c)))
+          :lasgun-warning?
+          (boolean
+           (and (some :defensive? (vals (:assets c)))
+                (some (fn [[id asset]]
+                        (let [lbl (str (:label asset) " " (name id))]
+                          ;; case-insensitive substring, no regex
+                          (boolean
+                           (some (fn [i]
+                                   (contains? #{"lasgun" "Lasgun" "LASGUN"}
+                                              (subs lbl i (+ i 6))))
+                                 (range (max 0 (- (count lbl) 5)))))))
+                      (:assets c))))
           :assets
           (mapv (fn [[id asset]]
                   {:id id
+                   :label (:label asset)
                    :owner (:owner asset)
                    :quality (or (:quality asset) 0)
                    :defensive? (boolean (:defensive? asset))
@@ -583,7 +597,17 @@
 (defn- world-label [dataset world]
   (get-in dataset [:worlds world :label]))
 
-(defn header-pane [dataset session view]
+(def houses
+  ;; House banner tints (primary/secondary livery)
+  {:atreides {:id :atreides :label "House Atreides"
+              :primary [0.12 0.35 0.20] :secondary [0.05 0.05 0.05]}
+   :harkonnen {:id :harkonnen :label "House Harkonnen"
+               :primary [0.55 0.08 0.10] :secondary [0.05 0.05 0.05]}
+   :corrino {:id :corrino :label "House Corrino"
+             :primary [0.80 0.62 0.15] :secondary [0.65 0.10 0.14]}})
+(def house-cycle [nil :atreides :harkonnen :corrino])
+
+(defn header-pane [dataset session view & [ui]]
   (let [labels (:ui/labels dataset)
         target (get-in session [:seeking :target])]
     {:title (:setting/title dataset)
@@ -602,6 +626,13 @@
      :lead-held? (boolean (:active-lead session))
      :pinned-count (count (:pinned-cards session))
      :view view
+     :theme (or (:theme ui) :parchment)
+     :house (get houses (:house ui))
+     :next-house (let [i (loop [j 0]
+                           (cond (>= j (count house-cycle)) 0
+                                 (= (:house ui) (nth house-cycle j)) j
+                                 :else (recur (inc j))))]
+                   (nth house-cycle (mod (inc i) (count house-cycle))))
      ;; launchpad (no active campaign): live tabs hidden
      :tabs-visible? (boolean session)
      :tabs [{:id :setup :label "1 SETUP & PARTY"
@@ -999,7 +1030,7 @@
    (project-all dataset session party {}))
   ([dataset session party ui]
    (merge initial-view
-          {:header (assoc (header-pane dataset session (:view ui))
+          {:header (assoc (header-pane dataset session (:view ui) ui)
                           :tabs-visible?
                           (if (contains? ui :campaign-active?)
                             (boolean (:campaign-active? ui))

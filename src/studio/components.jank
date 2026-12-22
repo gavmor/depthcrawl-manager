@@ -22,21 +22,81 @@
                           ui.selectable selectable
                           ui.button_width button-width
                           ui.dummy dummy
-                          ui.text_wrapped text-wrapped}))
+                          ui.text_wrapped text-wrapped
+                          ui.button_colored button-colored
+                          ui.text_strikethrough text-strikethrough
+                          ui.diamond_rule diamond-rule
+                          ui.elapsed_seconds elapsed-seconds
+                          std.sin sin}))
 
-(def ink [0.12 0.14 0.18])
-(def teal [0.024 0.588 0.412])
-(def amber [0.851 0.467 0.024])
-(def muted [0.45 0.48 0.52])
-(def rail-bg [0.949 0.957 0.969])
-(def white [1.0 1.0 1.0])
+;; ---------- Imperial folio palettes ----------
+;; Parchment (day/prep) vs Ibad Night (live table). Semantic
+;; accents are constant across modes: Momentum spice-amber,
+;; Threat sapho crimson, Determination Corrino gold, shields
+;; Holtzman blue-violet. Read-aloud is always a dark memocorder
+;; slate so it pops in both modes (trunk test).
+(def palettes
+  {:parchment {:dark? false
+               :bg [0.93 0.87 0.72] :surface [0.97 0.93 0.82]
+               :rail [0.90 0.82 0.64] :ink [0.16 0.12 0.08]
+               :muted [0.45 0.38 0.28] :accent [0.72 0.45 0.10]
+               :teal [0.10 0.42 0.28] :amber [0.68 0.38 0.04]
+               :read-bg [0.13 0.12 0.11] :read-ink [0.96 0.91 0.78]
+               :gm-bg [0.88 0.78 0.58] :gm-ink [0.38 0.30 0.20]}
+   :ibad {:dark? true
+          :bg [0.05 0.07 0.12] :surface [0.08 0.11 0.18]
+          :rail [0.06 0.09 0.15] :ink [0.88 0.90 0.94]
+          :muted [0.55 0.62 0.72] :accent [0.25 0.48 0.88]
+          :teal [0.35 0.85 0.65] :amber [0.95 0.65 0.25]
+          :read-bg [0.02 0.03 0.06] :read-ink [0.94 0.95 0.98]
+          :gm-bg [0.15 0.13 0.17] :gm-ink [0.62 0.58 0.66]}})
+(def semantic
+  {:momentum [0.85 0.55 0.12] :threat [0.72 0.12 0.16]
+   :determination [0.80 0.62 0.15] :scarlet [0.65 0.10 0.14]
+   :shield [0.45 0.40 0.95] :gold [0.80 0.62 0.15]})
+(defonce theme (atom :parchment))
+(defn set-theme! [t] (reset! theme (if (= :ibad t) :ibad :parchment)))
+(defn palette [] (get palettes @theme))
+(defn c [k] (or (get (palette) k) (get semantic k)))
+(defn rail-bg [] (c :rail))
+(defn surface [] (c :surface))
+(defn white [] (c :surface))
+(defn pulse
+  "0..1 breathing factor from the frame clock (wormsign /
+   shield shimmer); restrained amplitude at call sites."
+  []
+  (+ 0.5 (* 0.5 (sin (* 3.0 (elapsed-seconds))))))
+(defn mix [a b t]
+  (mapv (fn [x y] (+ x (* (- y x) t))) a b))
 
-(defn colored! [c s]
-  (text-colored (nth c 0) (nth c 1) (nth c 2) s))
-(defn ink! [s] (colored! ink s))
-(defn teal! [s] (colored! teal s))
-(defn amber! [s] (colored! amber s))
-(defn muted! [s] (colored! muted s))
+(defn colored! [col s]
+  (text-colored (nth col 0) (nth col 1) (nth col 2) s))
+(defn ink! [s] (colored! (c :ink) s))
+(defn teal! [s] (colored! (c :teal) s))
+(defn amber! [s] (colored! (c :amber) s))
+(defn muted! [s] (colored! (c :muted) s))
+(defn momentum! [s] (colored! (c :momentum) s))
+(defn threat! [s] (colored! (c :threat) s))
+(defn determination! [s] (colored! (c :determination) s))
+(defn shield! [s]
+  ;; Holtzman shimmer: blue-violet breathing toward white
+  (colored! (mix (c :shield) [1.0 1.0 1.0] (* 0.35 (pulse))) s))
+(defn diamond! [] (diamond-rule (nth (c :accent) 0)
+                                (nth (c :accent) 1)
+                                (nth (c :accent) 2)))
+(defn strike! [s]
+  (let [col (c :threat)]
+    (text-strikethrough (nth col 0) (nth col 1) (nth col 2) s)))
+(defn die-label
+  "2d20 die face with crit / complication marks."
+  [die comp-min]
+  (cond (= 1 die) "[1 CRIT]"
+        (>= die (or comp-min 20)) (str "[" die " COMPLICATION]")
+        :else (str "[" die "]")))
+(defn die! [die comp-min]
+  (cond (= 1 die) (determination! (die-label die comp-min))
+        (>= die (or comp-min 20)) (threat! (die-label die comp-min))
+        :else (ink! (die-label die comp-min))))
 
 (defn pane!
   "Higher-order pane: position, begin, body thunk, end."
@@ -57,7 +117,7 @@
       (recur (rest fs)))))
 
 (defn section! [title body-fn]
-  (separator)
+  (diamond!)
   (ink! title)
   (body-fn))
 
@@ -72,11 +132,22 @@
     (emit! cmd)))
 
 (defn primary-btn!
-  "Oversized sole-primary affordance: full-width button with
-   markers; the one loud next action for the current phase."
+  "Oversized sole-primary affordance: spice-amber colored
+   full-width button with markers; the one loud next action."
   [label width emit! cmd]
-  (when (button-width (str ">> " label " <<") width)
-    (emit! cmd)))
+  (let [col (c :momentum)]
+    (when (button-colored (str ">> " label " <<") width
+                          (nth col 0) (nth col 1) (nth col 2))
+      (emit! cmd))))
+
+(defn escalation-btn!
+  "Wormsign pulse: amber<->crimson breathing primary for
+   Pin / Run Conflict at escalation."
+  [label width emit! cmd]
+  (let [col (mix (c :momentum) (c :threat) (pulse))]
+    (when (button-colored (str ">> " label " <<") width
+                          (nth col 0) (nth col 1) (nth col 2))
+      (emit! cmd))))
 
 (defn toggle-btn!
   "Sub-mode/current-item button with selectable fill when active."
@@ -87,7 +158,7 @@
 
 (defn error-banner! [error]
   (when error
-    (text-colored 1.0 0.35 0.35
+    (colored! (c :threat)
                   (if (map? error)
                     (str "[" (name (or (:code error) :error)) "] "
                          (or (get labels/error-labels (:code error))
@@ -108,7 +179,7 @@
     ([label enabled? cmd]
      (if enabled?
        (when (button label) (emit! cmd))
-       (text-colored 0.55 0.55 0.55
+       (colored! (c :muted)
                      (str label
                           (labels/label :unavailable-suffix)))))))
 
@@ -172,25 +243,35 @@
 
 (defn card! [label r right-w]
   (when r
-    (let [entry (:entry r)]
-      (dummy 1.0 14.0)
-      (ink! (str label " -- " (:title entry)))
-      (muted! (str "roll: 2d20 " (pr-str (:dice r)) " = " (:raw r)
+    (let [entry (:entry r)
+          read-bg (c :read-bg) read-ink (c :read-ink)
+          gm-bg (c :gm-bg) gm-ink (c :gm-ink)]
+      (dummy 1.0 10.0)
+      (diamond!)
+      (ink! (str "<> " label " -- " (:title entry)))
+      (muted! (str "roll: 2d20 "
+                   (apply str (interpose " "
+                                         (map #(die-label % 20)
+                                              (:dice r))))
+                   " = " (:raw r)
                    " + depth-bonus " (:depth-bonus r)
                    " -> key " (:key r)
                    (when (:clamped? r) " clamped")))
+      ;; memocorder slate: dark in both modes, highest contrast
       (begin-pane (str "read-aloud-" label) (- right-w 24.0) 72.0
-                  false 0.90 0.96 0.92)
-      (text-wrapped 0.12 0.14 0.18 (str "READ ALOUD: " (:read-aloud entry)))
+                  false (nth read-bg 0) (nth read-bg 1)
+                  (nth read-bg 2))
+      (text-wrapped (nth read-ink 0) (nth read-ink 1)
+                    (nth read-ink 2)
+                    (str "READ ALOUD: " (:read-aloud entry)))
       (end-pane)
       (when (:domain-tag entry)
         (amber! (str "Domain tag: " (:domain-tag entry))))
       (begin-pane (str "gm-notes-" label) (- right-w 24.0) 52.0
-                  false 0.98 0.94 0.88)
-      (text-wrapped 0.45 0.48 0.52
+                  false (nth gm-bg 0) (nth gm-bg 1) (nth gm-bg 2))
+      (text-wrapped (nth gm-ink 0) (nth gm-ink 1) (nth gm-ink 2)
                     (str "GM ONLY (do not read aloud): "
                          (:notes entry)))
       (end-pane)
-      (separator)
       (doseq [[i fu] (map-indexed vector (:follow-ups r))]
         (card! (str "follow-up encounters " (inc i)) fu right-w)))))

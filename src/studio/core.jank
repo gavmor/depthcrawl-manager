@@ -7,13 +7,14 @@
             [depthcrawl.loader :as loader]
             [depthcrawl.character :as character]
             [depthcrawl.conflict :as conflict]
+            [studio.components :as components]
             [studio.panes :as panes]
             [studio.projections :as projections])
   (:include "plot_bridge.hpp")
   (:include "fs_bridge.hpp")
   (:include "cstdlib")
   (:refer-global :rename {std.getenv getenv
-                          ui.set_light_style set-light-style!
+                          ui.set_palette set-palette!
                           ui.viewport_width viewport-w
                           ui.viewport_height viewport-h
                           ui.begin_root begin-root
@@ -63,6 +64,13 @@
            :conflict-approach :subtly :conflict-extra-zone? false
            :show-sheet? false
            :map-expanded? (if (getenv "DEPTHCRAWL_MAP_EXPANDED") true false)
+           :theme (if (and (getenv "DEPTHCRAWL_THEME")
+                           (= "ibad" (cpp/std.string
+                                      (getenv "DEPTHCRAWL_THEME"))))
+                    :ibad :parchment)
+           :house (when (getenv "DEPTHCRAWL_HOUSE")
+                    (keyword (cpp/std.string
+                              (getenv "DEPTHCRAWL_HOUSE"))))
            :seed 42 :seed-text "42" :frames 0})))
 (defn- refresh-projections [app]
   (assoc app :projections
@@ -80,7 +88,7 @@
                             :conflict-approach
                             :conflict-extra-zone? :show-sheet?
                             :map-expanded? :campaign-active?
-                            :campaign-error :return-view]))))
+                            :campaign-error :return-view :theme :house]))))
 
 (defn- load-dataset-file! [file]
   (when-let [ds (loader/try-load-dataset (str (datasets-dir) "/" file))]
@@ -437,8 +445,18 @@
     nil))
 
 (defn draw-frame! []
+  ;; apply folio palette every frame (toggle takes effect
+  ;; immediately; style reset is cheap)
+  (components/set-theme! (:theme @app-state))
+  (let [pal (components/palette)
+        bg (:bg pal) sf (:surface pal)
+        ac (:accent pal) tx (:ink pal)]
+    (set-palette! (boolean (:dark? pal))
+                  (nth bg 0) (nth bg 1) (nth bg 2)
+                  (nth sf 0) (nth sf 1) (nth sf 2)
+                  (nth ac 0) (nth ac 1) (nth ac 2)
+                  (nth tx 0) (nth tx 1) (nth tx 2)))
   (when (= 0 (:frames @app-state))
-    (set-light-style!)
     (swap! app-state
            (fn [app]
              (refresh-projections
