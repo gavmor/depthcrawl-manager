@@ -2083,7 +2083,12 @@
      ;; visual-state tokens.
      (check "law4 initiative locked vs unlocked distinguishable"
             true
-            (let [[session party] (law-escalated dataset 1)
+            (let [[session party0] (law-escalated dataset 1)
+                  ;; fund Keep the Initiative via pool command
+                  party (party-event
+                         dataset party0
+                         {:type :pool/adjust :pool :momentum
+                          :delta 2})
                   kept (second
                         (conflict/step
                          dataset party
