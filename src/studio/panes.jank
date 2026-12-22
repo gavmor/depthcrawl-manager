@@ -806,7 +806,7 @@
                     (:conflict-domains slice)))))))
 
 (defn draw-character! [slice emit! inner-w inner-h]
-  (let [rail-w 340.0 right-w (- inner-w rail-w 8.0)]
+  (let [rail-w (max 300.0 (min 360.0 (* 0.27 inner-w))) right-w (- inner-w rail-w 8.0)]
     (components/pane! "char-rail" 8.0 68.0 rail-w
                       (- inner-h 60.0) true (components/rail-bg)
                       (fn [] (draw-roster! slice emit!)))
@@ -1060,7 +1060,7 @@
    and :hub (return CTA, lifecycle saves, roster, quarantined
    Transit Lounge above the character sheet)."
   [slice emit! inner-w inner-h]
-  (let [rail-w 340.0 right-w (- inner-w rail-w 8.0)
+  (let [rail-w (max 300.0 (min 360.0 (* 0.27 inner-w))) right-w (- inner-w rail-w 8.0)
         dc (:depthcrawl slice) ch (:character slice)
         hub? (= :hub (:view-state slice))
         {:keys [btn]} (controls emit!)]
@@ -1477,7 +1477,7 @@
                                 (:show-roll-math? slice)))))))
 
 (defn draw-depthcrawl! [slice emit! inner-w inner-h]
-  (let [rail-w (if (:map-expanded? slice) 560.0 340.0) right-w (- inner-w rail-w 8.0)]
+  (let [rail-w (if (:map-expanded? slice) (min 560.0 (* 0.45 inner-w)) (max 300.0 (min 360.0 (* 0.27 inner-w)))) right-w (- inner-w rail-w 8.0)]
     (components/pane! "rail" 8.0 126.0 rail-w (- inner-h 118.0)
                       true (components/rail-bg)
                       (fn [] (draw-rail! slice emit!)))
