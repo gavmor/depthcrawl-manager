@@ -188,7 +188,8 @@
                                       :drive (:id drive)
                                       :rating r}))))
                       [8 7 6 5 4])))
-        (do (when (and (integer? (:rating d)) (>= (:rating d) 6) (or (nil? (:statement d)) (= "" (:statement d)))) (components/amber! "Cue: Add Drive Statement (6-8)")) (inp (str "##drive-stmt-" (name (:id drive)))
+        (when (and (integer? (:rating d)) (>= (:rating d) 6) (or (nil? (:statement d)) (= "" (:statement d)))) (components/amber! "Cue: Add Drive Statement (6-8)"))
+        (inp (str "##drive-stmt-" (name (:id drive)))
              (:statement d) 420.0
              (fn [v] (char-cmd {:type :char/set-drive-statement
                                 :drive (:id drive)
@@ -222,7 +223,7 @@
                   (fn [] (btn (str "Swap " (name a) " / " (name b))
                               (char-cmd {:type :char/swap-drives
                                          :a a :b b}))))
-                (partition 2 1 (map :id (:drives cdata))))))))
+                (partition 2 1 (map :id (:drives cdata)))))))
 
 (defn- draw-assets! [slice emit!]
   (let [{:keys [btn inp fld check]} (controls emit!)
