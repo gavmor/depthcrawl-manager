@@ -126,7 +126,7 @@
    :ink/primary         {:target "Text"}
    :ink/muted           {:target "TextDisabled (V/contrast floored)"}
    :ink/interactive     {:target "Button, ButtonHovered, ButtonActive, TextLink"}
-   :state/current       {:target "scoped Header/ChildBg + Border (dual-cue: fill + >> marker + label)"}
+   :state/current       {:target "scoped Button/ChildBg + Border (dual-cue: fill + >> marker + label)"}
    :state/locked        {:target "scoped FrameBg + TextDisabled (dual-cue: seal medallion + label)"}
    :state/dimmed        {:target "scoped TextDisabled + Border (no interactive color)"}
    :signal/momentum     {:target "scoped Text / PlotHistogram / AddCircleFilled"}
@@ -249,7 +249,7 @@
                                   (:accent pal) 1.0]
                                  [(:text-link imgui-col)
                                   (:accent pal) 1.0]]}
-     :state/current {:colors [[(:header imgui-col) current-fill 1.0]
+     :state/current {:colors [[(:button imgui-col) current-fill 1.0]
                                [(:child-bg imgui-col)
                                 current-fill 1.0]
                                [(:border imgui-col)

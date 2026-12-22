@@ -210,19 +210,18 @@
 (defn kv! [label value] (text (str label ": " value)))
 
 (defn tab!
-  "Loud mode tab: active gets :state/current fill/border +
-   >> markers + caps (dual cue, no bold font in bridge)."
+  "Loud mode tab: active gets determination-filled button +
+   >> markers + caps (dual cue). A selectable's Header fill
+   spans the full row width, so active uses a sized colored
+   button instead -- :state/current fill, text-width only."
   [label active? emit! cmd]
-  (let [render (fn []
-                 (when (selectable
-                        (if active?
-                          (str ">> " label " <<") label)
-                        (boolean active?))
-                   (emit! cmd)))]
-    (if active?
-      (theme/with-tokens (resolved) :state/current
-        (render))
-      (render))))
+  (if active?
+    (let [col (c :determination)]
+      (when (button-colored (str ">> " label " <<") 0.0
+                            (nth col 0) (nth col 1)
+                            (nth col 2))
+        (emit! cmd)))
+    (when (button label) (emit! cmd))))
 
 (defn primary-btn!
   "Oversized sole-primary affordance: spice-amber colored
@@ -243,18 +242,16 @@
       (emit! cmd))))
 
 (defn toggle-btn!
-  "Sub-mode/current-item button: active gets :state/current
-   scoped fill/border + >> marker (dual cue)."
+  "Sub-mode/current-item button: active gets determination
+   fill + >> marker (dual cue, sized to text -- see tab!)."
   [label active? emit! cmd]
-  (let [render (fn []
-                 (when (selectable
-                        (if active? (str ">> " label) label)
-                        (boolean active?))
-                   (emit! cmd)))]
-    (if active?
-      (theme/with-tokens (resolved) :state/current
-        (render))
-      (render))))
+  (if active?
+    (let [col (c :determination)]
+      (when (button-colored (str ">> " label) 0.0
+                            (nth col 0) (nth col 1)
+                            (nth col 2))
+        (emit! cmd)))
+    (when (button label) (emit! cmd))))
 
 (defn error-banner! [error]
   (when error
