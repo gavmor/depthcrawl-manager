@@ -1480,7 +1480,7 @@
                  {:cmd :run-conflict :source :triggered}))
               (components/card! "encounters" (:encounter turn)
                                 right-w
-                                (:show-roll-math? slice))))))
+                                (:show-roll-math? slice)))))))
 
 (defn draw-depthcrawl! [slice emit! inner-w inner-h]
   (let [rail-w (if (:map-expanded? slice) 560.0 340.0) right-w (- inner-w rail-w 8.0)]
