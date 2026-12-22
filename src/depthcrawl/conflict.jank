@@ -99,12 +99,16 @@
 
 (defn- normalize-asset [asset]
   {:owner (:owner asset)
+   :label (:label asset)
    :quality (or (:quality asset) 0)
    :defensive? (boolean (:defensive? asset))
    :wielded? (boolean (:wielded? asset))})
 
 (defn- normalize-combatant [combatant]
-  {:side (or (:side combatant) :enemy)
+  {:label (:label combatant)
+   :traits (:traits combatant)
+   :squad-size (:squad-size combatant)
+   :side (or (:side combatant) :enemy)
    :tier (or (:tier combatant) :minor)
    :skill (or (:skill combatant) 0)
    :target (:target combatant)

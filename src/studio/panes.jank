@@ -582,7 +582,13 @@
                                    :path (:path option)})))
                     (:move-options conf)))
         (doseq [combatant (:combatants conf)]
-          (text (str (name (:id combatant)) " ["
+          (text (str (or (:label combatant)
+                         (name (:id combatant)))
+                     (when (seq (:squad-size combatant))
+                       (str " [" (:squad-size combatant) "]"))
+                     (when (seq (:traits combatant))
+                       (str " (" (:traits combatant) ")"))
+                     " ["
                      (name (:tier combatant)) "/"
                      (name (:side combatant)) "] "
                      (name (:status combatant))
@@ -1092,6 +1098,8 @@
           #(components/ink! (str "PINNED SCENE: " (:title card)
                                  " (" (count (:slots card))
                                  " entries)"))
+          #(btn "RUN CONFLICT"
+                {:cmd :run-conflict :source :pinned})
           #(btn "Unpin scene"
                 (eng-cmd {:type :builder/unpin
                           :card-id (:id card)})))
@@ -1109,7 +1117,8 @@
        #(components/primary-btn! "PIN SCENE CARD" 220.0 emit!
                                  (eng-cmd {:type :builder/pin}))
        #(components/primary-btn! "RUN CONFLICT" 220.0 emit!
-                                 {:cmd :view :view :conflict}))
+                                 {:cmd :run-conflict
+                                  :source :builder}))
       (doseq [[idx slot] (map-indexed vector (:slots b))]
         (draw-encounter-slot!
          (assoc slot :slot-idx idx
@@ -1199,7 +1208,7 @@
               (let [{:keys [btn]} (controls emit!)]
                 (components/primary-btn!
                  "RUN CONFLICT" 260.0 emit!
-                 {:cmd :view :view :conflict}))
+                 {:cmd :run-conflict :source :triggered}))
               (components/card! "encounters" (:encounter turn)
                                 right-w)))))))
 

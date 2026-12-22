@@ -133,7 +133,13 @@ When Two Factions Engage fires (or you load an encounter manually),
 the builder holds two encounter slots. You can swap a slot (by
 index or re-roll), adjust squad size / traits / GM notes with the
 builder controls, and **Pin scene card** so the combined encounter
-stays visible as a strip under the header during the scene (Unpin on the strip). **Run Conflict** jumps one click to phase 3.
+stays visible as a strip under the header during the scene (Unpin on the strip). **Run Conflict** (on the builder, the pinned strip, or a
+triggered encounter card) starts the Conflict in one click and jumps
+to phase 3: the active PC on party ground with a wielded Quality 1
+asset, one Notable foe per encounter slot (Skill 6, squad size and
+traits carried over) in the contested zone behind a defensive asset,
+across party-ground / contested / foe-ground zones. An already
+active Conflict is left untouched.
 
 ## Macro pointcrawl
 

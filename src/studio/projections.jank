@@ -238,6 +238,9 @@
                                  (get-in c [:last-attack :quality])
                                  0))]
                     {:id id
+                     :label (:label combatant)
+                     :traits (:traits combatant)
+                     :squad-size (:squad-size combatant)
                      :side (:side combatant)
                      :tier (:tier combatant)
                      :skill (:skill combatant)

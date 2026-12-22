@@ -1635,6 +1635,85 @@
                (let [e (edge-to (:current-node-id s6))]
                  [(:kind e) (:label e)]))]))))
 
+(defn run-conflict-checks [dataset]
+  (let [session (engine/initial-state dataset)
+        party (character/new-party)
+        builder (assoc session :encounter-builder
+                       {:title "Two Factions Engage"
+                        :slots [{:title "Harkonnen Patrol"
+                                 :squad-size "2 Squads"
+                                 :traits "Veteran"}
+                                {:title "Fremen Fedaykin"
+                                 :squad-size "1 Squad"
+                                 :traits ""}]})
+        pinned (assoc session :pinned-cards
+                      [{:id :card-1 :title "Pinned"
+                        :slots [{:title "Sardaukar"
+                                 :squad-size "1 Squad"
+                                 :traits ""}]}])
+        triggered (assoc session :last-turn
+                         {:encounter-triggered? true
+                          :encounter
+                          {:key 10
+                           :entry {:title "Sandworm Sign"
+                                   :read-aloud "r"
+                                   :notes "n"}}})
+        from-builder (engine/run-conflict builder party
+                                          {:source :builder
+                                           :hero-label "Paul"
+                                           :hero-skill 7})
+        c (get-in from-builder [1 :conflict])
+        from-pinned (engine/run-conflict pinned party
+                                         {:source :pinned})
+        from-triggered (engine/run-conflict triggered party
+                                            {:source :triggered})
+        none (engine/run-conflict session party {})
+        again (engine/run-conflict pinned (second from-builder)
+                                   {:source :pinned})]
+    [(check "run-conflict builder seeds valid conflict"
+            [:valid :skirmish]
+            [(first from-builder) (:type c)])
+     (check "run-conflict combatants hero + foe per slot"
+            [["Paul" :pc 7 :party-ground]
+             ["Harkonnen Patrol" :notable 6 :contested]
+             ["Fremen Fedaykin" :notable 6 :contested]]
+            (mapv (fn [id]
+                    (let [cb (get (:combatants c) id)]
+                      [(:label cb) (:tier cb) (:skill cb)
+                       (:zone cb)]))
+                  [:hero :foe-1 :foe-2]))
+     (check "run-conflict zones/assets seeded"
+            [#{:party-ground :contested :foe-ground}
+             :party-ground :contested :contested true]
+            [(set (keys (:zones c)))
+             (get (:asset-zones c) :asset-1)
+             (get (:asset-zones c) :opposing-asset)
+             (get (:asset-zones c) :foe-2-asset)
+             (boolean (get-in c [:assets :opposing-asset
+                                 :defensive?]))])
+     (check "run-conflict defeat tracks for foes"
+            [6 6]
+            [(get-in c [:defeat-tracks :foe-1 :requirement])
+             (get-in c [:defeat-tracks :foe-2 :requirement])])
+     (check "run-conflict pinned source"
+            [:valid "Sardaukar"]
+            [(first from-pinned)
+             (get-in from-pinned
+                     [1 :conflict :combatants :foe-1 :label])])
+     (check "run-conflict triggered source"
+            [:valid "Sandworm Sign"]
+            [(first from-triggered)
+             (get-in from-triggered
+                     [1 :conflict :combatants :foe-1 :label])])
+     (check "run-conflict no encounter invalid"
+            [:invalid :conflict/no-encounter]
+            [(first none) (:code (second none))])
+     (check "run-conflict preserves active conflict"
+            [:valid "Harkonnen Patrol"]
+            [(first again)
+             (get-in again
+                     [1 :conflict :combatants :foe-1 :label])])]))
+
 (defn label-projection-checks [dataset]
   (let [session (engine/initial-state dataset)
         party (party-event dataset (character/new-party)
@@ -1676,7 +1755,8 @@
     (let [all (into (into (into (into (into results
                                             (character-checks dataset))
                                       (into (label-projection-checks dataset)
-                                            (dag-tier-checks dataset)))
+                                            (into (dag-tier-checks dataset)
+                                                  (run-conflict-checks dataset))))
                                 (adr345-checks dataset))
                           (adr78-checks dataset))
                     (map (fn [[n ok]] (check n true ok))

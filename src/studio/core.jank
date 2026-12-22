@@ -310,6 +310,30 @@
                              :seed (long (cpp/std.stod (:value cmd))))
                       (catch cpp/std.exception _ nil))
                  (swap! app-state refresh-projections))
+    :run-conflict
+    ;; One click: seed the Conflict from the builder / pinned /
+    ;; triggered encounter AND jump to the Conflict tab in the
+    ;; same swap. Invalid (no encounter) stays put, error shown.
+    (swap! app-state
+           (fn [app]
+             (let [party (:party app)
+                   active (get (:characters party)
+                               (:active-id party))
+                   result (engine/run-conflict
+                           (:session app) party
+                           {:source (:source cmd)
+                            :hero-label (when (seq (:name active))
+                                          (:name active))
+                            :hero-skill (get-in active
+                                                [:skills :battle])})]
+               (refresh-projections
+                (if (= :valid (first result))
+                  (assoc app :view :conflict
+                         :party (assoc (second result)
+                                       :last-result
+                                       [:valid :conflict-started]))
+                  (assoc app :party
+                         (assoc party :last-result result)))))))
     :view (swap! app-state
                  (fn [app]
                    (refresh-projections (assoc app :view (:view cmd)))))

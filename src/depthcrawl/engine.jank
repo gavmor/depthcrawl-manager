@@ -366,6 +366,99 @@
       :asset-zones (or (:asset-zones spec)
                        {:party (:current-node-id state)})})))
 
+;; ---------- Run Conflict: encounter -> conflict (one click) ----------
+;; The escalation button must not just switch tabs: it starts a
+;; real Conflict seeded from the encounter the GM is looking at
+;; (Encounter Builder slots, else the pinned scene card, else
+;; the triggered encounter on the last turn) and the shell jumps
+;; to the Conflict tab in the same swap.
+
+(defn encounter-slots
+  "Encounter slots to seed a Conflict from, by explicit source
+   (:builder / :pinned / :triggered) or, with no source, the
+   first available in that order. [] when nothing escalated."
+  [session source]
+  (let [builder (get-in session [:encounter-builder :slots])
+        pinned (get-in session [:pinned-cards 0 :slots])
+        turn (:last-turn session)
+        triggered (when (:encounter-triggered? turn)
+                    [(builder-slot (:encounter turn))])]
+    (vec (case source
+           :builder builder
+           :pinned pinned
+           :triggered triggered
+           (or (seq builder) (seq pinned) (seq triggered) [])))))
+
+(defn run-conflict-spec
+  "start-conflict spec seeded from encounter slots: hero (the
+   active PC, :hero by studio convention) on party ground with
+   a wielded Quality 1 asset; one Notable foe per slot (Skill 6,
+   label/traits/squad-size carried from the slot) in the
+   contested zone behind a wielded defensive asset (Quality 0,
+   so +1 Difficulty, +0 defeat requirement). Three-zone
+   skirmish chain party-ground - contested - foe-ground.
+   opts {:hero-label :hero-skill}."
+  [slots opts]
+  (let [foes (map-indexed
+              (fn [i slot]
+                {:id (keyword (str "foe-" (inc i)))
+                 :asset-id (if (zero? i)
+                             :opposing-asset
+                             (keyword (str "foe-" (inc i)
+                                           "-asset")))
+                 :slot slot})
+              slots)]
+    {:type :skirmish
+     :zones (conflict/zone-graph
+             :skirmish
+             {:party-ground #{:contested}
+              :contested #{:party-ground :foe-ground}
+              :foe-ground #{:contested}})
+     :asset-zones (into {:asset-1 :party-ground}
+                        (map (fn [f] [(:asset-id f) :contested])
+                             foes))
+     :assets (into {:asset-1 {:owner :hero :quality 1
+                              :wielded? true
+                              :label "Hero asset"}}
+                   (map (fn [f]
+                          [(:asset-id f)
+                           {:owner (:id f) :quality 0
+                            :defensive? true :wielded? true
+                            :label (str (:title (:slot f))
+                                        " defense")}])
+                        foes))
+     :combatants (into {:hero {:side :pc :tier :pc
+                               :skill (or (:hero-skill opts) 6)
+                               :zone :party-ground
+                               :label (or (:hero-label opts)
+                                          "Hero")}}
+                       (map (fn [f]
+                              [(:id f)
+                               {:side :enemy :tier :notable
+                                :skill 6 :zone :contested
+                                :label (:title (:slot f))
+                                :traits (:traits (:slot f))
+                                :squad-size
+                                (:squad-size (:slot f))}])
+                            foes))}))
+
+(defn run-conflict
+  "Start the encounter's Conflict on party state, one click:
+   [:valid party'] with :conflict seeded from the builder /
+   pinned / triggered encounter (source opts :source), or
+   [:invalid err] when no encounter is escalated. An already
+   active Conflict is preserved untouched (the button then
+   only jumps tabs). opts {:source :hero-label :hero-skill}."
+  [session party opts]
+  (if (:conflict party)
+    [:valid party]
+    (let [slots (encounter-slots session (:source opts))]
+      (if (empty? slots)
+        [:invalid {:code :conflict/no-encounter
+                   :msg "No encounter to run: trigger or pin one first."}]
+        (conflict/start-conflict
+         party (run-conflict-spec slots opts))))))
+
 (defn step* [dataset state event]
   (case (:type event)
     :select-world
