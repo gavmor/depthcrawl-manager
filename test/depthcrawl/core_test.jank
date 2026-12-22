@@ -1240,23 +1240,6 @@
                   [(first r)
                    (get-in r [1 :party :characters])
                    (get-in r [1 :party :pools])]))
-         (check "DIAG return persistent" :diag
-                (let [c0 {:campaign/active? true
-                          :session (merge (engine/initial-state dataset)
-                                          {:world :arrakis
-                                           :macro {:current-world :arrakis :current-hub :arrakis :discovered-routes #{} :pending-complication nil :ever-shifting-worlds #{}}
-                                           :delves-by-world {:ix {:current-node-id :ix-2 :progress 3 :depth 1 :node-order [:ix-1 :ix-2] :nodes {:ix-1 {:id :ix-1 :depth 0 :state :visited} :ix-2 {:id :ix-2 :depth 1 :parent-id :ix-1 :state :current}} :edges [{:from :ix-1 :to :ix-2 :kind :progression :state :active}]}}})
-                          :party (character/new-party)}
-                      r1 (router/campaign-step dataset c0 {:type :macro/transit :to-world :ix :route-id :arrakis-ix :dice 11})
-                      r2 (when (= :valid (first r1))
-                           (router/campaign-step dataset (second r1) {:type :delve/enter-world :world-id :ix}))]
-                  [(first r1) (when (= :invalid (first r1)) (second r1))
-                   (first r2) (when (= :invalid (first r2)) (second r2))
-                   (when (= :valid (first r2))
-                     (let [s (get-in r2 [1 :session])]
-                       [(:world s) (:progress s) (:current-node-id s)
-                        (count (:nodes s))
-                        (get-in s [:delves-by-world :ix :edges])]))]))
          (check "rng deterministic" (engine/rng-next 42 20)
                 (engine/rng-next 42 20))
          ;; Epic 6 Abstract / Domain-Pivot

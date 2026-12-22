@@ -151,7 +151,7 @@
       (try (kernel/hydrate-node :depth-node node)
            (catch cpp/jank.runtime.object_ref _ node)))))
 
-(defn- restore-delve [dataset state world]
+(defn- restore-delve [state dataset world]
   (let [entry (get-in state [:delves-by-world world])
         ;; fall back to the legacy per-entrance pointmap
         entrance (or (:entrance-id entry)
