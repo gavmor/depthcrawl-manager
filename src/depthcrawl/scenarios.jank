@@ -162,7 +162,16 @@
                      (false? (:lasgun-warning?
                               (projections/conflict-pane s)))
                      (true? (:lasgun-warning?
-                             (projections/conflict-pane armed))))))}
+                             (projections/conflict-pane armed)))
+                     (let [v (projections/project-all
+                              nil nil (character/new-party)
+                              {:theme :ibad})]
+                       (and (= :spice-amber
+                               (get-in v [:visual :tokens :momentum]))
+                            (= :holtzman-blue-violet
+                               (get-in v [:visual :tokens :shield]))
+                            (= 4.5 (get-in v [:visual
+                                              :contrast-floor])))))))}
    {:name "scenario: conflict unknown command invalid"
     :context :conflict
     :init (fn [_] (character/new-party))

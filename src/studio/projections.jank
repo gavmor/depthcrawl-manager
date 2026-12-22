@@ -463,6 +463,7 @@
                                            :label (:label (get (:assets c) asset))
                                            :quality (or (:quality (get (:assets c) asset)) 0)
                                            :defensive? (boolean (:defensive? (get (:assets c) asset)))
+                                           :token (when (:defensive? (get (:assets c) asset)) :shield)
                                            :wielded? (boolean (:wielded? (get (:assets c) asset)))}))
                                       (:asset-zones c)))})
                 (keys (:zones c)))
@@ -1035,6 +1036,18 @@
                           (if (contains? ui :campaign-active?)
                             (boolean (:campaign-active? ui))
                             true))
+           :visual {:theme (or (:theme ui) :parchment)
+                    :contrast-floor 4.5
+                    :tokens {:momentum :spice-amber
+                             :threat :sapho-crimson
+                             :determination :corrino-gold
+                             :shield :holtzman-blue-violet
+                             :read-aloud :memocorder-slate
+                             :gm-notes :folio-margin
+                             :locked :wax-seal
+                             :route-official :solid-gold
+                             :route-smuggler :dashed-amber
+                             :route-off-guild :dotted-grey}}
            :resource-bar (resource-bar party)
            :character-sheet (character-sheet dataset party)
            :skill-roller (skill-roller party ui)
@@ -1058,7 +1071,19 @@
                              (:campaign-active? ui) true)
                            (contains? #{:delve :conflict}
                                       (:view ui)))
-            :resource-bar (resource-bar party)
+            :visual {:theme (or (:theme ui) :parchment)
+                    :contrast-floor 4.5
+                    :tokens {:momentum :spice-amber
+                             :threat :sapho-crimson
+                             :determination :corrino-gold
+                             :shield :holtzman-blue-violet
+                             :read-aloud :memocorder-slate
+                             :gm-notes :folio-margin
+                             :locked :wax-seal
+                             :route-official :solid-gold
+                             :route-smuggler :dashed-amber
+                             :route-off-guild :dotted-grey}}
+           :resource-bar (resource-bar party)
             :skill-roller (skill-roller party ui)
             :options (or (:character dataset) {})
             :active-name (let [ch (active-char party)]

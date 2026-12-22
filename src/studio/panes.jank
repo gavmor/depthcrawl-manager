@@ -827,12 +827,13 @@
                                     :delta d}))]
       (components/pane!
        "utilities" nil nil inner-w 58.0 false (components/rail-bg)
-       (fn []
+       (fn [] (components/frame! 42.0)
          (components/row!
-          #(components/momentum!
-            (str "Momentum " (:momentum r) "/" (:momentum-cap r)))
-          #(components/threat!
-            (str "Threat " (:threat r)
+          #(components/badge! :momentum
+                              (str "Momentum " (:momentum r) "/"
+                                   (:momentum-cap r)))
+          #(components/badge! :threat
+                              (str "Threat " (:threat r)
                  (when (:active-name slice)
                    (str "   Active PC: " (:active-name slice)))))
           #(btn "Momentum -1" (pool :momentum -1))
@@ -1103,7 +1104,7 @@
              (components/rail-bg))]
     (components/pane!
      "header" nil nil inner-w 52.0 false bg
-     (fn []
+     (fn [] (components/frame! 36.0)
        (apply components/row!
               (concat
                (when (:tabs-visible? slice)
@@ -1254,9 +1255,11 @@
            cmd)
       :else (components/muted! (:label n)))
     (doseq [e (get edges-by-from (:id n))]
-      (components/muted!
-       (str "    " (edge-glyph e) " [" (badge-of (:to e)) "]"
-            (when (:label e) (str " " (:label e))))))))
+      (components/row!
+       #(components/connector! (:kind e))
+       #(components/muted!
+         (str "[" (badge-of (:to e)) "]"
+              (when (:label e) (str " " (:label e)))))))))
 
 (defn- draw-expanded-map! [slice emit!]
   ;; depth-banded swimlanes from :depthcrawl-map: fixed rows

@@ -27,7 +27,13 @@
                           ui.text_strikethrough text-strikethrough
                           ui.diamond_rule diamond-rule
                           ui.elapsed_seconds elapsed-seconds
-                          std.sin sin}))
+                          ui.draw_connector draw-connector
+                          ui.frame_rect frame-rect
+                          ui.badge badge
+                          ui.text_scaled_wrapped text-scaled-wrapped
+                          std.sin sin
+                          std.fabs fabs
+                          std.pow pow}))
 
 ;; ---------- Imperial folio palettes ----------
 ;; Parchment (day/prep) vs Ibad Night (live table). Semantic
@@ -35,6 +41,34 @@
 ;; Threat sapho crimson, Determination Corrino gold, shields
 ;; Holtzman blue-violet. Read-aloud is always a dark memocorder
 ;; slate so it pops in both modes (trunk test).
+(defn hsv->rgb
+  "h degrees, s/v 0..1 -> [r g b]."
+  [h s v]
+  (let [c (* v s)
+        hp (/ h 60.0)
+        x (* c (- 1.0 (fabs (- (mod hp 2.0) 1.0))))
+        m (- v c)
+        [r g b] (cond (< hp 1.0) [c x 0.0] (< hp 2.0) [x c 0.0]
+                      (< hp 3.0) [0.0 c x] (< hp 4.0) [0.0 x c]
+                      (< hp 5.0) [x 0.0 c] :else [c 0.0 x])]
+    [(+ r m) (+ g m) (+ b m)]))
+(defn- lin [x]
+  (if (<= x 0.03928) (/ x 12.92)
+      (pow (/ (+ x 0.055) 1.055) 2.4)))
+(defn luminance [[r g b]]
+  (+ (* 0.2126 (lin r)) (* 0.7152 (lin g)) (* 0.0722 (lin b))))
+(defn contrast [a b]
+  (let [x (luminance a) y (luminance b)]
+    (/ (+ (max x y) 0.05) (+ (min x y) 0.05))))
+(defn ensure-contrast
+  "Lighten toward white until contrast vs bg >= floor (4.5)."
+  [col bg floor]
+  (loop [c col t 0.0]
+    (if (or (>= (contrast c bg) floor) (>= t 1.0))
+      c
+      (recur (mapv (fn [x] (+ x (* (- 1.0 x) 0.12))) c)
+             (+ t 0.12)))))
+
 (def palettes
   {:parchment {:dark? false
                :bg [0.93 0.87 0.72] :surface [0.97 0.93 0.82]
@@ -45,15 +79,30 @@
                :gm-bg [0.88 0.78 0.58] :gm-ink [0.38 0.30 0.20]
                :momentum [0.62 0.36 0.04] :threat [0.62 0.08 0.12]
                :determination [0.55 0.42 0.05] :shield [0.30 0.25 0.75]}
-   :ibad {:dark? true
-          :bg [0.05 0.07 0.12] :surface [0.08 0.11 0.18]
-          :rail [0.06 0.09 0.15] :ink [0.88 0.90 0.94]
-          :muted [0.55 0.62 0.72] :accent [0.25 0.48 0.88]
-          :teal [0.35 0.85 0.65] :amber [0.95 0.65 0.25]
-          :read-bg [0.02 0.03 0.06] :read-ink [0.94 0.95 0.98]
-          :gm-bg [0.15 0.13 0.17] :gm-ink [0.70 0.66 0.74]
-          :momentum [0.95 0.65 0.25] :threat [0.95 0.38 0.40]
-          :determination [0.92 0.75 0.30] :shield [0.62 0.58 1.00]}})
+   ;; Ibad Night derived in HSV around hue 222 (Eyes of Ibad);
+   ;; text/semantic colors pass a 4.5 contrast floor vs surface
+   :ibad (let [bg (hsv->rgb 222.0 0.58 0.12)
+               surface (hsv->rgb 222.0 0.52 0.18)
+               floor 4.5
+               ok (fn [c] (ensure-contrast c surface floor))]
+           {:dark? true
+            :bg bg :surface surface
+            :rail (hsv->rgb 222.0 0.55 0.15)
+            :ink (ok (hsv->rgb 222.0 0.08 0.94))
+            :muted (ok (hsv->rgb 222.0 0.28 0.72))
+            :accent (hsv->rgb 222.0 0.72 0.88)
+            :teal (ok (hsv->rgb 160.0 0.55 0.85))
+            :amber (ok (hsv->rgb 36.0 0.75 0.95))
+            :read-bg (hsv->rgb 222.0 0.65 0.06)
+            :read-ink (hsv->rgb 222.0 0.04 0.98)
+            :gm-bg (hsv->rgb 270.0 0.22 0.17)
+            :gm-ink (ensure-contrast (hsv->rgb 270.0 0.12 0.74)
+                                     (hsv->rgb 270.0 0.22 0.17)
+                                     floor)
+            :momentum (ok (hsv->rgb 36.0 0.75 0.95))
+            :threat (ok (hsv->rgb 358.0 0.62 0.95))
+            :determination (ok (hsv->rgb 44.0 0.68 0.92))
+            :shield (ok (hsv->rgb 252.0 0.45 1.00))})})
 (def semantic
   {:momentum [0.85 0.55 0.12] :threat [0.72 0.12 0.16]
    :determination [0.80 0.62 0.15] :scarlet [0.65 0.10 0.14]
@@ -88,6 +137,23 @@
 (defn diamond! [] (diamond-rule (nth (c :accent) 0)
                                 (nth (c :accent) 1)
                                 (nth (c :accent) 2)))
+(defn badge! [token s]
+  (let [col (c token)]
+    (badge (nth col 0) (nth col 1) (nth col 2) s)))
+(defn connector!
+  "Map/route connector: kind -> style+token (solid gold
+   progression/official, dashed amber pivot/smuggler,
+   dotted muted loop/off-guild)."
+  [kind]
+  (let [[style token] (case kind
+                        (:domain-pivot :hidden) [1 :momentum]
+                        (:loop :side-route) [2 :muted]
+                        [0 :determination])
+        col (c token)]
+    (draw-connector style (nth col 0) (nth col 1) (nth col 2))))
+(defn frame! [h]
+  (let [col (c :accent)]
+    (frame-rect h (nth col 0) (nth col 1) (nth col 2))))
 (defn seal!
   "Wax-seal lock mark: crimson medallion + label."
   [s] (threat! (str "(seal) " s)))
@@ -267,9 +333,10 @@
       (begin-pane (str "read-aloud-" label) (- right-w 24.0) 72.0
                   false (nth read-bg 0) (nth read-bg 1)
                   (nth read-bg 2))
-      (text-wrapped (nth read-ink 0) (nth read-ink 1)
-                    (nth read-ink 2)
-                    (str "READ ALOUD: " (:read-aloud entry)))
+      (text-scaled-wrapped (nth read-ink 0) (nth read-ink 1)
+                           (nth read-ink 2) 1.15
+                           (str "READ ALOUD: "
+                                (:read-aloud entry)))
       (end-pane)
       (when (:domain-tag entry)
         (amber! (str "Domain tag: " (:domain-tag entry))))
