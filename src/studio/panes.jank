@@ -125,7 +125,7 @@
                                      :rating v})))
           (do (components/amber! "Cue: Fill blank Skill (4-8), locks once set") (btn (str "Fill " (:label skill) " at 5")
                (char-cmd {:type :char/set-skill
-                          :skill (:id skill) :rating 5})))))))
+                          :skill (:id skill) :rating 5}))))))))
 
 (defn- draw-focuses-talents! [slice emit!]
   (let [{:keys [btn inp combo]} (controls emit!)
