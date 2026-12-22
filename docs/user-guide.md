@@ -55,10 +55,13 @@ Environment variables:
 
 ## The screen
 
-Three chronological phase tabs in the header: **1 Setup &
-Party** (dataset switcher with Rescan, world/entrance, Seeking
-preset, seed, roster and character creation — all setup, out of
-the way once play starts) → **2 Delve** → **3 Conflict**. In
+On launch, Setup & Party is a **launchpad**: New Campaign
+(dataset, world, Seeking, initial party) beside Load Saved
+Campaign (`campaign.edn`), with the live tabs hidden. Starting
+or loading a campaign turns Setup into the between-session
+**hub** (return button, campaign save/load, roster, Transit
+Lounge) and reveals the three chronological phase tabs:
+**1 Setup & Party** → **2 Delve** → **3 Conflict**. In
 Delve and Conflict a persistent utilities bar sits under the
 header: **Momentum (0–6)**, **Threat**, and the active PC's
 **2d20 skill roller**, one glance away in both phases. The loud
@@ -73,7 +76,8 @@ read aloud).
 
 ## Depthcrawl loop
 
-Pick a world and Seeking preset in **Setup & Party**, hit **Start Delve**, then **Entrance**.
+Pick a world and Seeking preset on the launchpad, hit
+**START CAMPAIGN**, then **Entrance**.
 
 **Seeking / Progress.** Presets: Quick (3–4) target 3, Standard
 (5–6) target 5, Deep (7–8) target 7. Progress is shown as X/Y;
@@ -108,10 +112,9 @@ domain tag above its prominent label button, with connectors
 listed under it -- quiet `->` for standard progression,
 `- - > Pivot: <Domain>` for a lateral domain pivot, and
 `.. > Loop` / `Repeated location` for loops. Special edges
-carry inline labels; progression needs no legend. Persistence
-(rock-anchored by default, or ever-shifting when a dataset
-declares it) is display metadata only -- nodes are never wiped
-between expeditions.
+carry inline labels; progression needs no legend. Persistence is rock-anchored by default. Nodes are never
+wiped between expeditions unless Ever-Shifting Ways is
+explicitly opted into for that world (see Macro pointcrawl).
 
 **Rolls.** Generating actions roll Location, Detail, and Event,
 each 2d20. Locations/Details/Encounters add Depth × 2, clamped to
@@ -143,18 +146,52 @@ active Conflict is left untouched.
 
 ## Macro pointcrawl
 
-Macro mode is the inter-planetary wrapper: four planet hubs plus
-the Guild Heighliner Transit Lounge. Routes between hubs are
-official or confidential, with layover dots; each dot rolls 1d20
-for a complication on 1–4. Three hidden routes stay masked until
-discovered, then become selectable. The Simple Side Route bypass
-uses a 1–6 encounter check and a Move/Communicate/Understand
-prompt; failure burns +1 interval and repeats.
+Inter-planetary travel lives in the **Guild Heighliner
+Transit Lounge**, inside the Setup & Party hub only -- never
+in the live Delve or Conflict screens. Four planet hubs plus
+the lounge itself; routes are standard, Hidden (masked until
+the GM marks them discovered, then selectable), or Simple
+Side Routes, with layover dots.
 
-Enter a Delve from any hub at Depth 0. Pointmaps are preserved per
-world and per entrance: returning to a planet restores its map;
-entering from a new entrance starts a fresh pointmap, optionally
-linked to existing nodes. Pointmaps are never pruned.
+**Transit.** Pick a destination route in the lounge: each
+dot rolls 1d20, and any 1-4 holds arrival behind a layover
+complication card (green read-aloud, amber GM notes) until
+you click **Complete Arrival**. Clean rolls (5-20) arrive
+immediately. The **Simple Side Route bypass** skips routes
+entirely: a 1-6 encounter check and a
+Move/Communicate/Understand prompt; failure burns +1
+interval and repeats.
+
+**Return delves.** **Enter <world> delve** in the lounge
+restores that world's stored map -- nodes, edges, Progress,
+and current node -- intact, and lands you in Delve. Pointmaps
+are also preserved per entrance: entering from a new entrance
+starts a fresh pointmap, optionally linked to existing
+nodes. Pointmaps are never pruned.
+
+**Ever-Shifting Ways (opt-in, off by default).** The lounge
+has a per-world Ever-shifting toggle, off for every world
+unless you turn it on (a dataset can also declare
+`:macro :ever-shifting-worlds`). Off means return maps are
+always preserved intact. On means returning to that world
+rolls 1d20 for each non-anchored node: 1-3 keeps it, 4-20
+wipes it -- the node stays on the map dimmed and marked
+`[wiped]`, not clickable, its edges dimmed -- while
+rock-anchored landmarks (including the Depth 0 entrance) are
+never rolled. If your current node is wiped, you resume at
+the deepest intact rock-anchored node. The lounge reports
+the last return (retained vs wiped) after you enter.
+
+![Setup hub with Transit Lounge](depthcrawl-gap3.png)
+
+**Campaign save/load.** **Save Campaign** writes
+`campaign.edn` beside the binary: macro state (current
+world, discovered routes, pending layover, ever-shifting
+opt-ins), every world's delve, the roster, and
+Momentum/Threat pools. **Load Campaign** (launchpad or hub)
+reads it back; load errors appear inline in the load card.
+Older files still load: a bare `party.edn` roster or a
+pre-macro session gets macro defaults, ever-shifting off.
 
 ## Abstract Imperium & Domain Pivot
 
@@ -184,9 +221,8 @@ shifting table rows. Table text is placeholder; replace it in
 Roster and creation live in **Setup & Party**; skill tests and
 pools are in the persistent utilities bar (Delve + Conflict);
 conflict, determination and extended tests are phase **3
-Conflict**; advancement is on the Setup sheet. Save/load the
-roster as `party.edn`
-(EDN, read with `*read-eval*` off).
+Conflict**; advancement is on the Setup sheet. Save/load the roster alone as `party.edn`, or the whole
+campaign as `campaign.edn` (EDN, read with `*read-eval*` off).
 
 ### Planned Creation
 
@@ -391,7 +427,12 @@ require `:domain-tag` per entry and declare `:domains` with
 inline (that's how Two Factions Engage works — any entry can).
 Seeking presets, macro hubs/routes, and `:character` data
 (skills, drives, archetypes, factions, talents) are likewise data
-in the same file; follow `dune.edn` as the reference.
+in the same file; follow `dune.edn` as the reference. Macro
+routes may declare `:kind :standard|:hidden|:side-route`;
+`:macro :layover-complications` maps transit rolls 1-4 to
+`{:title :read-aloud :gm-notes}` cards; `:macro
+:ever-shifting-worlds` is the dataset-level Ever-Shifting
+Ways opt-in (empty/absent = off everywhere).
 
 Party files are plain EDN too (`party.edn`); validate with the
 `party` CLI command before a session.

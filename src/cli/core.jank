@@ -1,5 +1,6 @@
 (ns cli.core
-  (:require [depthcrawl.schema :as schema]
+  (:require [depthcrawl.core :as router]
+            [depthcrawl.schema :as schema]
             [depthcrawl.engine :as engine]
             [depthcrawl.loader :as loader]
             [depthcrawl.character :as character]
@@ -40,7 +41,7 @@
     (println (str "    notes: " (:notes (:entry r))))
     (doseq [fu (:follow-ups r)] (print-result "follow-up encounters" fu))))
 
-(defn- step! [ds s cmd] (second (engine/step ds s cmd)))
+(defn- step! [ds s cmd] (second (router/step ds s cmd)))
 
 (defn- assert-eq! [label expected actual]
   (when (not= expected actual)

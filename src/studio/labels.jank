@@ -38,7 +38,7 @@
    :routes "Routes"
    :hidden-route "[Hidden Route masked]"
    :entrance-first "Start here: pick a world on the left, then click Entrance."
-   :macro-help "Travel between worlds (routes, layovers, bypasses)."
+   :macro-help "Guild Heighliner Transit Lounge: travel between worlds (Setup & Party hub only)."
    :delve-help "Explore one world, node by node."
    :abstract-help "Abstract: intrigue instead of geography -- pivot between domains (social, political, ...)."
    :pivot-help "Pivot = shift the scene to another domain. Targeted needs a lead; Blind rolls for the domain."

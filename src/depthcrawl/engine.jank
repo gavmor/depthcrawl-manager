@@ -50,7 +50,10 @@
    Go Around is unchanged mapped-route bypass; it never pivots.
 
    ADR-005 handoff: engine may seed a Conflict (depthcrawl.conflict)
-   from a crawl location; conflict never depends on engine."
+   from a crawl location; conflict never depends on engine.
+   ADR-010: macro-travel / return delves are quarantined in
+   depthcrawl.macro; engine never requires it and operates on
+   whichever active delve the router hydrated."
   (:require [depthcrawl.kernel :as kernel]
             [depthcrawl.conflict :as conflict]))
 
@@ -134,9 +137,19 @@
   {:world (first (:world-order dataset))
    :active-entrance (get-in dataset [:worlds (first (:world-order dataset)) :entrances 0 :id])
    :mode :delve :expedition-seq 1
-   :worlds-state {} :encounter-builder nil :pinned-cards []
-   :macro {:current-hub (first (get-in dataset [:macro :hub-order]))
-           :discovered-routes #{} :active-bypass nil :last-transit nil}
+   :worlds-state {} :delves-by-world {}
+   :encounter-builder nil :pinned-cards []
+   ;; :macro slice is owned by depthcrawl.macro (ADR-010);
+   ;; defaults only here so a fresh session is well-formed.
+   ;; Ever-shifting opt-ins default OFF (empty set).
+   :macro {:current-world (first (:world-order dataset))
+           :current-hub (let [w (first (:world-order dataset))]
+                          (if (contains? (get-in dataset [:macro :hubs]) w)
+                            w
+                            (first (get-in dataset [:macro :hub-order]))))
+           :discovered-routes #{} :pending-complication nil
+           :active-bypass nil :last-transit nil :last-return nil
+           :ever-shifting-worlds #{}}
    :depth 0 :progress 0 :current-node-id nil :nodes {}
    :domain (or (:default-domain dataset) (:id (first (:domains dataset))))
    :active-lead nil :pending-pivot nil
@@ -199,7 +212,7 @@
 (defn- snapshot [state]
   {:nodes (:nodes state) :node-order (:node-order state)
    :current-node-id (:current-node-id state) :next-node-id (:next-node-id state)
-   :depth (:depth state)})
+   :depth (:depth state) :progress (or (:progress state) 0)})
 (defn- save-pointmap [state]
   (assoc-in state [:worlds-state (:world state) :pointmaps (:active-entrance state)]
             (snapshot state)))
@@ -217,6 +230,7 @@
                  :mode (if (get-in dataset [:worlds world :abstract?])
                          :abstract :delve)
                  :pending-pivot nil
+                 :progress (or (:progress pm) (:progress saved) 0)
                  :depth (or (:depth pm) 0))))))
 
 (defn- generate [dataset state action depth dice & [opts]]
@@ -486,7 +500,7 @@
       :stay (no-generate dataset state :stay (:depth state)
                          (:current-node-id state) dice)
       :go-back (let [target (get (:nodes state) (:target-node-id event))]
-                 (if target
+                 (if (and target (not (:dimmed? target)))
                    (no-generate dataset state :go-back (:depth target)
                                 (:id target) dice)
                    state))
@@ -590,46 +604,6 @@
       state)
     :builder/unpin
     (update state :pinned-cards (fn [cs] (filterv #(not= (:id %) (:card-id event)) cs)))
-    :macro/set-mode (assoc state :mode (:mode event))
-    :macro/discover-route (update-in state [:macro :discovered-routes] conj (:route-id event))
-    :macro/travel
-    (let [route (first (filter #(= (:id %) (:route-id event)) (get-in dataset [:macro :routes])))
-          cur (get-in state [:macro :current-hub]) dest (:destination event)]
-      (if (and route (or (not (:hidden? route)) (contains? (get-in state [:macro :discovered-routes]) (:id route)))
-               (contains? (:endpoints route) cur) (contains? (:endpoints route) dest) (not= cur dest))
-        (let [rolls (mapv (fn [r] {:roll r :complication? (<= 1 r 4)})
-                          (take (:dots route) (or (get-in event [:dice :transit-rolls]) (repeat 20))))]
-          (-> state (assoc-in [:macro :current-hub] dest)
-              (assoc-in [:macro :last-transit] {:route-id (:id route) :origin cur :destination dest
-                                                :dots (:dots route) :rolls rolls
-                                                :complications (count (filter :complication? rolls))})))
-        state))
-    :macro/start-bypass
-    (let [check (get-in event [:dice :enc-check])]
-      (assoc-in state [:macro :active-bypass]
-                {:target-hub (:target-hub event) :intervals-burned 1
-                 :enc-check check :triggered? (and (integer? check) (<= 1 check 6))
-                 :awaiting-check? true :prompt "Move, Communicate, or Understand"}))
-    :macro/resolve-bypass
-    (if-let [b (get-in state [:macro :active-bypass])]
-      (if (:success? event)
-        (-> state (assoc-in [:macro :current-hub] (:target-hub b))
-            (assoc-in [:macro :active-bypass] nil)
-            (assoc-in [:macro :last-transit] {:bypass? true :destination (:target-hub b)
-                                              :intervals-burned (:intervals-burned b) :skill (:skill event)}))
-        (let [check (get-in event [:dice :enc-check])]
-          (assoc-in state [:macro :active-bypass]
-                    (assoc b :intervals-burned (inc (:intervals-burned b))
-                           :enc-check check :triggered? (and (integer? check) (<= 1 check 6))
-                           :awaiting-check? true))))
-      state)
-    :macro/enter-delve
-    (let [hub (get-in dataset [:macro :hubs (get-in state [:macro :current-hub])])
-          wid (or (:world-id event) (:world-id hub))]
-      (if (contains? (:worlds dataset) wid)
-        (assoc (select-world* dataset state wid (or (:entrance-id event) (:entrance-id hub)))
-               :mode :delve :depth 0)
-        state))
     :map/link-nodes
     (if (and (get (:nodes state) (:node-a event)) (get (:nodes state) (:node-b event))
              (not= (:node-a event) (:node-b event)))
@@ -660,7 +634,14 @@
    [:valid next-state] | [:invalid errors]. Unknown command types
    are invalid and leave state untouched (carried as :state)."
   [dataset state cmd]
-  (if (and (map? cmd) (keyword? (:type cmd)))
-    [:valid (step* dataset state cmd)]
+  (cond
+    (not (and (map? cmd) (keyword? (:type cmd))))
     [:invalid {:code :cmd/malformed :state state
-               :msg "Command must be a map with keyword :type."}]))
+               :msg "Command must be a map with keyword :type."}]
+    ;; ADR-010 quarantine: macro/return-delve commands belong to
+    ;; depthcrawl.macro via the depthcrawl.core top router.
+    (or (= "macro" (namespace (:type cmd)))
+        (= :delve/enter-world (:type cmd)))
+    [:invalid {:code :cmd/use-router :state state
+               :msg "Macro commands route via depthcrawl.core/step."}]
+    :else [:valid (step* dataset state cmd)]))

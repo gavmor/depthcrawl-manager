@@ -4,7 +4,8 @@
     :expect (fn [state] bool)} executed by one runner over the
    unified step contract. Both core_test and cli checks invoke
    run-all, so the suites cannot drift."
-  (:require [depthcrawl.engine :as engine]
+  (:require [depthcrawl.core :as router]
+            [depthcrawl.engine :as engine]
             [depthcrawl.character :as character]
             [depthcrawl.conflict :as conflict]
             [studio.projections :as projections]))
@@ -92,6 +93,15 @@
                :active-id id))))
 
 (defn- pc [party] (get (:characters party) :pc-1))
+
+(defn- campaign-fixture
+  "ADR-010 campaign state: session overrides over a fresh
+   session, party overrides over a fresh roster."
+  [dataset session-overrides party-overrides]
+  {:campaign/active? true
+   :session (merge (engine/initial-state dataset)
+                   session-overrides)
+   :party (merge (character/new-party) party-overrides)})
 
 (def catalog
   [{:name "scenario: entrance depth 0"
@@ -529,11 +539,187 @@
                      (= :move (:skill roller))
                      (projections/invariants-hold? p))))}
 
+   ;; ---- ADR-010 Gap 3: Stories F/G (routes adapted to dune.edn:
+   ;; arrakis-kaitain standard, arrakis-ix side-route,
+   ;; sietch-scrap-pipeline hidden arrakis-ix) ----
+   {:name "epic6/macro-transit-layover-complication"
+    :context :campaign
+    :init (fn [ds]
+            (campaign-fixture
+             ds {:macro {:current-world :arrakis
+                         :current-hub :arrakis
+                         :discovered-routes #{}
+                         :pending-complication nil
+                         :ever-shifting-worlds #{}}}
+             {}))
+    :cmds [{:cmd {:type :macro/transit :to-world :ix
+                  :route-id :sietch-scrap-pipeline :dice 12}
+            :expect-invalid? true
+            :expect-code :macro/route-not-discovered}
+           {:type :macro/transit :to-world :kaitain
+            :route-id :kaitain-arrakis :dice 3}
+           {:cmd {:type :macro/transit :to-world :ix
+                  :route-id :arrakis-ix :dice 15}
+            :expect-invalid? true
+            :expect-code :macro/pending-complication}
+           {:type :macro/resolve-complication}]
+    :expect (fn [c]
+              (let [s (:session c)]
+                (and (= :kaitain
+                        (get-in s [:macro :current-world]))
+                     (nil? (get-in s [:macro
+                                      :pending-complication]))
+                     (= 1 (get-in s [:macro :last-transit
+                                     :complications])))))}
+   {:name "epic6/macro-hidden-route-and-save-roundtrip"
+    :context :campaign
+    :init (fn [ds]
+            (campaign-fixture
+             ds {:macro {:current-world :arrakis
+                         :current-hub :arrakis
+                         :discovered-routes #{}
+                         :pending-complication nil
+                         :ever-shifting-worlds #{}}
+                 :delves-by-world
+                 {:arrakis {:current-node-id 1 :progress 2
+                            :nodes {} :edges []
+                            :node-order []}}}
+             {:characters {:pc-1 {:id :pc-1
+                                  :status :complete}}
+              :order [:pc-1] :active-id :pc-1
+              :pools {:momentum 3 :threat 2}}))
+    :cmds [{:type :macro/discover-route
+            :route-id :sietch-scrap-pipeline}
+           {:type :macro/transit :to-world :ix
+            :route-id :sietch-scrap-pipeline :dice 14}
+           {:type :campaign/load
+            :payload :state/snapshot-self}]
+    :expect (fn [c]
+              (let [s (:session c) p (:party c)]
+                (and (= :ix (get-in s [:macro :current-world]))
+                     (= #{:sietch-scrap-pipeline}
+                        (get-in s [:macro :discovered-routes]))
+                     (nil? (get-in s [:macro
+                                      :pending-complication]))
+                     (= 2 (get-in s [:delves-by-world :arrakis
+                                     :progress]))
+                     (= :complete
+                        (get-in p [:characters :pc-1 :status]))
+                     (= {:momentum 3 :threat 2} (:pools p)))))}
+   {:name "epic6/return-delve-persistent-world"
+    :context :campaign
+    :init (fn [ds]
+            (campaign-fixture
+             ds {:world :arrakis
+                 :macro {:current-world :arrakis
+                         :current-hub :arrakis
+                         :discovered-routes #{}
+                         :pending-complication nil
+                         :ever-shifting-worlds #{}}
+                 :delves-by-world
+                 {:ix {:current-node-id :ix-2 :progress 3
+                       :depth 1 :node-order [:ix-1 :ix-2]
+                       :nodes
+                       {:ix-1 {:id :ix-1 :depth 0
+                               :label "Transit Dock"
+                               :persistence :rock-anchored
+                               :state :visited}
+                        :ix-2 {:id :ix-2 :depth 1
+                               :label "Sub-level Foundry"
+                               :persistence :rock-anchored
+                               :parent-id :ix-1
+                               :state :current}}
+                       :edges [{:from :ix-1 :to :ix-2
+                                :kind :progression
+                                :state :active}]}}}
+             {}))
+    :cmds [{:type :macro/transit :to-world :ix
+            :route-id :arrakis-ix :dice 11}
+           {:type :delve/enter-world :world-id :ix}]
+    :expect (fn [c]
+              (let [s (:session c)]
+                (and (= :ix (:world s))
+                     (= :ix-2 (get-in s [:delves-by-world :ix
+                                         :current-node-id]))
+                     (= 3 (:progress s))
+                     (= :visited
+                        (get-in s [:delves-by-world :ix :nodes
+                                   :ix-1 :state]))
+                     (= :current
+                        (get-in s [:delves-by-world :ix :nodes
+                                   :ix-2 :state]))
+                     (= :active
+                        (get-in s [:delves-by-world :ix :edges
+                                   0 :state]))
+                     (= 2 (count (:nodes s))))))}
+   {:name "epic6/return-delve-arrakis-ever-shifting"
+    :context :campaign
+    ;; Ever-shifting explicitly enabled for arrakis in this
+    ;; fixture only; default (empty set) preserves everything.
+    :init (fn [ds]
+            (campaign-fixture
+             ds {:world :ix
+                 :macro {:current-world :ix
+                         :current-hub :ix
+                         :discovered-routes #{}
+                         :pending-complication nil
+                         :ever-shifting-worlds #{:arrakis}}
+                 :delves-by-world
+                 {:arrakis
+                  {:current-node-id :n-2 :progress 4 :depth 2
+                   :node-order [:n-0 :n-1 :n-2]
+                   :nodes
+                   {:n-0 {:id :n-0 :depth 0
+                          :label "Sietch Entrance"
+                          :persistence :rock-anchored
+                          :state :visited}
+                    :n-1 {:id :n-1 :depth 1
+                          :label "Exposed Basin"
+                          :persistence :ever-shifting
+                          :parent-id :n-0 :state :visited}
+                    :n-2 {:id :n-2 :depth 2
+                          :label "Spice Blow Ridge"
+                          :persistence :ever-shifting
+                          :parent-id :n-1 :state :current}}
+                   :edges [{:from :n-0 :to :n-1
+                            :kind :progression :state :active}
+                           {:from :n-1 :to :n-2
+                            :kind :progression
+                            :state :active}]}}}
+             {}))
+    :cmds [{:type :macro/transit :to-world :arrakis
+            :route-id :arrakis-ix :dice 16}
+           {:type :delve/enter-world :world-id :arrakis
+            :dice-by-node {:n-1 2 :n-2 14}}]
+    :expect (fn [c]
+              (let [s (:session c)
+                    delve (get-in s [:delves-by-world :arrakis])
+                    map-nodes (:nodes
+                               (projections/project-depthcrawl-map
+                                nil s))
+                    n-2 (first (filter #(= :n-2 (:id %))
+                                       map-nodes))]
+                (and (= :visited
+                        (get-in delve [:nodes :n-0 :state]))
+                     (= :visited
+                        (get-in delve [:nodes :n-1 :state]))
+                     (= :dimmed
+                        (get-in delve [:nodes :n-2 :state]))
+                     (true? (get-in delve [:nodes :n-2
+                                           :wiped?]))
+                     (= :active (get-in delve [:edges 0 :state]))
+                     (= :dimmed (get-in delve [:edges 1 :state]))
+                     ;; current falls back to anchored landmark
+                     (= :n-0 (:current-node-id s))
+                     (= :dimmed (:state n-2))
+                     (false? (:clickable? n-2)))))}
+
 ])
 
 (defn- step-for [context]
   (case context
-    :depthcrawl engine/step
+    :depthcrawl router/step
+    :campaign router/campaign-step
     :character character/step
     :conflict conflict/step))
 

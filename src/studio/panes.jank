@@ -845,10 +845,13 @@
                    (:successes lr) " successes "
                    (if (:passed? lr) "PASSED" "failed"))))))))))
 
-(defn- draw-setup-controls! [slice emit!]
+(defn- draw-setup-controls! [slice emit! view-state]
   (let [{:keys [btn inp combo]} (controls emit!)
-        lbls (:labels slice) target (:target slice)]
-    (components/ink! "Session setup (out of the way once play starts)")
+        lbls (:labels slice) target (:target slice)
+        hub? (= :hub view-state)]
+    (components/ink! (if hub?
+                       "Campaign setup"
+                       "NEW CAMPAIGN"))
     (components/muted! (labels/label :dataset-help))
     (components/muted! (labels/label :dataset))
     (combo "##dataset" (:dataset-file slice)
@@ -857,8 +860,13 @@
     (btn (labels/label :rescan) {:cmd :datasets/rescan})
     (separator)
     (text (:world lbls))
+    ;; Hub world switching is a return delve (macro quarantine);
+    ;; launchpad world choice is plain pre-campaign selection.
     (combo "##world" (:world slice) (:worlds slice) 260.0
-           (fn [v] (eng-cmd {:type :select-world :world v})))
+           (fn [v] (if hub?
+                     (eng-cmd {:type :delve/enter-world
+                               :world-id v})
+                     (eng-cmd {:type :select-world :world v}))))
     (text (labels/label :entry-point))
     (doseq [ent (:entrances slice)]
       (btn (labels/bracket (= (:id ent) (:active-entrance slice))
@@ -877,24 +885,159 @@
     (inp "##seed" (:seed-text slice) 160.0
          (fn [v] {:cmd :ui/seed :value v}))
     (separator)
-    (components/primary-btn! "Start Delve" 300.0 emit!
-                             {:cmd :view :view :delve})))
+    (when-not hub?
+      (components/primary-btn! "START CAMPAIGN" 300.0 emit!
+                               {:cmd :campaign/start}))))
+
+(defn- draw-transit-lounge!
+  "ADR-010 quarantine: rendered ONLY inside Setup & Party hub.
+   Destinations/routes, layover card, hidden-route unlocks,
+   Simple Side Route bypass, ever-shifting opt-ins (off by
+   default), and Enter-world return delve."
+  [lounge emit!]
+  (when lounge
+    (let [{:keys [btn check]} (controls emit!)]
+      (components/ink! "Guild Heighliner Transit Lounge")
+      (text (str "Current: "
+                 (get-in lounge [:current-world :label])
+                 " (hub: "
+                 (get-in lounge [:current-hub :label]) ")"))
+      (when-let [card (:layover-card lounge)]
+        (separator)
+        (components/amber!
+         (str "LAYOVER (rolled " (:roll card) "): "
+              (:title card)))
+        (components/teal!
+         (str "READ ALOUD: " (:read-aloud card)))
+        (components/muted!
+         (str "GM ONLY: " (:gm-notes card)))
+        (components/primary-btn!
+         (or (:clear-label card) "Complete Arrival")
+         300.0 emit!
+         (eng-cmd {:type :macro/resolve-complication})))
+      (separator)
+      (text (labels/label :routes))
+      (doseq [dest (:destinations lounge)]
+        (components/muted! (str "To " (:label dest)))
+        (doseq [route (:routes dest)]
+          (btn (str "Transit to " (:label dest) " via "
+                    (:label route) " [" (:micro-label route)
+                    ", " (:dots route) " dots]")
+               (eng-cmd {:type :macro/transit
+                         :to-world (:id dest)
+                         :route-id (:route-id route)
+                         :dice :roll}))))
+      (doseq [route (:discoverable lounge)]
+        (components/muted! (labels/label :hidden-route))
+        (btn (str "Mark discovered: " (:label route))
+             (eng-cmd {:type :macro/discover-route
+                       :route-id (:route-id route)})))
+      (separator)
+      (if-let [bypass (:bypass lounge)]
+        (do (text (str "Bypass to " (:target-label bypass)
+                       " intervals " (:intervals-burned bypass)
+                       " enc-check " (:enc-check bypass)
+                       (when (:triggered? bypass) " ENCOUNTER")
+                       " -- Move, Communicate, or Understand?"))
+            (components/row!
+             #(btn "Bypass success"
+                   (eng-cmd {:type :macro/resolve-bypass
+                             :skill :move :success? true}))
+             #(btn "Bypass failed (+1 interval)"
+                   (eng-cmd {:type :macro/resolve-bypass
+                             :skill :move :success? false
+                             :dice :roll}))))
+        (do (text "Simple Side Route bypass:")
+            (doseq [hub (:bypass-targets lounge)]
+              (btn (str "Bypass to " (:label hub))
+                   (eng-cmd {:type :macro/start-bypass
+                             :target-hub (:id hub)
+                             :dice :roll})))))
+      (separator)
+      (components/muted!
+       "Ever-Shifting Ways (opt-in per world, OFF by default; off = return maps always preserved intact):")
+      (doseq [w (:ever-shifting-worlds lounge)]
+        (check (str "Ever-shifting: " (:label w))
+               (:enabled? w)
+               (fn [v] (eng-cmd {:type :macro/set-ever-shifting
+                                 :world (:id w)
+                                 :enabled? v}))))
+      (when (:can-enter-delve? lounge)
+        (separator)
+        (components/primary-btn!
+         (:enter-label lounge) 320.0 emit!
+         (eng-cmd {:type :delve/enter-world
+                   :world-id (:enter-world-id lounge)})))
+      (when-let [ret (:last-return lounge)]
+        (components/muted!
+         (str "Last return: " (name (:world ret))
+              (if (:ever-shifting? ret)
+                (str " ever-shifting retained "
+                     (pr-str (:retained ret)) " wiped "
+                     (pr-str (:wiped ret)))
+                " map restored intact"))))
+      (when-let [tr (:last-transit lounge)]
+        (components/muted!
+         (str "Last transit: " (pr-str tr))))
+      (separator))))
 
 (defn draw-setup!
-  "Phase 1: dataset/world/seeking + roster/character creation."
+  "Setup & Party two states: :launchpad (New Campaign + Load
+   Saved Campaign + initial party, no live controls/lounge)
+   and :hub (return CTA, lifecycle saves, roster, quarantined
+   Transit Lounge above the character sheet)."
   [slice emit! inner-w inner-h]
   (let [rail-w 340.0 right-w (- inner-w rail-w 8.0)
-        dc (:depthcrawl slice) ch (:character slice)]
+        dc (:depthcrawl slice) ch (:character slice)
+        hub? (= :hub (:view-state slice))
+        {:keys [btn]} (controls emit!)]
     (components/pane! "setup-rail" 8.0 68.0 rail-w
                       (- inner-h 60.0) true components/rail-bg
                       (fn []
-                        (draw-setup-controls! dc emit!)
+                        (components/ink! (:title slice))
+                        (when hub?
+                          (btn (:return-label slice)
+                               {:cmd :view
+                                :view (:return-view slice)})
+                          (separator)
+                          (components/muted!
+                           "Lifecycle & saves")
+                          (components/row!
+                           #(btn (get-in slice
+                                         [:lifecycle :save-label])
+                                 {:cmd :campaign/save})
+                           #(btn (get-in slice
+                                         [:lifecycle :load-label])
+                                 {:cmd :campaign/load}))
+                          (when-let [err (get-in slice
+                                                 [:load-campaign
+                                                  :error])]
+                            (components/amber! (str err)))
+                          (separator))
+                        (draw-setup-controls! dc emit!
+                                              (:view-state slice))
+                        (when-not hub?
+                          (separator)
+                          (components/ink!
+                           "LOAD SAVED CAMPAIGN")
+                          (components/muted!
+                           "Reads campaign.edn beside the binary (old party.edn rosters load too).")
+                          (when-let [err (get-in slice
+                                                 [:load-campaign
+                                                  :error])]
+                            (components/amber! (str err)))
+                          (btn (get-in slice
+                                       [:load-campaign
+                                        :load-label])
+                               {:cmd :campaign/load}))
                         (separator)
                         (draw-roster! ch emit!)))
     (components/pane!
      "setup-sheet" (+ 16.0 rail-w) 68.0 right-w
      (- inner-h 60.0) true components/white
      (fn []
+       (when hub?
+         (draw-transit-lounge! (:transit-lounge slice) emit!))
        (if-not (:active ch)
          (text (labels/label :create-first))
          (do (components/ink! "Character creation & sheet")
@@ -927,7 +1070,10 @@
     (components/pane!
      "header" nil nil inner-w 52.0 false components/rail-bg
      (fn []
-       (apply components/row!
+       (if-not (:tabs-visible? slice)
+         (components/ink!
+          (str (:title slice) " -- Setup & Party"))
+         (apply components/row!
               (concat (map (fn [tab]
                              (fn [] (components/tab!
                                      (:label tab) (:active? tab)
@@ -936,7 +1082,7 @@
                                       :view (:id tab)})))
                            (:tabs slice))
                       [#(components/muted!
-                         (:header-line slice))]))))))
+                         (:header-line slice))])))))))
 
 (defn- draw-abstract! [slice emit!]
   (let [{:keys [btn]} (controls emit!)
@@ -1049,6 +1195,7 @@
             (str " (" (:domain-label n) ")"))
           (when (= :ever-shifting (:persistence n))
             " ever-shifting")
+          (when (= :dimmed (:state n)) " [wiped]")
           (when (:unconnected? n) " [unconnected]")))
     (cond
       (= :current (:state n))
@@ -1101,19 +1248,7 @@
     (components/muted!
      (str (:world-label slice) " - setup lives in Setup & Party"))
     (separator)
-    (text (labels/label :mode))
-    (components/row!
-     #(components/toggle-btn! "Delve" (= :delve (:mode slice))
-                              emit!
-                              (eng-cmd {:type :macro/set-mode
-                                        :mode :delve}))
-     #(components/toggle-btn! "Macro (travel)"
-                              (= :macro (:mode slice)) emit!
-                              (eng-cmd {:type :macro/set-mode
-                                        :mode :macro})))
-    (components/muted! (labels/label
-                        (if (= :macro (:mode slice))
-                          :macro-help :delve-help)))
+    (components/muted! (labels/label :delve-help))
     (separator)
     (text (str (:progress lbls) " " (:progress slice) "/" target
                (when (:seeking-reached? slice) "  REACHED")))
@@ -1228,64 +1363,10 @@
          emit!))
       (separator))))
 
-(defn- draw-macro! [slice emit!]
-  (let [{:keys [btn]} (controls emit!) macro (:macro slice)]
-    (text (str "Current hub: " (:current-hub-label macro)))
-    (doseq [hub (:hubs macro)]
-      (text (str (:label hub)
-                 (when (:entrance-label hub)
-                   (str " -- Depth 0 Entrance: "
-                        (:entrance-label hub))))))
-    (when (:can-enter-delve? macro)
-      (btn "Step off into Delve Mode"
-           (eng-cmd {:type :macro/enter-delve})))
-    (separator)
-    (text (labels/label :routes))
-    (doseq [route (:routes macro)]
-      (if (:visible? route)
-        (do (text (str (:label route) " (" (:path-type route)
-                       ", " (:dots route) " dots)"))
-            (doseq [dest (:destinations route)]
-              (btn (str "Travel to " (:label dest)
-                        " via " (:label route))
-                   (eng-cmd {:type :macro/travel
-                             :route-id (:id route)
-                             :destination (:id dest)
-                             :dice :roll}))))
-        (do (components/muted! (labels/label :hidden-route))
-            (btn (str "Mark discovered: " (:label route))
-                 (eng-cmd {:type :macro/discover-route
-                           :route-id (:id route)})))))
-    (separator)
-    (if-let [bypass (:bypass macro)]
-      (do (text (str "Bypass to " (:target-label bypass)
-                     " intervals " (:intervals-burned bypass)
-                     " enc-check " (:enc-check bypass)
-                     (when (:triggered? bypass) " ENCOUNTER")
-                     " -- Move, Communicate, or Understand?"))
-          (components/row!
-           #(btn "Bypass success"
-                 (eng-cmd {:type :macro/resolve-bypass
-                           :skill :move :success? true}))
-           #(btn "Bypass failed (+1 interval)"
-                 (eng-cmd {:type :macro/resolve-bypass
-                           :skill :move :success? false
-                           :dice :roll}))))
-      (do (text "Simple Side Route bypass:")
-          (doseq [hub (:bypass-targets macro)]
-            (btn (str "Bypass to " (:label hub))
-                 (eng-cmd {:type :macro/start-bypass
-                           :target-hub (:id hub)
-                           :dice :roll})))))
-    (when-let [tr (:last-transit macro)]
-      (text (str "Last transit: " (pr-str tr))))))
-
 (defn- draw-cards! [slice emit! right-w]
   (let [node (:current-node slice) turn (:last-turn slice)]
     (draw-builder! slice emit!)
-    (if (= :macro (:mode slice))
-      (draw-macro! slice emit!)
-      (if-not node
+    (if-not node
         (do (components/ink! (labels/label :entrance-first))
             (components/muted!
              "Entrance rolls the first location, detail and event. Read the green READ ALOUD box to your players; amber GM ONLY notes stay secret."))
@@ -1311,7 +1392,7 @@
                  "RUN CONFLICT" 260.0 emit!
                  {:cmd :run-conflict :source :triggered}))
               (components/card! "encounters" (:encounter turn)
-                                right-w)))))))
+                                right-w))))))
 
 (defn draw-depthcrawl! [slice emit! inner-w inner-h]
   (let [rail-w (if (:map-expanded? slice) 560.0 340.0) right-w (- inner-w rail-w 8.0)]

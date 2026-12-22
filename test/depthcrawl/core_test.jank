@@ -1,5 +1,6 @@
 (ns depthcrawl.core-test
-  (:require [depthcrawl.schema :as schema]
+  (:require [depthcrawl.core :as router]
+            [depthcrawl.schema :as schema]
             [depthcrawl.engine :as engine]
             [depthcrawl.loader :as loader]
             [depthcrawl.character :as character]
@@ -10,7 +11,7 @@
             [studio.labels :as labels]
             [studio.projections :as projections]))
 
-(defn- step! [ds s cmd] (second (engine/step ds s cmd)))
+(defn- step! [ds s cmd] (second (router/step ds s cmd)))
 
 (defn check [label expected actual]
   (println (if (= expected actual) "ok  " "FAIL") label
@@ -1119,12 +1120,14 @@
                   [(count (:pinned-cards s4)) (count (:pinned-cards s5))]))
          (check "epic2 macro hubs" 5 (count (get-in dataset [:macro :hubs])))
          (check "epic2 hidden routes masked" false
-                (let [s0 (engine/initial-state dataset)
+                (let [s0 (assoc-in (engine/initial-state dataset)
+                                   [:macro :current-hub] :salusa-secundus)
                       s1 (step! dataset s0 {:type :macro/travel :route-id :koro-extraction-lane
                                                   :destination :arrakis :dice {:transit-rolls [3]}})]
                   (= :arrakis (get-in s1 [:macro :current-hub]))))
          (check "epic2 travel complications" [1 :arrakis]
-                (let [s1 (step! dataset (engine/initial-state dataset)
+                (let [s1 (step! dataset (assoc-in (engine/initial-state dataset)
+                                                  [:macro :current-hub] :kaitain)
                                       {:type :macro/travel :route-id :kaitain-arrakis
                                        :destination :arrakis :dice {:transit-rolls [3]}})]
                   [(get-in s1 [:macro :last-transit :complications])
@@ -1162,6 +1165,81 @@
                       s1 (act dataset s0 :entrance quiet)
                       s2 (step! dataset s1 {:type :select-world :world :arrakis :entrance-id :deep-erg-smuggler})]
                   [(count (:nodes s2)) (some? (get-in s2 [:worlds-state :arrakis :pointmaps :arrakeen-patrol-edge]))]))
+         ;; ADR-010 quarantine + Gap 3 deltas
+         (check "adr010 engine rejects macro (router only)"
+                [:invalid :cmd/use-router]
+                (let [r (engine/step dataset
+                                     (engine/initial-state dataset)
+                                     {:type :macro/transit})]
+                  [(first r) (:code (second r))]))
+         (check "adr010 lounge only in setup hub"
+                [:launchpad nil :hub true false]
+                (let [s (engine/initial-state dataset)
+                      p (character/new-party)
+                      launch (projections/project-all
+                              dataset s p
+                              {:view :setup
+                               :campaign-active? false})
+                      hub (projections/project-all
+                           dataset s p
+                           {:view :setup
+                            :campaign-active? true})]
+                  [(get-in launch [:setup :view-state])
+                   (get-in launch [:setup :transit-lounge])
+                   (get-in hub [:setup :view-state])
+                   (some? (get-in hub [:setup :transit-lounge]))
+                   (contains? (:depthcrawl hub) :macro)]))
+         (check "adr010 undiscovered hidden not in destinations"
+                false
+                (let [s (engine/initial-state dataset)
+                      lounge (get-in (projections/project-all
+                                      dataset s
+                                      (character/new-party)
+                                      {:view :setup
+                                       :campaign-active? true})
+                                     [:setup :transit-lounge])]
+                  (boolean
+                   (some #(= :sietch-scrap-pipeline
+                             (:route-id %))
+                         (mapcat :routes
+                                 (:destinations lounge))))))
+         (check "adr010 ever-shifting OFF by default preserves"
+                [:n-2 :current]
+                (let [s0 (-> (engine/initial-state dataset)
+                             (assoc :world :ix)
+                             (assoc-in [:macro :current-world] :ix)
+                             (assoc-in [:macro :current-hub] :ix)
+                             (assoc-in [:delves-by-world :arrakis]
+                                       {:current-node-id :n-2
+                                        :progress 4 :depth 2
+                                        :node-order [:n-0 :n-2]
+                                        :nodes {:n-0 {:id :n-0 :depth 0 :persistence :rock-anchored :state :visited}
+                                                :n-2 {:id :n-2 :depth 2 :persistence :ever-shifting :parent-id :n-0 :state :current}}
+                                        :edges [{:from :n-0 :to :n-2 :kind :progression :state :active}]}))
+                      s1 (step! dataset s0
+                                {:type :delve/enter-world
+                                 :world-id :arrakis
+                                 :dice-by-node {:n-2 20}})]
+                  [(:current-node-id s1)
+                   (get-in s1 [:delves-by-world :arrakis
+                               :nodes :n-2 :state])]))
+         (check "adr010 old party save defaults macro"
+                [:valid :arrakis #{}]
+                (let [r (router/save->campaign
+                         dataset
+                         {:characters {} :order []
+                          :pools {:momentum 1 :threat 0}})]
+                  [(first r)
+                   (get-in r [1 :session :macro :current-world])
+                   (get-in r [1 :session :macro
+                              :ever-shifting-worlds])]))
+         (check "adr010 old session save defaults roster/pools"
+                [:valid {} {:momentum 0 :threat 0}]
+                (let [r (router/save->campaign
+                         dataset {:world :ix :nodes {}})]
+                  [(first r)
+                   (get-in r [1 :party :characters])
+                   (get-in r [1 :party :pools])]))
          (check "rng deterministic" (engine/rng-next 42 20)
                 (engine/rng-next 42 20))
          ;; Epic 6 Abstract / Domain-Pivot

@@ -1,0 +1,681 @@
+(ns depthcrawl.macro
+  "ADR-010 quarantined bounded context: Story F Macro-Travel
+   (Guild Heighliner Transit Lounge) and Story G Return Delves
+   (persistent vs ever-shifting maps). Campaign timescale, kept
+   out of the single-session delve loop.
+
+   Public API is exactly two symbols: `step` and
+   `project-transit-lounge`. Everything else is private.
+   Depends downward on depthcrawl.kernel only; engine, conflict
+   and character never require this namespace. The top router
+   (depthcrawl.core) sends :macro/* and :delve/enter-world here;
+   projections mount the lounge only inside Setup & Party hub.
+
+   State slice: [:macro {:current-world :current-hub
+   :discovered-routes #{} :pending-complication nil|card
+   :active-bypass :last-transit :last-return
+   :ever-shifting-worlds #{}}] plus [:delves-by-world
+   {world {:current-node-id :progress :depth :nodes :edges
+   :node-order :next-node-id :entrance-id}}]. The active delve
+   still lives in the flat session fields engine operates on;
+   enter-world snapshots the outgoing delve into
+   :delves-by-world (and the legacy per-entrance pointmap) and
+   hydrates the incoming one back into those fields. That
+   hand-off is the whole seam.
+
+   Ever-Shifting Ways is OPT-IN and OFF by default (Gavin
+   dropped terrain/reset wipe 2026-12-20; pointmaps are always
+   preserved unless a world is explicitly enabled via dataset
+   [:macro :ever-shifting-worlds], world :ever-shifting?, or
+   state [:macro :ever-shifting-worlds] / the Setup hub toggle
+   :macro/set-ever-shifting). When enabled for a world, return
+   rolls 1d20 per non-anchored node: 1-3 retained, 4-20 wiped
+   (dimmed, not deleted); rock-anchored nodes are never rolled."
+  (:require [depthcrawl.kernel :as kernel]))
+
+;; ---------- private helpers ----------
+
+(defn- invalid [code msg]
+  [:invalid {:code code :msg msg}])
+
+(defn- routes [dataset] (get-in dataset [:macro :routes]))
+(defn- hubs [dataset] (get-in dataset [:macro :hubs]))
+
+(defn- route-by-id [dataset route-id]
+  (first (filter #(= route-id (:id %)) (routes dataset))))
+
+(defn- route-kind [route]
+  (or (:kind route)
+      (cond (:hidden? route) :hidden
+            :else :standard)))
+
+(defn- ensure-macro
+  "Default the :macro slice (old saves / partial fixtures):
+   current world/hub fall back to the session world, then the
+   dataset order; discovered routes and ever-shifting opt-ins
+   default to empty sets (ever-shifting OFF)."
+  [dataset state]
+  (let [m (:macro state)
+        world (or (:current-world m) (:world state)
+                  (first (:world-order dataset)))
+        hub (or (:current-hub m)
+                (when (contains? (hubs dataset) world) world)
+                (first (get-in dataset [:macro :hub-order])))]
+    (assoc state :macro
+           (merge {:discovered-routes #{}
+                   :pending-complication nil
+                   :active-bypass nil
+                   :last-transit nil
+                   :last-return nil
+                   :ever-shifting-worlds #{}}
+                  m
+                  {:current-world world
+                   :current-hub hub
+                   :discovered-routes
+                   (set (:discovered-routes m))
+                   :ever-shifting-worlds
+                   (set (:ever-shifting-worlds m))}))))
+
+(defn- world-label [dataset world]
+  (or (get-in dataset [:worlds world :label])
+      (get-in dataset [:macro :hubs world :label])
+      (when world (name world))))
+
+(defn- hub-world [dataset hub]
+  (get-in dataset [:macro :hubs hub :world-id]))
+
+(defn- edges-of
+  "Derive progression edges from node parent links, preserving
+   any stored edge state for the same from/to pair."
+  [nodes node-order stored-edges]
+  (let [stored (into {} (map (fn [e] [[(:from e) (:to e)] e])
+                              stored-edges))]
+    (vec (keep (fn [id]
+                 (let [parent (:parent-id (get nodes id))]
+                   (when (and parent (contains? nodes parent))
+                     (merge {:from parent :to id
+                             :kind :progression :state :active}
+                            (get stored [parent id])))))
+               node-order))))
+
+(defn- snapshot-active
+  "Store the flat active delve under :delves-by-world (and the
+   legacy per-entrance pointmap engine/select-world* reads).
+   An empty flat delve never overwrites a stored map."
+  [dataset state]
+  (let [world (:world state)
+        stored (get-in state [:delves-by-world world])]
+    (if (or (nil? world)
+            (and (empty? (:nodes state)) (seq (:nodes stored))))
+      state
+      (let [order (vec (or (seq (:node-order state))
+                           (keys (:nodes state))))
+            entry {:current-node-id (:current-node-id state)
+                   :progress (or (:progress state)
+                                 (:progress stored) 0)
+                   :depth (or (:depth state) 0)
+                   :nodes (:nodes state)
+                   :edges (edges-of (:nodes state) order
+                                    (:edges stored))
+                   :node-order order
+                   :next-node-id (or (:next-node-id state) 1)
+                   :entrance-id (:active-entrance state)}
+            entrance (or (:active-entrance state)
+                         (get-in dataset
+                                 [:worlds world :entrances 0 :id]))]
+        (-> state
+            (assoc-in [:delves-by-world world] entry)
+            (assoc-in [:worlds-state world :pointmaps entrance]
+                      {:nodes (:nodes entry)
+                       :node-order order
+                       :current-node-id (:current-node-id entry)
+                       :next-node-id (:next-node-id entry)
+                       :depth (:depth entry)
+                       :progress (:progress entry)}))))))
+
+(defn- hydrate-node [id node edges]
+  (let [exits (set (concat (:exits node)
+                           (keep (fn [e]
+                                   (cond (= id (:from e)) (:to e)
+                                         (= id (:to e)) (:from e)
+                                         :else nil))
+                                 edges)))
+        node (assoc node :id (or (:id node) id)
+                    :depth (or (:depth node) (:tier node) 0)
+                    :tier (or (:tier node) (:depth node) 0)
+                    :exits exits)]
+    (if (kernel/graph-node? node)
+      node
+      ;; DepthNode factory is registered by engine at load; if it
+      ;; was never loaded, keep the plain map rather than throw.
+      (try (kernel/hydrate-node :depth-node node)
+           (catch cpp/jank.runtime.object_ref _ node)))))
+
+(defn- restore-delve [dataset state world]
+  (let [entry (get-in state [:delves-by-world world])
+        ;; fall back to the legacy per-entrance pointmap
+        entrance (or (:entrance-id entry)
+                     (get-in dataset
+                             [:macro :hubs world :entrance-id])
+                     (get-in dataset
+                             [:worlds world :entrances 0 :id]))
+        pm (get-in state [:worlds-state world :pointmaps entrance])
+        nodes-src (or (:nodes entry) (:nodes pm) {})
+        edges (vec (or (:edges entry)
+                       (edges-of nodes-src
+                                 (vec (keys nodes-src)) [])))
+        order (vec (or (seq (:node-order entry))
+                       (seq (:node-order pm))
+                       (keys nodes-src)))
+        nodes (into {}
+                    (map (fn [[id node]]
+                           [id (hydrate-node id node edges)])
+                         nodes-src))
+        current (or (:current-node-id entry)
+                    (:current-node-id pm))]
+    (-> state
+        (assoc :world world
+               :active-entrance entrance
+               :nodes nodes
+               :node-order order
+               :current-node-id current
+               :next-node-id (or (:next-node-id entry)
+                                 (:next-node-id pm) 1)
+               :depth (or (:depth (get nodes current))
+                          (:depth entry) (:depth pm) 0)
+               :progress (or (:progress entry)
+                             (:progress pm)
+                             (:progress state) 0)
+               :mode (if (get-in dataset
+                                 [:worlds world :abstract?])
+                       :abstract :delve)
+               :pending-confirm nil
+               :pending-pivot nil)
+        (assoc-in [:delves-by-world world]
+                  {:current-node-id current
+                   :progress (or (:progress entry)
+                                 (:progress pm)
+                                 (:progress state) 0)
+                   :depth (or (:depth (get nodes current))
+                              (:depth entry) (:depth pm) 0)
+                   :nodes nodes
+                   :edges edges
+                   :node-order order
+                   :next-node-id (or (:next-node-id entry)
+                                     (:next-node-id pm) 1)
+                   :entrance-id entrance}))))
+
+(defn- ever-shifting-enabled? [dataset state world]
+  (boolean
+   (or (contains? (set (get-in dataset
+                               [:macro :ever-shifting-worlds]))
+                  world)
+       (get-in dataset [:worlds world :ever-shifting?])
+       (contains? (get-in state [:macro :ever-shifting-worlds])
+                  world))))
+
+(defn- anchored? [node]
+  (or (= :rock-anchored (:persistence node))
+      (true? (:anchored node))
+      (and (nil? (:persistence node))
+           (nil? (:anchored node))
+           (zero? (or (:depth node) (:tier node) 0)))))
+
+(defn- apply-ever-shifting
+  "Opt-in only: roll per non-anchored node (explicit
+   :dice-by-node wins, else kernel LCG threaded from :rng).
+   1-3 retained, 4-20 wiped/dimmed; edges touching a wiped
+   node dim. Current-node falls back to the deepest intact
+   rock-anchored node so the party never resumes in a wiped
+   cell. Returns state with :last-return summary."
+  [dataset state world cmd]
+  (let [entry (get-in state [:delves-by-world world])
+        nodes (:nodes entry)
+        order (:node-order entry)
+        dice-by-node (:dice-by-node cmd)
+        seed0 (or (:rng state) (:seed state) 42)
+        rolled (reduce
+                (fn [acc id]
+                  (let [node (get nodes id)]
+                    (if (anchored? node)
+                      (update acc :anchored conj id)
+                      (let [explicit (get dice-by-node id)
+                            [roll seed] (if (integer? explicit)
+                                          [explicit (:seed acc)]
+                                          (kernel/draw-d20
+                                           (:seed acc)))]
+                        (-> acc
+                            (assoc :seed seed)
+                            (update (if (<= 1 roll 3)
+                                      :retained :wiped)
+                                    conj id)
+                            (assoc-in [:rolls id] roll))))))
+                {:seed seed0 :anchored [] :retained []
+                 :wiped [] :rolls {}}
+                order)
+        wiped (set (:wiped rolled))
+        nodes' (into {}
+                     (map (fn [[id node]]
+                            [id (cond
+                                  (contains? wiped id)
+                                  (assoc node :wiped? true
+                                         :dimmed? true
+                                         :state :dimmed)
+                                  (contains? (set (:retained rolled))
+                                             id)
+                                  (assoc node :wiped? false
+                                         :dimmed? false
+                                         :state (if (= id (:current-node-id entry))
+                                                  :current :visited))
+                                  :else node)])
+                          nodes))
+        edges' (mapv (fn [e]
+                       (assoc e :state
+                              (if (or (contains? wiped (:from e))
+                                      (contains? wiped (:to e)))
+                                :dimmed :active)))
+                     (:edges entry))
+        current (:current-node-id entry)
+        fallback (when (contains? wiped current)
+                   (let [intact (filter #(not (contains? wiped %))
+                                        order)
+                         anchored-intact
+                         (filter #(anchored? (get nodes %)) intact)
+                         pool (if (seq anchored-intact)
+                                anchored-intact intact)]
+                     (last (sort-by
+                            (fn [id]
+                              (or (:depth (get nodes id)) 0))
+                            pool))))
+        current' (or fallback current)
+        state' (-> state
+                   (assoc :rng (:seed rolled)
+                          :nodes nodes'
+                          :current-node-id current'
+                          :depth (or (:depth (get nodes' current'))
+                                     (:depth state) 0))
+                   (assoc-in [:delves-by-world world :nodes] nodes')
+                   (assoc-in [:delves-by-world world :edges] edges')
+                   (assoc-in [:delves-by-world world
+                              :current-node-id] current')
+                   (assoc-in [:macro :last-return]
+                             {:world world
+                              :ever-shifting? true
+                              :anchored (:anchored rolled)
+                              :retained (:retained rolled)
+                              :wiped (:wiped rolled)
+                              :rolls (:rolls rolled)}))]
+    state'))
+
+(defn- enter-world [dataset state cmd]
+  (let [state (ensure-macro dataset state)
+        world (or (:world-id cmd)
+                  (hub-world dataset
+                             (get-in state [:macro :current-hub])))]
+    (cond
+      (get-in state [:macro :pending-complication])
+      (invalid :macro/pending-complication
+               "Resolve the layover complication before entering a world.")
+      (or (nil? world)
+          (not (contains? (:worlds dataset) world)))
+      (invalid :macro/unknown-world
+               (str "Unknown world: " world))
+      :else
+      (let [enabled? (ever-shifting-enabled? dataset state world)
+            restored (-> (snapshot-active dataset state)
+                         (restore-delve dataset world)
+                         (assoc-in [:macro :current-world] world)
+                         (assoc-in [:macro :current-hub]
+                                   (if (contains? (hubs dataset)
+                                                  world)
+                                     world
+                                     (get-in state
+                                             [:macro :current-hub])))
+                         (assoc-in [:macro :last-return]
+                                   {:world world
+                                    :ever-shifting? enabled?
+                                    :anchored []
+                                    :retained []
+                                    :wiped []}))]
+        [:valid (if enabled?
+                  (apply-ever-shifting dataset restored world cmd)
+                  restored)]))))
+
+(defn- layover-card [dataset roll route from dest rolls]
+  (let [table (get-in dataset [:macro :layover-complications])
+        card (cond (map? table) (get table roll)
+                   (vector? table)
+                   (first (filter #(= roll (:roll %)) table))
+                   :else nil)]
+    (merge {:roll roll
+            :title "Heighliner Layover"
+            :read-aloud
+            "The Heighliner holds in fold-space while Guild inspectors work the concourse."
+            :gm-notes
+            "A layover complication: delay, inspection, or an unwanted encounter before arrival."
+            :clear-label "Complete Arrival"}
+           card
+           {:roll roll :route-id (:id route)
+            :from from :to-world dest :destination dest
+            :rolls rolls})))
+
+(defn- arrive [dataset state route from dest rolls]
+  (let [world (hub-world dataset dest)]
+    (-> state
+        (assoc-in [:macro :current-hub] dest)
+        (assoc-in [:macro :pending-complication] nil)
+        (cond-> world
+          (assoc-in [:macro :current-world] world))
+        (assoc-in [:macro :last-transit]
+                  {:route-id (:id route) :origin from
+                   :destination dest :dots (:dots route)
+                   :rolls (mapv (fn [r]
+                                  {:roll r
+                                   :complication? (<= 1 r 4)})
+                                rolls)
+                   :complications
+                   (count (filter #(<= 1 % 4) rolls))}))))
+
+(defn- transit [dataset state cmd]
+  (let [state (ensure-macro dataset state)
+        route (route-by-id dataset (:route-id cmd))
+        from (get-in state [:macro :current-hub])
+        dest (or (:to-world cmd) (:destination cmd))
+        dice (:dice cmd)
+        provided (cond (integer? dice) [dice]
+                       (vector? dice) dice
+                       (map? dice) (:transit-rolls dice)
+                       :else nil)
+        dots (max 1 (or (:dots route) 1))
+        rolls (vec (take dots (concat provided (repeat 20))))]
+    (cond
+      (get-in state [:macro :pending-complication])
+      (invalid :macro/pending-complication
+               "A layover complication is unresolved; complete arrival first.")
+      (nil? route)
+      (invalid :macro/unknown-route
+               (str "Unknown route: " (:route-id cmd)))
+      (and (or (:hidden? route) (= :hidden (route-kind route)))
+           (not (contains?
+                 (get-in state [:macro :discovered-routes])
+                 (:id route))))
+      (invalid :macro/route-not-discovered
+               (str "Route not discovered: " (:id route)))
+      (or (nil? dest) (= from dest)
+          (not (contains? (:endpoints route) from))
+          (not (contains? (:endpoints route) dest)))
+      (invalid :macro/route-not-connected
+               "Route does not connect the current hub to that destination.")
+      (and provided
+           (not (every? #(and (integer? %) (<= 1 % 20))
+                        provided)))
+      (invalid :macro/invalid-dice
+               "Transit dice must be integers 1-20.")
+      :else
+      (let [bad (first (filter #(<= 1 % 4) rolls))]
+        (if bad
+          [:valid (assoc-in state [:macro :pending-complication]
+                            (layover-card dataset bad route
+                                          from dest rolls))]
+          [:valid (arrive dataset state route from dest rolls)])))))
+
+(defn- travel-legacy
+  "Epic 2 :macro/travel: complications are counted in
+   :last-transit and arrival is immediate (no held layover).
+   Kept for compatibility; new UI uses :macro/transit."
+  [dataset state cmd]
+  (let [state (ensure-macro dataset state)
+        route (route-by-id dataset (:route-id cmd))
+        from (get-in state [:macro :current-hub])
+        dest (:destination cmd)]
+    (if (and route
+             (or (not (:hidden? route))
+                 (contains?
+                  (get-in state [:macro :discovered-routes])
+                  (:id route)))
+             (contains? (:endpoints route) from)
+             (contains? (:endpoints route) dest)
+             (not= from dest))
+      (let [rolls (vec (take (:dots route)
+                             (concat (get-in cmd
+                                             [:dice :transit-rolls])
+                                     (repeat 20))))]
+        [:valid (arrive dataset state route from dest rolls)])
+      [:valid state])))
+
+;; ---------- public export 1: step ----------
+
+(defn- step-dispatch [_dataset _state cmd] (:type cmd))
+
+(defmulti step
+  "ADR-010 unified macro contract:
+   (step dataset state cmd) -> [:valid next-state] |
+   [:invalid {:code kw :msg str}]. Commands:
+   :macro/discover-route {:route-id}
+   :macro/transit {:to-world :route-id :dice int|[int]}
+   :macro/resolve-complication {}
+   :delve/enter-world {:world-id :dice-by-node {id int}}
+   :macro/set-ever-shifting {:world :enabled?} (opt-in, off
+     by default)
+   Legacy Epic 2, same quarantine: :macro/travel,
+   :macro/start-bypass, :macro/resolve-bypass,
+   :macro/enter-delve, :macro/set-mode."
+  #'step-dispatch)
+
+(defmethod step :macro/discover-route [dataset state cmd]
+  (let [state (ensure-macro dataset state)]
+    (if (route-by-id dataset (:route-id cmd))
+      [:valid (update-in state [:macro :discovered-routes]
+                         conj (:route-id cmd))]
+      (invalid :macro/unknown-route
+               (str "Unknown route: " (:route-id cmd))))))
+
+(defmethod step :macro/transit [dataset state cmd]
+  (transit dataset state cmd))
+
+(defmethod step :macro/resolve-complication [dataset state _cmd]
+  (let [state (ensure-macro dataset state)
+        pending (get-in state [:macro :pending-complication])]
+    (if pending
+      (let [route (route-by-id dataset (:route-id pending))]
+        [:valid (arrive dataset state route (:from pending)
+                        (:destination pending)
+                        (:rolls pending))])
+      (invalid :macro/no-pending-complication
+               "No layover complication to resolve."))))
+
+(defmethod step :delve/enter-world [dataset state cmd]
+  (enter-world dataset state cmd))
+
+(defmethod step :macro/enter-delve [dataset state cmd]
+  (enter-world dataset state
+               (assoc cmd :world-id
+                      (or (:world-id cmd)
+                          (hub-world
+                           dataset
+                           (get-in (ensure-macro dataset state)
+                                   [:macro :current-hub]))))))
+
+(defmethod step :macro/set-ever-shifting [dataset state cmd]
+  (let [state (ensure-macro dataset state)
+        world (:world cmd)]
+    (if (contains? (:worlds dataset) world)
+      [:valid (update-in state [:macro :ever-shifting-worlds]
+                         (if (:enabled? cmd) conj disj) world)]
+      (invalid :macro/unknown-world
+               (str "Unknown world: " world)))))
+
+(defmethod step :macro/travel [dataset state cmd]
+  (travel-legacy dataset state cmd))
+
+(defmethod step :macro/start-bypass [dataset state cmd]
+  (let [state (ensure-macro dataset state)
+        target (:target-hub cmd)
+        check (get-in cmd [:dice :enc-check])]
+    (cond
+      (get-in state [:macro :pending-complication])
+      (invalid :macro/pending-complication
+               "Resolve the layover complication first.")
+      (or (not (contains? (hubs dataset) target))
+          (= target (get-in state [:macro :current-hub])))
+      (invalid :macro/unknown-hub
+               (str "Unknown bypass target: " target))
+      :else
+      [:valid (assoc-in state [:macro :active-bypass]
+                        {:target-hub target :intervals-burned 1
+                         :enc-check check
+                         :triggered? (and (integer? check)
+                                          (<= 1 check 6))
+                         :awaiting-check? true
+                         :prompt
+                         "Move, Communicate, or Understand"})])))
+
+(defmethod step :macro/resolve-bypass [dataset state cmd]
+  (let [state (ensure-macro dataset state)
+        b (get-in state [:macro :active-bypass])]
+    (cond
+      (nil? b)
+      (invalid :macro/no-active-bypass "No bypass in progress.")
+      (:success? cmd)
+      (let [dest (:target-hub b)
+            world (hub-world dataset dest)]
+        [:valid (-> state
+                    (assoc-in [:macro :current-hub] dest)
+                    (cond-> world
+                      (assoc-in [:macro :current-world] world))
+                    (assoc-in [:macro :active-bypass] nil)
+                    (assoc-in [:macro :last-transit]
+                              {:bypass? true :destination dest
+                               :intervals-burned
+                               (:intervals-burned b)
+                               :skill (:skill cmd)}))])
+      :else
+      (let [check (get-in cmd [:dice :enc-check])]
+        [:valid (assoc-in state [:macro :active-bypass]
+                          (assoc b
+                                 :intervals-burned
+                                 (inc (:intervals-burned b))
+                                 :enc-check check
+                                 :triggered?
+                                 (and (integer? check)
+                                      (<= 1 check 6))
+                                 :awaiting-check? true))]))))
+
+(defmethod step :macro/set-mode [dataset state cmd]
+  (if (contains? #{:macro :delve :abstract} (:mode cmd))
+    [:valid (assoc (ensure-macro dataset state)
+                   :mode (:mode cmd))]
+    (invalid :macro/unknown-mode
+             (str "Unknown mode: " (:mode cmd)))))
+
+(defmethod step :default [_dataset _state cmd]
+  (invalid :macro/unknown-command
+           (str "Unknown macro command: " (:type cmd))))
+
+;; ---------- public export 2: project-transit-lounge ----------
+
+(defn project-transit-lounge
+  "Pure Transit Lounge slice for Setup & Party hub ONLY.
+   Destinations list standard + discovered routes grouped by
+   destination hub (undiscovered hidden routes never appear
+   there; they are in :discoverable for the GM unlock action).
+   :layover-card is nil unless a 1-4 transit roll is pending.
+   Ever-shifting opt-ins are listed per world, default off."
+  [dataset state]
+  (let [state (ensure-macro dataset state)
+        cur-hub (get-in state [:macro :current-hub])
+        cur-world (get-in state [:macro :current-world])
+        discovered (get-in state [:macro :discovered-routes])
+        visible? (fn [route]
+                   (or (not (:hidden? route))
+                       (contains? discovered (:id route))))
+        route-slice (fn [route]
+                      {:route-id (:id route)
+                       :id (:id route)
+                       :label (:label route)
+                       :kind (route-kind route)
+                       :path-type (:path-type route)
+                       :dots (:dots route)
+                       :micro-label
+                       (case (route-kind route)
+                         :hidden "Hidden"
+                         :side-route "Side Route"
+                         "1-4 layover")})
+        destinations
+        (vec (keep (fn [hub-id]
+                     (let [rs (filter
+                               (fn [route]
+                                 (and (visible? route)
+                                      (contains? (:endpoints route)
+                                                 cur-hub)
+                                      (contains? (:endpoints route)
+                                                 hub-id)))
+                               (routes dataset))]
+                       (when (and (not= hub-id cur-hub) (seq rs))
+                         {:id hub-id
+                          :label (world-label dataset hub-id)
+                          :world-id (hub-world dataset hub-id)
+                          :routes (mapv route-slice rs)})))
+                   (get-in dataset [:macro :hub-order])))
+        pending (get-in state [:macro :pending-complication])
+        bypass (get-in state [:macro :active-bypass])]
+    {:current-world {:id cur-world
+                     :label (world-label dataset cur-world)}
+     :current-hub {:id cur-hub
+                   :label (world-label dataset cur-hub)}
+     :current-hub-label (world-label dataset cur-hub)
+     :can-enter-delve? (boolean (hub-world dataset cur-hub))
+     :enter-world-id (hub-world dataset cur-hub)
+     :enter-label (when (hub-world dataset cur-hub)
+                    (str "Enter "
+                         (world-label dataset
+                                      (hub-world dataset cur-hub))
+                         " delve"))
+     :destinations destinations
+     :discoverable
+     (mapv (fn [route]
+             {:route-id (:id route) :id (:id route)
+              :label (:label route) :kind (route-kind route)})
+           (filter (fn [route]
+                     (and (:hidden? route)
+                          (not (contains? discovered
+                                          (:id route)))))
+                   (routes dataset)))
+     :layover-card (when pending
+                     (assoc pending
+                            :clear-label
+                            (or (:clear-label pending)
+                                "Complete Arrival")))
+     :bypass (when bypass
+               {:target-hub (:target-hub bypass)
+                :target-label (world-label dataset
+                                           (:target-hub bypass))
+                :intervals-burned (:intervals-burned bypass)
+                :enc-check (:enc-check bypass)
+                :triggered? (boolean (:triggered? bypass))})
+     :bypass-targets
+     (mapv (fn [hid] {:id hid :label (world-label dataset hid)})
+           (filter #(not= % cur-hub)
+                   (get-in dataset [:macro :hub-order])))
+     :hubs (mapv (fn [hid]
+                   (let [hub (get (hubs dataset) hid)]
+                     {:id hid :label (:label hub)
+                      :world-id (:world-id hub)
+                      :entrance-label
+                      (when (:world-id hub)
+                        (:label
+                         (first
+                          (filter
+                           #(= (:id %) (:entrance-id hub))
+                           (get-in dataset
+                                   [:worlds (:world-id hub)
+                                    :entrances])))))}))
+                 (get-in dataset [:macro :hub-order]))
+     :ever-shifting-worlds
+     (mapv (fn [w]
+             {:id w :label (world-label dataset w)
+              :enabled? (ever-shifting-enabled? dataset state w)})
+           (filter #(contains? (:worlds dataset) %)
+                   (get-in dataset [:macro :hub-order])))
+     :last-transit (get-in state [:macro :last-transit])
+     :last-return (get-in state [:macro :last-return])}))

@@ -8,6 +8,24 @@
   }
   :ui/labels {:world "World" :depth "Depth" :progress "Progress" :roll "Roll all"}
   :macro {
+    ;; Ever-Shifting Ways opt-in per world; empty = OFF for every
+    ;; world (pointmaps always preserved on return by default).
+    :ever-shifting-worlds #{}
+    ;; Layover complication cards, keyed by the 1-4 transit roll.
+    :layover-complications {
+      1 {:title "Heighliner Customs Inspection"
+         :read-aloud "Guild navigators hold the fold as inspectors board the concourse, seals and manifests in hand."
+         :gm-notes "Delay unless the party bribes the purser, produces House papers, or uses a Political trait."}
+      2 {:title "Foldspace Drift"
+         :read-aloud "The deck tilts a degree that is not in any manual, and every chronometer disagrees about the hour."
+         :gm-notes "Arrival is late; a rival party or creditor may reach the destination first."}
+      3 {:title "Concourse Quarantine"
+         :read-aloud "Amber lamps wash the lounge as medics seal the berths and call names from a manifest."
+         :gm-notes "Someone aboard is flagged: illness, contraband, or a forged identity. Resolve before landing."}
+      4 {:title "Unlisted Passenger"
+         :read-aloud "A stranger who was not on the manifest knows the party by name and asks for passage off the books."
+         :gm-notes "Smuggler, spy, or fugitive: an offer of a hidden route, at a price, if the party helps."}
+    }
     :hub-order [:kaitain :arrakis :ix :salusa-secundus :transit-lounge]
     :hubs {
       :kaitain {:id :kaitain :label "Kaitain" :world-id :kaitain :entrance-id :imperial-concourse}
@@ -19,6 +37,7 @@
     :routes [
       {
         :id :kaitain-arrakis
+        :kind :standard
         :label "Kaitain <-> Arrakis"
         :path-type "Official Heighliner Berth"
         :endpoints #{:kaitain :arrakis}
@@ -27,6 +46,7 @@
       }
       {
         :id :arrakis-ix
+        :kind :side-route
         :label "Arrakis <-> Ix"
         :path-type "Confidential Smuggler Berth"
         :endpoints #{:ix :arrakis}
@@ -35,6 +55,7 @@
       }
       {
         :id :kaitain-salusa
+        :kind :standard
         :label "Kaitain <-> Salusa Secundus"
         :path-type "Official Heighliner Berth"
         :endpoints #{:kaitain :salusa-secundus}
@@ -43,6 +64,7 @@
       }
       {
         :id :transit-kaitain
+        :kind :standard
         :label "Transit Lounge <-> Kaitain"
         :path-type "Official Heighliner Berth"
         :endpoints #{:transit-lounge :kaitain}
@@ -51,6 +73,7 @@
       }
       {
         :id :koro-extraction-lane
+        :kind :hidden
         :label "The Koro Extraction Lane"
         :path-type "Hidden Route"
         :endpoints #{:salusa-secundus :arrakis}
@@ -59,6 +82,7 @@
       }
       {
         :id :sietch-scrap-pipeline
+        :kind :hidden
         :label "The Sietch-Scrap Pipeline"
         :path-type "Hidden Route"
         :endpoints #{:ix :arrakis}
@@ -67,6 +91,7 @@
       }
       {
         :id :tleilaxu-corrino-backchannel
+        :kind :hidden
         :label "The Tleilaxu-Corrino Backchannel"
         :path-type "Hidden Route"
         :endpoints #{:kaitain :ix :salusa-secundus}

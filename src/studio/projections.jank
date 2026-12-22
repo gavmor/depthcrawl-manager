@@ -8,7 +8,8 @@
   (:require [depthcrawl.character :as character]
             [depthcrawl.conflict :as conflict]
             [depthcrawl.engine :as engine]
-            [depthcrawl.kernel :as kernel]))
+            [depthcrawl.kernel :as kernel]
+            [depthcrawl.macro :as macro]))
 
 ;; ---------- defaults (placeholder shapes owned by read side) ----------
 
@@ -601,6 +602,8 @@
      :lead-held? (boolean (:active-lead session))
      :pinned-count (count (:pinned-cards session))
      :view view
+     ;; launchpad (no active campaign): live tabs hidden
+     :tabs-visible? (boolean session)
      :tabs [{:id :setup :label "1 SETUP & PARTY"
              :active? (= :setup view)}
             {:id :delve :label "2 DELVE"
@@ -846,9 +849,7 @@
   ([dataset session] (depthcrawl-pane dataset session {}))
   ([dataset session ui]
    (let [labels (:ui/labels dataset)
-         target (get-in session [:seeking :target])
-         hubs (get-in dataset [:macro :hubs])
-         cur (get-in session [:macro :current-hub])]
+         target (get-in session [:seeking :target])]
      {:world (:world session)
       :world-label (world-label dataset (:world session))
       :worlds (mapv (fn [w] {:id w :label (world-label dataset w)})
@@ -941,52 +942,54 @@
                   (when (:encounter-triggered? turn)
                     {:kind :encounters :roll (:encounter turn)
                      :triggered? true})]))
-      :macro {:current-hub cur
-              :current-hub-label (get-in hubs [cur :label])
-              :can-enter-delve? (boolean (get-in hubs [cur :world-id]))
-              :hubs (mapv (fn [hid]
-                            (let [hub (get hubs hid)]
-                              {:id hid
-                               :label (:label hub)
-                               :entrance-label
-                               (when (:world-id hub)
-                                 (:label
-                                  (first
-                                   (filter
-                                    #(= (:id %) (:entrance-id hub))
-                                    (get-in dataset
-                                            [:worlds (:world-id hub)
-                                             :entrances])))))}))
-                          (get-in dataset [:macro :hub-order]))
-              :routes
-              (mapv (fn [route]
-                      (let [disc? (contains?
-                                   (get-in session
-                                           [:macro :discovered-routes])
-                                   (:id route))]
-                        {:id (:id route)
-                         :label (:label route)
-                         :path-type (:path-type route)
-                         :dots (:dots route)
-                         :visible? (or (not (:hidden? route)) disc?)
-                         :destinations
-                         (when (contains? (:endpoints route) cur)
-                           (mapv (fn [dest]
-                                   {:id dest
-                                    :label (get-in hubs [dest :label])})
-                                 (disj (:endpoints route) cur)))}))
-                    (get-in dataset [:macro :routes]))
-              :bypass
-              (when-let [b (get-in session [:macro :active-bypass])]
-                {:target-label (get-in hubs [(:target-hub b) :label])
-                 :intervals-burned (:intervals-burned b)
-                 :enc-check (:enc-check b)
-                 :triggered? (boolean (:triggered? b))})
-              :bypass-targets
-              (mapv (fn [hid] {:id hid :label (get-in hubs [hid :label])})
-                    (filter #(not= % cur)
-                            (get-in dataset [:macro :hub-order])))
-              :last-transit (get-in session [:macro :last-transit])}})))
+   })))
+
+(defn setup-pane
+  "Setup & Party two states (ADR-010): :launchpad before a
+   campaign is active (New Campaign + Load Saved Campaign, no
+   live controls, no transit lounge) and :hub once active
+   (lifecycle/saves, roster, and the quarantined
+   :transit-lounge -- the ONLY place it projects). ui carries
+   :campaign-active? :campaign-error :return-view."
+  [dataset session party ui]
+  (let [active? (if (contains? ui :campaign-active?)
+                  (boolean (:campaign-active? ui)) true)
+        dc (depthcrawl-pane dataset session ui)
+        ch (character-pane dataset party ui)]
+    {:view-state (if active? :hub :launchpad)
+     :mode (if active? :active-hub :launchpad)
+     :title "Setup & Party"
+     :return-label (when active?
+                     (str "Return to "
+                          (case (:return-view ui)
+                            :conflict "Conflict"
+                            :delve (str "Depthcrawl ("
+                                        (:world-label dc)
+                                        " D" (:depth dc) ")")
+                            "Depthcrawl")))
+     :return-view (or (:return-view ui) :delve)
+     :depthcrawl dc
+     :character ch
+     :new-campaign {:dataset-file (:dataset-file ui)
+                    :dataset-files (or (:dataset-files ui) [])
+                    :world (:world dc)
+                    :worlds (:worlds dc)
+                    :seeking (:seeking dc)
+                    :seeking-presets (:seeking-presets dc)
+                    :party-count (count (:roster ch))
+                    :launch-label "START CAMPAIGN"}
+     :load-campaign {:error (:campaign-error ui)
+                     :load-label "LOAD CAMPAIGN"
+                     :file-label "campaign.edn"}
+     :lifecycle (when active?
+                  {:save-label "Save Campaign (campaign.edn)"
+                   :load-label "Load Campaign (campaign.edn)"
+                   :party-save-label "Save party.edn"
+                   :party-load-label "Load party.edn"})
+     ;; ADR-010 quarantine: lounge exists only in the hub
+     :transit-lounge (when active?
+                       (macro/project-transit-lounge
+                        dataset session))}))
 
 (defn project-all
   "All pane view-models for the current app state. ui is the
@@ -996,7 +999,11 @@
    (project-all dataset session party {}))
   ([dataset session party ui]
    (merge initial-view
-          {:header (header-pane dataset session (:view ui))
+          {:header (assoc (header-pane dataset session (:view ui))
+                          :tabs-visible?
+                          (if (contains? ui :campaign-active?)
+                            (boolean (:campaign-active? ui))
+                            true))
            :resource-bar (resource-bar party)
            :character-sheet (character-sheet dataset party)
            :skill-roller (skill-roller party ui)
@@ -1008,14 +1015,18 @@
              (assoc b :slots
                     (mapv (fn [[i slot]]
                             (assoc slot :slot-idx i
-                                   :table-label (str "Table #" (inc i))
+                                   :table-label (str "Table #"
+                                                     (inc i))
                                    :reroll-label "Re-roll"))
                           (map-indexed vector (:slots b)))))
            :depthcrawl (depthcrawl-pane dataset session ui)
            ;; persistent tabletop utilities: Momentum/Threat +
            ;; active-PC 2d20 roller, visible in Delve + Conflict
            :utilities-bar
-           {:visible? (contains? #{:delve :conflict} (:view ui))
+           {:visible? (and (if (contains? ui :campaign-active?)
+                             (:campaign-active? ui) true)
+                           (contains? #{:delve :conflict}
+                                      (:view ui)))
             :resource-bar (resource-bar party)
             :skill-roller (skill-roller party ui)
             :options (or (:character dataset) {})
@@ -1024,10 +1035,7 @@
                              (if (empty? (:name ch))
                                "(unnamed)" (:name ch))))
             :ui ui}
-           ;; Setup & Party: dataset/world/seeking (from the
-           ;; depthcrawl slice) + roster/creation (character)
-           :setup {:depthcrawl (depthcrawl-pane dataset session ui)
-                   :character (character-pane dataset party ui)}})))
+           :setup (setup-pane dataset session party ui)})))
 
 ;; ---------- aggregate invariants (checked in tests/scenarios) ----------
 

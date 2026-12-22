@@ -2,7 +2,8 @@
   "Depthcrawl Manager studio. Imperative shell: holds the atom,
    hydrates labels/worlds/seeking presets from the dataset,
    generates dice, sends action events to the pure engine."
-  (:require [depthcrawl.engine :as engine]
+  (:require [depthcrawl.core :as router]
+            [depthcrawl.engine :as engine]
             [depthcrawl.loader :as loader]
             [depthcrawl.character :as character]
             [depthcrawl.conflict :as conflict]
@@ -45,6 +46,11 @@
                          (= "conflict" v) :conflict
                          :else :setup))
            :party (character/new-party)
+           ;; ADR-010 Setup two-state: launchpad until a campaign
+           ;; is started/loaded (demo/view env starts active)
+           :campaign-active? (boolean (or (getenv "DEPTHCRAWL_DEMO")
+                                          (getenv "DEPTHCRAWL_VIEW")))
+           :campaign-error nil :return-view :delve
            :roll-skill :battle :roll-drive :duty
            :roll-difficulty 1 :roll-focus? false :roll-comp-level 1
            :roll-ally-id nil
@@ -73,7 +79,8 @@
                             :extended-label :extended-requirement
                             :conflict-approach
                             :conflict-extra-zone? :show-sheet?
-                            :map-expanded?]))))
+                            :map-expanded? :campaign-active?
+                            :campaign-error :return-view]))))
 
 (defn- load-dataset-file! [file]
   (when-let [ds (loader/try-load-dataset (str (datasets-dir) "/" file))]
@@ -81,16 +88,28 @@
            (fn [app]
              (refresh-projections
               (assoc app :dataset ds :dataset-file file
+                     :campaign-active? false :campaign-error nil
                      :session (engine/initial-state ds)))))))
 
 
-(defn- dispatch! [event]
+(defn- dispatch!
+  "Session commands go through the depthcrawl.core top router
+   (macro/return-delve -> quarantined macro context, rest ->
+   engine). Invalid commands surface inline in Setup hub;
+   entering a world lands straight in Delve."
+  [event]
   (swap! app-state
          (fn [{:keys [dataset session] :as app}]
-           (let [r (engine/step dataset session event)]
+           (let [r (router/step dataset session event)]
              (if (= :valid (first r))
-               (refresh-projections (assoc app :session (second r)))
-               app)))))
+               (refresh-projections
+                (cond-> (assoc app :session (second r)
+                               :campaign-error nil)
+                  (= :delve/enter-world (:type event))
+                  (assoc :view :delve :return-view :delve)))
+               (refresh-projections
+                (assoc app :campaign-error
+                       (:msg (second r)))))))))
 
 (defn- roll-dice! []
   (let [die (get-in @app-state [:dataset :rules :die-sides])]
@@ -147,6 +166,48 @@
        (catch cpp/jank.runtime.object_ref _ nil)))
 
 
+(defn- save-campaign! []
+  (try (spit "campaign.edn"
+             (pr-str (router/campaign->save
+                      {:session (:session @app-state)
+                       :party (:party @app-state)})))
+       (swap! app-state
+              (fn [app] (refresh-projections
+                         (assoc app :campaign-error nil))))
+       (catch cpp/std.exception _
+         (swap! app-state
+                (fn [app] (refresh-projections
+                           (assoc app :campaign-error
+                                  "Could not write campaign.edn")))))
+       (catch cpp/jank.runtime.object_ref _ nil)))
+(defn- load-campaign! []
+  (try (let [payload (loader/read-edn (slurp "campaign.edn"))
+             r (router/save->campaign (:dataset @app-state)
+                                      payload)]
+         (swap! app-state
+                (fn [app]
+                  (refresh-projections
+                   (if (= :valid (first r))
+                     (assoc app
+                            :session (get-in r [1 :session])
+                            :party (get-in r [1 :party])
+                            :campaign-active? true
+                            :campaign-error nil
+                            :view :setup)
+                     (assoc app :campaign-error
+                            (or (:msg (second r))
+                                "Could not load campaign.edn")))))))
+       (catch cpp/std.exception _
+         (swap! app-state
+                (fn [app] (refresh-projections
+                           (assoc app :campaign-error
+                                  "Could not read campaign.edn")))))
+       (catch cpp/jank.runtime.object_ref _
+         (swap! app-state
+                (fn [app] (refresh-projections
+                           (assoc app :campaign-error
+                                  "Could not parse campaign.edn")))))))
+
 ;; ---------- shell command interpreter ----------
 ;; Panes receive [slice emit!] only: they read their projected
 ;; slice and emit command maps. All state access, dice, and core
@@ -154,6 +215,9 @@
 
 (defn- fill-dice [event]
   (cond
+    (and (= :macro/transit (:type event))
+         (= :roll (:dice event)))
+    (assoc event :dice (:enc-check (roll-dice!)))
     (= :roll (:dice event))
     (let [d (roll-dice!)]
       (cond-> (assoc event :dice d)
@@ -336,7 +400,32 @@
                          (assoc party :last-result result)))))))
     :view (swap! app-state
                  (fn [app]
-                   (refresh-projections (assoc app :view (:view cmd)))))
+                   (refresh-projections
+                    (cond-> (assoc app :view (:view cmd))
+                      (contains? #{:delve :conflict} (:view cmd))
+                      (assoc :return-view (:view cmd))))))
+    :campaign/start
+    (swap! app-state
+           (fn [app]
+             (let [r (router/campaign-step
+                      (:dataset app)
+                      {:campaign/active? (:campaign-active? app)
+                       :session (:session app)
+                       :party (:party app)}
+                      {:type :campaign/start
+                       :world (get-in app [:session :world])
+                       :seeking-preset
+                       (get-in app [:session :seeking :preset])})]
+               (refresh-projections
+                (if (= :valid (first r))
+                  (assoc app :session (get-in r [1 :session])
+                         :campaign-active? true
+                         :campaign-error nil
+                         :view :delve :return-view :delve)
+                  (assoc app :campaign-error
+                         (:msg (second r))))))))
+    :campaign/save (save-campaign!)
+    :campaign/load (load-campaign!)
     :dataset/load (load-dataset-file! (:file cmd))
     :datasets/rescan (swap! app-state
                             (fn [app]

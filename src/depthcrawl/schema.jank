@@ -59,7 +59,21 @@
                      (check (every? #(and (keyword? (:id %)) (set? (:endpoints %))
                                           (integer? (:dots %)) (pos? (:dots %)))
                                     (get-in dataset [:macro :routes]))
-                            ":macro routes need :id, :endpoints set, positive :dots"))
+                            ":macro routes need :id, :endpoints set, positive :dots")
+                     (check (every? #(contains? #{nil :standard :hidden :side-route}
+                                                 (:kind %))
+                                    (get-in dataset [:macro :routes]))
+                            ":macro route :kind must be :standard/:hidden/:side-route")
+                     (check (every? (fn [[roll card]]
+                                      (and (integer? roll) (<= 1 roll 4)
+                                           (string? (:title card))
+                                           (string? (:read-aloud card))
+                                           (string? (:gm-notes card))))
+                                    (get-in dataset [:macro :layover-complications]))
+                            ":macro layover cards need roll 1-4, :title/:read-aloud/:gm-notes")
+                     (check (every? #(contains? (:worlds dataset) %)
+                                    (get-in dataset [:macro :ever-shifting-worlds]))
+                            ":macro :ever-shifting-worlds must name dataset worlds"))
                  errors)
         ;; Character creation data (ADR-001), when present: 5 skills,
         ;; 5 drives, 20 archetypes, 5 factions, parameterized talents.

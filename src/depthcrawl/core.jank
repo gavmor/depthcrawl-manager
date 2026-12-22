@@ -1,0 +1,263 @@
+(ns depthcrawl.core
+  "Top-level command router + campaign persistence (ADR-010).
+
+   `step` routes session commands: :macro/* and
+   :delve/enter-world go to the quarantined depthcrawl.macro
+   bounded context, everything else to depthcrawl.engine.
+   Engine/conflict/character never require macro; this router
+   is the only place the contexts meet.
+
+   A campaign is {:campaign/active? bool :session {...}
+   :party {...}} -- session is the engine/macro state (macro
+   slice + delves-by-world + active delve), party is the
+   character/conflict state (roster + pools). `campaign-step`
+   folds any command into a campaign; `campaign->save` /
+   `save->campaign` are the pure EDN boundary the shell
+   writes/reads as campaign.edn. Old saves default cleanly:
+   a bare party.edn roster, a bare pre-macro session, or a
+   campaign missing :macro/:delves-by-world all load with
+   macro defaults (current world = session world, no
+   discovered routes, ever-shifting OFF)."
+  (:require [depthcrawl.engine :as engine]
+            [depthcrawl.macro :as macro]
+            [depthcrawl.character :as character]
+            [depthcrawl.conflict :as conflict]
+            [depthcrawl.kernel :as kernel]))
+
+(defn step
+  "Session router: (step dataset session cmd) ->
+   [:valid next-session] | [:invalid error]."
+  [dataset session cmd]
+  (cond
+    (not (and (map? cmd) (keyword? (:type cmd))))
+    [:invalid {:code :cmd/malformed :state session
+               :msg "Command must be a map with keyword :type."}]
+    (or (= "macro" (namespace (:type cmd)))
+        (= :delve/enter-world (:type cmd)))
+    (macro/step dataset session cmd)
+    :else
+    (engine/step dataset session cmd)))
+
+(defn new-campaign
+  "Pre-campaign launchpad state: fresh session + roster,
+   not yet active (Setup shows the launchpad, no lounge)."
+  [dataset]
+  {:campaign/active? false
+   :session (engine/initial-state dataset)
+   :party (character/new-party)})
+
+;; ---------- session normalization (old-save defaults) ----------
+
+(defn- hydrate-nodes [nodes]
+  (into {}
+        (map (fn [[id node]]
+               [id (if (kernel/graph-node? node)
+                     node
+                     (try (kernel/hydrate-node
+                           :depth-node
+                           (assoc node :id (or (:id node) id)
+                                  :exits (set (:exits node))))
+                          (catch cpp/jank.runtime.object_ref _
+                            node)))])
+             (or nodes {}))))
+
+(defn normalize-session
+  "Merge a loaded/partial session over fresh defaults, fill
+   :macro and :delves-by-world, re-tag DepthNodes (EDN load
+   strips graph-node metadata)."
+  [dataset session]
+  (let [base (engine/initial-state dataset)
+        s (merge base session)
+        world (or (:world s) (:world base))
+        m (:macro session)
+        current-world (or (:current-world m) world)
+        delves (into {}
+                     (map (fn [[w entry]]
+                            [w (assoc entry
+                                      :nodes (hydrate-nodes
+                                              (:nodes entry)))])
+                          (:delves-by-world session)))
+        worlds-state
+        (into {}
+              (map (fn [[w ws]]
+                     [w (assoc ws :pointmaps
+                               (into {}
+                                     (map (fn [[e pm]]
+                                            [e (assoc pm :nodes
+                                                      (hydrate-nodes
+                                                       (:nodes pm)))])
+                                          (:pointmaps ws))))])
+                   (:worlds-state session)))]
+    (assoc s
+           :world world
+           :nodes (hydrate-nodes (:nodes session))
+           :delves-by-world delves
+           :worlds-state worlds-state
+           :macro (merge (:macro base)
+                         m
+                         {:current-world current-world
+                          :current-hub
+                          (or (:current-hub m)
+                              (when (contains?
+                                     (get-in dataset
+                                             [:macro :hubs])
+                                     current-world)
+                                current-world)
+                              (get-in base [:macro :current-hub]))
+                          :discovered-routes
+                          (set (:discovered-routes m))
+                          :ever-shifting-worlds
+                          (set (:ever-shifting-worlds m))
+                          :pending-complication
+                          (:pending-complication m)}))))
+
+(defn- snapshot-active-delve [session]
+  (let [world (:world session)]
+    (if (and world (seq (:nodes session)))
+      (assoc-in session [:delves-by-world world]
+                {:current-node-id (:current-node-id session)
+                 :progress (or (:progress session) 0)
+                 :depth (or (:depth session) 0)
+                 :nodes (:nodes session)
+                 :edges (or (get-in session
+                                    [:delves-by-world world
+                                     :edges])
+                            [])
+                 :node-order (vec (:node-order session))
+                 :next-node-id (or (:next-node-id session) 1)
+                 :entrance-id (:active-entrance session)})
+      session)))
+
+(defn campaign->save
+  "Pure save payload (plain EDN data): full session + party,
+   with :macro, :delves-by-world, :roster and :pools also
+   surfaced at the top level. The active delve is snapshotted
+   into :delves-by-world first so no world is lost."
+  [campaign]
+  (let [session (snapshot-active-delve (:session campaign))
+        party (:party campaign)]
+    {:campaign/version 1
+     :campaign/active? true
+     :macro (:macro session)
+     :delves-by-world (:delves-by-world session)
+     :roster (:characters party)
+     :pools (:pools party)
+     :session session
+     :party party}))
+
+(defn save->campaign
+  "Load boundary: [:valid campaign] | [:invalid error].
+   Accepts a campaign save, a bare party.edn roster map, or a
+   bare session map; missing macro/delves/roster/pools all
+   default. Party validation failures are invalid, state
+   untouched by the caller."
+  [dataset payload]
+  (cond
+    (not (map? payload))
+    [:invalid {:code :campaign/invalid-save
+               :msg "Save payload must be an EDN map."}]
+    :else
+    (let [bare-party? (and (map? (:characters payload))
+                           (nil? (:session payload))
+                           (nil? (:party payload)))
+          bare-session? (and (nil? (:session payload))
+                             (nil? (:party payload))
+                             (not bare-party?)
+                             (or (:world payload)
+                                 (:nodes payload)
+                                 (:macro payload)))
+          session-src (cond bare-party? nil
+                            bare-session? payload
+                            :else (:session payload))
+          session-src (cond-> (or session-src {})
+                        (and (nil? (:macro session-src))
+                             (:macro payload))
+                        (assoc :macro (:macro payload))
+                        (and (nil? (:delves-by-world session-src))
+                             (:delves-by-world payload))
+                        (assoc :delves-by-world
+                               (:delves-by-world payload)))
+          party-src (cond bare-party? payload
+                          bare-session? nil
+                          :else (:party payload))
+          party-src (cond-> (or party-src (character/new-party))
+                      (and (nil? (:characters party-src))
+                           (:roster payload))
+                      (assoc :characters (:roster payload))
+                      (and (nil? (:pools party-src))
+                           (:pools payload))
+                      (assoc :pools (:pools payload)))
+          party (character/normalize-party party-src)
+          check (character/validate-party dataset party)]
+      (if (:valid? check)
+        [:valid {:campaign/active? true
+                 :session (normalize-session dataset session-src)
+                 :party party}]
+        [:invalid {:code :campaign/invalid-party
+                   :errors (:errors check)
+                   :msg "Saved roster failed validation."}]))))
+
+(defn- edn-roundtrip [value]
+  (binding [*read-eval* false]
+    (read-string (pr-str value))))
+
+(defn campaign-step
+  "Fold one command into a campaign:
+   :campaign/load {:payload save | :state/snapshot-self}
+   :campaign/start {:world :seeking-preset} (launchpad -> hub)
+   party/char/pool/advancement -> character, conflict/* ->
+   conflict, everything else -> session router. Returns
+   [:valid campaign] | [:invalid error]."
+  [dataset campaign cmd]
+  (cond
+    (not (and (map? cmd) (keyword? (:type cmd))))
+    [:invalid {:code :cmd/malformed :state campaign
+               :msg "Command must be a map with keyword :type."}]
+
+    (= :campaign/load (:type cmd))
+    (let [payload (if (= :state/snapshot-self (:payload cmd))
+                    (edn-roundtrip (campaign->save campaign))
+                    (:payload cmd))]
+      (save->campaign dataset payload))
+
+    (= :campaign/start (:type cmd))
+    (let [session (:session campaign)
+          world (or (:world cmd) (:world session))
+          r1 (if (and world (not= world (:world session)))
+               (step dataset session
+                     {:type :select-world :world world
+                      :entrance-id (:entrance-id cmd)})
+               [:valid session])
+          s1 (second r1)
+          r2 (if (:seeking-preset cmd)
+               (step dataset s1
+                     {:type :seeking/select-preset
+                      :preset (:seeking-preset cmd)})
+               [:valid s1])
+          s2 (-> (second r2)
+                 (assoc-in [:macro :current-world]
+                           (or world (:world s1)))
+                 (cond-> (contains? (get-in dataset [:macro :hubs])
+                                    world)
+                   (assoc-in [:macro :current-hub] world)))]
+      [:valid (assoc campaign :campaign/active? true
+                     :session s2)])
+
+    (contains? #{"party" "char" "pool" "advancement"}
+               (namespace (:type cmd)))
+    (let [r (character/step dataset (:party campaign) cmd)]
+      (if (= :valid (first r))
+        [:valid (assoc campaign :party (second r))]
+        r))
+
+    (= "conflict" (namespace (:type cmd)))
+    (let [r (conflict/step dataset (:party campaign) cmd)]
+      (if (= :valid (first r))
+        [:valid (assoc campaign :party (second r))]
+        r))
+
+    :else
+    (let [r (step dataset (:session campaign) cmd)]
+      (if (= :valid (first r))
+        [:valid (assoc campaign :session (second r))]
+        r))))

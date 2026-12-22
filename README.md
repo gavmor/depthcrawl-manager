@@ -18,6 +18,9 @@ advancement, CLI, dataset authoring, troubleshooting.
 
 ```
 src/depthcrawl/schema.jank        dataset contract + validation
+src/depthcrawl/core.jank          top router + campaign save/load (ADR-010)
+src/depthcrawl/macro.jank         quarantined macro-travel / return delves
+                                  (ADR-010; public: step, project-transit-lounge)
 src/depthcrawl/engine.jank        pure (step dataset state event)
 src/depthcrawl/kernel.jank    accumulating validation + LCG d20
                                   + result-bind + GraphNode protocol
@@ -38,6 +41,18 @@ src/studio/projections.jank       pure CQRS view-models + display strings
 src/studio/components.jank        higher-order layout + closure control factories
 src/studio/labels.jank            static UI copy lookup maps
 ```
+
+Macro-travel and return delves are quarantined in
+`depthcrawl.macro` (ADR-010): it depends only on `kernel`, its
+public API is exactly `step` + `project-transit-lounge`, and
+engine/conflict/character never require it. The
+`depthcrawl.core` top router sends `:macro/*` and
+`:delve/enter-world` there; the Transit Lounge projects only
+inside the Setup & Party hub (never the live Delve/Conflict
+chrome). Setup is two states: a pre-campaign launchpad (New
+Campaign / Load Saved Campaign, live tabs hidden) and the
+between-session hub (return CTA, lifecycle saves, roster,
+Transit Lounge).
 
 Dependencies point downward and acyclically (ADR-005):
 `kernel` (bottom) <- `character` (PC context) and `conflict`
@@ -76,6 +91,35 @@ Iteration 1 locked: depth cap 6, Entrance resets depth+progress
 (two entries per world: Arrakis events 11/21, others 10/21)
 auto-rolls two encounters inline.
 `depthcrawl-cli.com` with no args runs the scenario checks.
+
+## Gap 3: Macro-Travel & Return Delves (ADR-010, Stories F/G)
+
+From the Setup & Party hub, the Guild Heighliner Transit
+Lounge lists destinations with standard, discovered Hidden,
+and Simple Side Routes (undiscovered hidden routes never
+appear as destinations; the GM unlocks them explicitly).
+Transit rolls 1d20 per route dot: any 1-4 holds arrival
+behind a layover complication card (read-aloud + GM notes)
+until **Complete Arrival**; 5-20 arrives cleanly. The Simple
+Side Route bypass (1-6 encounter check, intervals on failure)
+remains available in the lounge. **Enter <world> delve**
+restores that world's stored delve (`:delves-by-world`:
+nodes, edges, progress, current node) intact.
+
+Ever-Shifting Ways is **opt-in per world and off by
+default**: with it off, return maps are always preserved
+intact. Only when a world is explicitly enabled (Setup hub
+toggle, dataset `:macro :ever-shifting-worlds`, or saved
+state) does returning roll 1d20 per non-anchored node --
+1-3 retained, 4-20 wiped/dimmed (not deleted, not clickable),
+rock-anchored landmarks untouched, current node falling back
+to the deepest intact anchored node.
+
+Campaign save/load (`campaign.edn`, Setup hub or launchpad)
+persists the full state: macro slice, delves-by-world,
+roster, and pools. Older saves default cleanly -- a bare
+`party.edn` roster or a pre-macro session loads with macro
+defaults and ever-shifting off.
 
 ## Epic 6: Abstract Imperium & Domain-Pivot
 
@@ -119,7 +163,8 @@ GM edit mode, blank skill fills must keep total 28 reachable,
 Advancement locked until auto-promotion to `:complete`.
 
 Party roster with EDN save/load (`party.edn`, `read-string` with
-`*read-eval*` false; CLI `party [file]` validates a roster).
+`*read-eval*` false; CLI `party [file]` validates a roster);
+full campaign save/load is `campaign.edn` (see Gap 3).
 Skill roller: 2d20 vs skill+drive, difficulty, focus widens
 critical range to the skill rating, complications by level
 (see Resolution below), optional ally assistance die selected
