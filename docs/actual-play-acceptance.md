@@ -1,0 +1,51 @@
+# Actual-Play Acceptance Suites — Apostates of Dune ep1+ep2
+
+Each mechanical moment from `docs/actual-play-gaps.md` is translated
+into a scenario in `src/depthcrawl/scenarios.jank` (single-sourced
+catalog, run by tests and CLI checks), named `ap/ep1-*` / `ap/ep2-*`.
+Dice are explicit; where the transcript does not state a die value,
+dice are reconstructed to reproduce the narrated outcome
+(successes / complications / pool movement), not claimed as the
+table's literal rolls. Character ratings are plausible fixtures, not
+the cast's actual sheets.
+
+## Episode 1 (DUNE01)
+
+| Moment (episode time) | Scenario | Representable? |
+|---|---|---|
+| Teaching roll, Communicate+Duty Diff 1 (0:31:30) | `ap/ep1-teaching-roll-communicate-duty` | Yes |
+| Sparring contest, focus crit confusion (0:41–0:43) | `ap/ep1-sparring-focus-crit-threshold` | Partial: crit ≤ Skill asserted; no opposed-contest command outside conflict |
+| Creation in Play, blank slots (0:33:27) | `ap/ep1-creation-in-play-blank-slots` | Yes |
+| Statement applies → Determination auto-1 (1:49–1:50) | `ap/ep1-statement-determination-auto-one` | Partial: `:aligned?` asserted by caller; no statement toggle in state |
+| Difficulty 0 graded revelation (1:52:24) | `ap/ep1-difficulty-zero-graded` | Yes; app banks surplus Momentum the table deferred |
+| Complication banked on success (1:56:00) | `ap/ep1-complication-on-success-banked-gap` | **Gap**: counted, no banked-items list |
+| Ally assistance (2:16:00) | `ap/ep1-ally-assist-adds-success` | Yes |
+| Zero successes + natural 20, banked (2:20:03) | `ap/ep1-zero-successes-natural-20` | Partial: outcome yes, banking no (above) |
+| No-roll rulings (0:13:55, 2:11:07) | — | **Gap**: no no-roll ruling record / scene-note surface |
+| Momentum/Threat deferred all episode (1:26:42) | — | Divergence: app banks surplus automatically |
+
+## Episode 2 (DUNE02)
+
+| Moment (episode time) | Scenario | Representable? |
+|---|---|---|
+| Diff 0 primer, 1+12 → 3 Momentum (0:19:00) | `ap/ep2-difficulty-zero-momentum-primer` | Yes |
+| Threat raises Difficulty 2→3 (0:26:30) | `ap/ep2-threat-raises-difficulty` | Partial: modifier + manual pool adjust; no threat-spend command |
+| Momentum extra die, 19/19+success fails Diff 2 (0:38:32) | `ap/ep2-momentum-extra-die-still-fails` | Yes; partial information on failure is GM fiat, unrepresented |
+| Obtain Information, banked 2nd question (0:50:16) | `ap/ep2-obtain-information-banked-question-gap` | **Gap**: manual pool adjust only; no banked question |
+| Extended test chase to 7 (1:46:51–2:14:22) | `ap/ep2-extended-test-chase-to-seven` | Partial: progress/requirement yes; **gap**: rounds, opponent cancellation (negative points invalid), scoring-rule toggle, turn order |
+| Banked ep1 complication redeemed (1:50:18) | — | **Gap**: no banked-items list to redeem from |
+| Succeed-at-cost offer, 2 Threat (2:13:40) | `ap/ep2-succeed-at-cost` | Partial: app charges +1 complication, not Threat |
+| Duel, shield defensive asset (2:16–2:20) | `ap/ep2-duel-shield-defensive-asset` | Yes as conflict attack; table used no defeat track/initiative |
+| Assets missing on sheets (0:37:28) | `ap/ep2-assets-missing-creation-cue` | Yes: creation checklist surfaces missing assets |
+| Determination taught/looked up (0:27:38) | covered by ep1 determination scenario | Count is state; teach copy is UI gap |
+| Forgotten +2 Momentum (2:18:18) | — | **Gap**: no pool ledger / auto-proposed gains |
+| Difficulty negotiated / talent lowers to 0 (2:02) | modifier path in threat scenario | Partial: no difficulty provenance ledger |
+
+## Coverage expectation
+
+As more episodes are transcribed, each adds `ap/epN-*` scenarios;
+mechanics not yet exercised by play (delve generation, macro travel,
+advancement, defeat-track conflict, resist/keep-initiative in anger)
+remain covered only by rules-text scenarios until an episode reaches
+them. Gaps above are acceptance failures recorded as assertions of
+current behavior, so closing a gap flips a scenario deliberately.

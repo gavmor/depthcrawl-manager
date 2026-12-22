@@ -103,6 +103,51 @@
                    session-overrides)
    :party (merge (character/new-party) party-overrides)})
 
+
+;; ---- Actual-play acceptance fixtures (Apostates of Dune) ----
+;; Dice are explicit; where the transcript does not state a die
+;; value, dice are reconstructed to reproduce the narrated
+;; outcome (successes/complications/pool movement), not claimed
+;; as the table's literal rolls. See docs/actual-play-acceptance.md.
+(defn- ap-drives [top]
+  (let [order [:duty :faith :justice :power :truth]
+        ratings [8 7 6 5 4]
+        pairs (map vector (concat [top] (remove #(= top %) order)) ratings)]
+    (into {} (map (fn [[d r]] [d {:rating r :status :active
+                                  :statement (str "Statement of " (name d))}])
+                  pairs))))
+
+(defn- ap-char [id skills top overrides]
+  (merge {:id id :status :complete :determination 1
+          :skills (merge {:battle 5 :communicate 5 :discipline 5
+                          :move 5 :understand 5} skills)
+          :drives (ap-drives top)
+          :focuses [] :talents [] :assets []}
+         overrides))
+
+(defn- ap-party
+  ([] (ap-party {}))
+  ([overrides]
+   (merge (-> (character/new-party)
+              (assoc :characters
+                     {:cassandra (ap-char :cassandra
+                                          {:communicate 6 :understand 7 :battle 6}
+                                          :duty
+                                          {:focuses [{:skill :battle
+                                                      :label "Duelling"}]
+                                           :assets [{:id :blade :label "Blade"
+                                                     :tangible? true :quality 0}]})
+                      :helenus (ap-char :helenus
+                                        {:battle 7 :move 6} :duty
+                                        {:focuses [{:skill :battle
+                                                    :label "Swordmaster"}]})
+                      :pyrrha (ap-char :pyrrha
+                                       {:understand 7 :communicate 6} :truth {})}
+                     :order [:cassandra :helenus :pyrrha]
+                     :active-id :cassandra
+                     :pools {:momentum 0 :threat 0}))
+          overrides)))
+
 (def catalog
   [{:name "scenario: entrance depth 0"
     :context :depthcrawl
@@ -744,6 +789,161 @@
                      (= :n-0 (:current-node-id s))
                      (= :dimmed (:state n-2))
                      (false? (:clickable? n-2)))))}
+
+   ;; ---- Actual play ep1 (DUNE01) ----
+   {:name "ap/ep1-teaching-roll-communicate-duty"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :char/skill-test :skill :communicate :drive :duty
+            :difficulty 1 :dice [5 18]}]
+    :expect (fn [p] (let [r (:last-skill-test p)]
+                      (and (:passed? r) (= 1 (:successes r))
+                           (= 14 (:target r))
+                           (= 0 (get-in p [:pools :momentum])))))}
+   {:name "ap/ep1-sparring-focus-crit-threshold"
+    :context :character
+    :init (fn [_] (assoc (ap-party) :active-id :helenus))
+    :cmds [{:type :char/skill-test :skill :battle :drive :duty
+            :difficulty 2 :focus? true :dice [7 15]}]
+    ;; crit is <= Skill 7 (not <= target 15): 2 + 1 successes
+    :expect (fn [p] (let [r (:last-skill-test p)]
+                      (and (= 7 (:crit-threshold r))
+                           (= 3 (:successes r)) (:passed? r)
+                           (= 1 (get-in p [:pools :momentum])))))}
+   {:name "ap/ep1-creation-in-play-blank-slots"
+    :context :character :init (fn [_] (character/new-party))
+    :cmds [{:type :party/new :mode :in-play}]
+    :expect (fn [p] (let [sheet (projections/character-sheet p)]
+                      (and (some? (:creation sheet))
+                           (seq (get-in sheet [:creation :open-slots]))
+                           (false? (get-in sheet [:advancement :enabled?])))))}
+   {:name "ap/ep1-statement-determination-auto-one"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :char/spend-determination :drive :duty
+            :aligned? true :effect :automatic-1}
+           {:type :char/skill-test :skill :understand :drive :duty
+            :difficulty 2 :dice [18]}]
+    ;; auto-1 prepended: crit 2 successes, determination spent
+    :expect (fn [p] (and (= 0 (get-in p [:characters :cassandra
+                                         :determination]))
+                         (= 2 (:successes (:last-skill-test p)))
+                         (:passed? (:last-skill-test p))))}
+   {:name "ap/ep1-difficulty-zero-graded"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :char/skill-test :skill :understand :drive :duty
+            :difficulty 0 :dice [1 12]}]
+    ;; graded revelation; app banks surplus Momentum (table deferred pools)
+    :expect (fn [p] (and (= 3 (:successes (:last-skill-test p)))
+                         (= 3 (get-in p [:pools :momentum]))))}
+   {:name "ap/ep1-complication-on-success-banked-gap"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :char/skill-test :skill :understand :drive :duty
+            :difficulty 1 :dice [3 20]}]
+    ;; GAP: complication counted, but no banked-items list exists
+    :expect (fn [p] (and (:passed? (:last-skill-test p))
+                         (= 1 (:complications (:last-skill-test p)))
+                         (nil? (:banked-items p))))}
+   {:name "ap/ep1-ally-assist-adds-success"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :char/skill-test :skill :understand :drive :duty
+            :difficulty 2 :dice [10 18]
+            :allies [{:id :pyrrha :die 4 :target 14
+                      :skill-rating 7 :focus? false}]}]
+    :expect (fn [p] (let [r (:last-skill-test p)]
+                      (and (= 1 (:lead-successes r))
+                           (= 1 (:ally-successes r))
+                           (:passed? r))))}
+   {:name "ap/ep1-zero-successes-natural-20"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :char/skill-test :skill :understand :drive :duty
+            :difficulty 1 :dice [19 20]}]
+    :expect (fn [p] (and (not (:passed? (:last-skill-test p)))
+                         (= 0 (:successes (:last-skill-test p)))
+                         (= 1 (:complications (:last-skill-test p)))))}
+
+   ;; ---- Actual play ep2 (DUNE02) ----
+   {:name "ap/ep2-difficulty-zero-momentum-primer"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :char/skill-test :skill :understand :drive :duty
+            :difficulty 0 :dice [1 12]}]
+    ;; narrated: 1 and 12 -> 3 successes -> 3 Momentum banked
+    :expect (fn [p] (= 3 (get-in p [:pools :momentum])))}
+   {:name "ap/ep2-threat-raises-difficulty"
+    :context :character
+    :init (fn [_] (ap-party {:pools {:momentum 3 :threat 2}}))
+    :cmds [{:type :pool/adjust :pool :threat :delta -1}
+           {:type :char/skill-test :skill :communicate :drive :duty
+            :difficulty 2
+            :modifiers [{:label "Threat spend" :effect :increase-diff}]
+            :dice [5 18]}]
+    ;; GAP: no first-class threat-spend command; modifier + manual adjust
+    :expect (fn [p] (and (= 3 (:difficulty (:last-skill-test p)))
+                         (not (:passed? (:last-skill-test p)))
+                         (= 1 (get-in p [:pools :threat]))))}
+   {:name "ap/ep2-momentum-extra-die-still-fails"
+    :context :character
+    :init (fn [_] (ap-party {:pools {:momentum 4 :threat 0}}))
+    :cmds [{:type :pool/buy-bonus-die :payment :momentum}
+           {:type :char/skill-test :skill :understand :drive :duty
+            :difficulty 2 :dice [19 19 5]}]
+    ;; narrated 19/19 + success: fails Diff 2; partial info is GM fiat (gap)
+    :expect (fn [p] (and (= 3 (get-in p [:pools :momentum]))
+                         (= 1 (:successes (:last-skill-test p)))
+                         (not (:passed? (:last-skill-test p)))))}
+   {:name "ap/ep2-obtain-information-banked-question-gap"
+    :context :character
+    :init (fn [_] (ap-party {:pools {:momentum 4 :threat 0}}))
+    :cmds [{:type :pool/adjust :pool :momentum :delta -1}]
+    ;; GAP: spend is manual; no obtain-information/banked-question state
+    :expect (fn [p] (and (= 3 (get-in p [:pools :momentum]))
+                         (nil? (:banked-items p))))}
+   {:name "ap/ep2-extended-test-chase-to-seven"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :extended/start :id :infiltrator-chase
+            :label "Catch the infiltrator" :requirement 7}
+           {:type :extended/advance :id :infiltrator-chase :points 2}
+           ;; opponent cancellation cannot be represented: negative invalid
+           {:cmd {:type :extended/advance :id :infiltrator-chase
+                  :points -1}
+            :expect-invalid? true
+            :expect-code :extended/negative-points}
+           {:type :extended/advance :id :infiltrator-chase :points 3}
+           {:type :extended/advance :id :infiltrator-chase :points 2}
+           {:cmd {:type :extended/advance :id :infiltrator-chase
+                  :points 1}
+            :expect-invalid? true
+            :expect-code :extended/already-complete}]
+    ;; GAP: no rounds/opponent clock/scoring-rule toggle
+    :expect (fn [p] (let [t (get-in p [:extended-tests
+                                       :infiltrator-chase])]
+                      (and (= 7 (:progress t))
+                           (= :complete (:status t)))))}
+   {:name "ap/ep2-succeed-at-cost"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :char/skill-test :skill :battle :drive :duty
+            :difficulty 2 :dice [5 18]}
+           {:type :pool/succeed-at-cost}]
+    ;; table offered 2 Threat for auto successes; app: +1 complication (gap)
+    :expect (fn [p] (and (:passed? (:last-skill-test p))
+                         (:success-at-cost? (:last-skill-test p))
+                         (= 1 (:complications (:last-skill-test p)))))}
+   {:name "ap/ep2-duel-shield-defensive-asset"
+    :context :conflict :init (fn [_] (conflict-fixture 4))
+    :cmds [{:type :conflict/attack
+            :spec (assoc attack-spec :target-id :notable-foe)}]
+    ;; one contested roll; shield adds +1 Difficulty, track 3/6
+    :expect (fn [s] (and (= 1 (get-in s [:conflict :last-attack
+                                         :difficulty]))
+                         (= 3 (get-in s [:conflict :defeat-tracks
+                                         :notable-foe :progress]))
+                         (= :active (get-in s [:conflict :combatants
+                                               :notable-foe :status]))))}
+   {:name "ap/ep2-assets-missing-creation-cue"
+    :context :character :init (fn [_] (character/new-party))
+    :cmds [{:type :party/new :mode :in-play}]
+    :expect (fn [p] (let [sheet (projections/character-sheet p)
+                          missing (get-in sheet [:creation :missing-items])]
+                      (and (some? (:creation sheet))
+                           (boolean (seq missing)))))}
 
 ])
 
