@@ -1116,7 +1116,11 @@
                [#(components/muted!
                   (str (when house
                          (str "(<>) " (:label house) "  "))
-                       (:header-line slice)))
+                       (:world-label slice)
+                       "  Depth " (:depth slice) "/"
+                       (:max-depth slice)
+                       "  Progress " (:progress slice) "/"
+                       (:target slice)))
                 #(btn (if (= :ibad (:theme slice))
                         "Parchment" "Ibad Night")
                       (ui-set :theme
