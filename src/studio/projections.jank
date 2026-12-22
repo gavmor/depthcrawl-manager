@@ -657,12 +657,17 @@
              :active? (= :conflict view)
              :current? (= :conflict view)
              :tone :state/current}]
+     ;; presumed-guilty: header = sections + 5 quiet utilities
+     ;; (Setup home is tab 1); world/dataset/seed live in Setup
      :utilities {:quiet? true
-                 :world-label (world-label dataset
-                                           (:world session))
-                 :depth (:depth session)
-                 :progress (:progress session)
-                 :target target}
+                 :items [{:id :setup :label "Setup & Party"}
+                         {:id :save :label "Save"}
+                         {:id :end-scene
+                          :label "End Scene (-1 Momentum, min 0)"}
+                         {:id :new-session :label "New Session"}
+                         {:id :theme
+                          :label (if (= :ibad (:theme ui))
+                                   "Parchment" "Ibad Night")}]}
      :header-line
      (str "Depthcrawl Manager -- " (:setting/title dataset)
           "   " (:world labels) ": "
@@ -954,6 +959,7 @@
       :dag-tiers (project-dag-tiers session)
       :depthcrawl-map (project-depthcrawl-map dataset session)
       :map-expanded? (boolean (:map-expanded? ui))
+      :show-roll-math? (boolean (:show-roll-math? ui))
       :current-node (get (:nodes session) (:current-node-id session))
       :last-turn (:last-turn session)
       :pinned-cards (:pinned-cards session)
@@ -961,6 +967,14 @@
       :dataset-file (:dataset-file ui)
       :dataset-files (or (:dataset-files ui) [])
       :seed-text (:seed-text ui)
+      :house (get houses (:house ui))
+      :next-house (let [i (loop [j 0]
+                            (cond (>= j (count house-cycle)) 0
+                                  (= (:house ui)
+                                     (nth house-cycle j)) j
+                                  :else (recur (inc j))))]
+                    (nth house-cycle
+                         (mod (inc i) (count house-cycle))))
       :pivot-skill (or (:pivot-skill ui) :understand)
       :rail {:world-selector {:current (:world session)
                               :options (mapv (fn [w]
@@ -1086,7 +1100,11 @@
            :skill-roller (skill-roller party ui)
            :conflict (conflict-pane party ui)
            :character (character-pane dataset party ui)
-           :pinned-scene (first (:pinned-cards session))
+           :pinned-scene (when-let [card (first (:pinned-cards
+                                                 session))]
+                           (assoc card :expanded?
+                                  (boolean
+                                   (:pinned-expanded? ui))))
            :encounter-builder
            (when-let [b (:encounter-builder session)]
              (assoc b :slots

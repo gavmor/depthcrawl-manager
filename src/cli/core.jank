@@ -6,7 +6,8 @@
             [depthcrawl.character :as character]
             [depthcrawl.conflict :as conflict]
             [depthcrawl.kernel :as kernel]
-            [depthcrawl.scenarios :as scenarios]))
+            [depthcrawl.scenarios :as scenarios]
+            [studio.projections :as projections]))
 
 (defn- usage []
   (println "usage:")
@@ -622,6 +623,25 @@
                    (get-in earned
                            [:characters (:active-id earned)
                             :advancement-points])])))
+  ;; presumed-guilty pass: header utilities, hidden-by-default
+  (let [ds (loader/load-dataset "datasets/dune.edn")
+        view (projections/project-all
+              ds (engine/initial-state ds)
+              (character/new-party)
+              {:view :delve :campaign-active? true})]
+    (assert-eq! "header utilities five"
+                [:setup :save :end-scene :new-session :theme]
+                (mapv :id (get-in view [:header :utilities :items])))
+    (assert-eq! "roll math hidden default" false
+                (get-in view [:depthcrawl :show-roll-math?]))
+    (assert-eq! "pinned nil default" nil (:pinned-scene view)))
+  (let [party (character/party-step
+               (loader/load-dataset "datasets/dune.edn")
+               (assoc-in (character/new-party)
+                         [:pools :momentum] 0)
+               {:type :pool/adjust :pool :momentum :delta -1})]
+    (assert-eq! "end scene momentum floor 0" 0
+                (get-in party [:pools :momentum])))
   (doseq [[n ok] (scenarios/run-all (loader/load-dataset "datasets/dune.edn"))]
     (assert-eq! n true ok))
   (println "ADR-006 unified step + scenario catalog checks passed; ADR-007 GraphNode + ADR-008 advancement checks passed.")

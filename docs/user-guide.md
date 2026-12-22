@@ -92,10 +92,14 @@ primary button follows the state: **Entrance** alone before the
 delve, **Go deeper / Go around** mid-delve (Entrance demoted to a
 quiet reset), **Pin scene card / Run Conflict** on escalation.
 
-Every generated result is a card with three zones: header (table,
-title, roll math), a distinct **read-aloud** pane (safe to read to
-players verbatim), and muted **GM notes** (mechanics/lore — don't
-read aloud).
+Header utilities: **Save**, **End Scene** (−1 Momentum, min 0),
+**New Session** (resets Impressing the Group), theme toggle.
+Pinned scene strip shows faction names, **Run Conflict** and
+**Unpin**; squad/traits/notes hide behind **Details**.
+
+Every generated result is a card with three zones: title, a
+distinct **read-aloud** pane (safe to read to players verbatim),
+and muted **GM notes**. Roll math hides behind **Roll math**.
 
 ## Depthcrawl loop
 
@@ -104,7 +108,7 @@ Pick a world and Seeking preset on the launchpad, hit
 
 **Seeking / Progress.** Presets: Quick (3–4) target 3, Standard
 (5–6) target 5, Deep (7–8) target 7. Progress is shown as X/Y;
-**+1 Discovery** / **−1** adjust it; a badge appears when the
+**+1** / **−1** adjust it; a badge appears when the
 target is reached. Staying never awards Progress automatically.
 
 **Actions:**

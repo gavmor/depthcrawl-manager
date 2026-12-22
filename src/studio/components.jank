@@ -341,20 +341,21 @@
 
 ;; ---------- result card (depthcrawl node content) ----------
 
-(defn card! [label r right-w]
+(defn card! [label r right-w & [show-math?]]
   (when r
     (let [entry (:entry r)
           read-ink (c :read-ink) gm-ink (c :gm-ink)]
       (dummy 1.0 10.0)
       (ink! (str label " -- " (:title entry)))
-      (muted! (str "roll: 2d20 "
+      (when show-math?
+        (muted! (str "roll: 2d20 "
                    (apply str (interpose " "
                                          (map #(die-label % 20)
                                               (:dice r))))
                    " = " (:raw r)
                    " + depth-bonus " (:depth-bonus r)
                    " -> key " (:key r)
-                   (when (:clamped? r) " clamped")))
+                   (when (:clamped? r) " clamped"))))
       ;; Illuminated read-aloud inset: :surface/inset-read
       ;; (tinted ChildBg + Border + default-font push) scoped
       ;; by with-tokens; EndChild unconditional via with-child.
@@ -365,7 +366,7 @@
                                (nth read-ink 2) 1.15
                                (str "READ ALOUD: "
                                     (:read-aloud entry)))))
-      (when (:domain-tag entry)
+      (when (and show-math? (:domain-tag entry))
         (amber! (str "Domain tag: " (:domain-tag entry))))
       (theme/with-tokens (resolved) :surface/inset-gm
         (theme/with-child (str "gm-notes-" label)
@@ -375,4 +376,5 @@
                         (str "GM ONLY (do not read aloud): "
                              (:notes entry)))))
       (doseq [[i fu] (map-indexed vector (:follow-ups r))]
-        (card! (str "follow-up encounters " (inc i)) fu right-w)))))
+        (card! (str "follow-up encounters " (inc i)) fu right-w
+               show-math?)))))

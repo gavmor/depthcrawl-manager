@@ -893,7 +893,6 @@
     (components/ink! (if hub?
                        "Campaign setup"
                        "NEW CAMPAIGN"))
-    (components/muted! (labels/label :dataset-help))
     (components/muted! (labels/label :dataset))
     (combo "##dataset" (:dataset-file slice)
            (mapv (fn [f] {:id f :label f}) (:dataset-files slice))
@@ -926,6 +925,9 @@
     (inp "##seed" (:seed-text slice) 160.0
          (fn [v] {:cmd :ui/seed :value v}))
     (separator)
+    (btn (str "House banner: "
+              (or (get-in slice [:house :label]) "None"))
+         (ui-set :house (:next-house slice)))
     (when-not hub?
       (components/primary-btn! "START CAMPAIGN" 300.0 emit!
                                {:cmd :campaign/start}))))
@@ -1086,26 +1088,22 @@
                           (separator))
                         (draw-setup-controls! dc emit!
                                               (:view-state slice))
-                        (when-not hub?
-                          (separator)
-                          (components/ink!
-                           "LOAD SAVED CAMPAIGN")
-                          (components/muted!
-                           "Reads campaign.edn beside the binary (old party.edn rosters load too).")
-                          (when-let [err (get-in slice
-                                                 [:load-campaign
-                                                  :error])]
-                            (components/amber! (str err)))
-                          (btn (get-in slice
-                                       [:load-campaign
-                                        :load-label])
-                               {:cmd :campaign/load}))
                         (separator)
                         (draw-roster! ch emit!)))
     (components/pane!
      "setup-sheet" (+ 16.0 rail-w) 68.0 right-w
      (- inner-h 60.0) true (components/white)
      (fn []
+       (when-not hub?
+         ;; launchpad card 2 of 2 (card 1: New Campaign rail)
+         (components/ink! "LOAD SAVED CAMPAIGN")
+         (components/muted! "campaign.edn beside the binary")
+         (when-let [err (get-in slice [:load-campaign :error])]
+           (components/amber! (str err)))
+         (btn (get-in slice [:load-campaign :load-label])
+              {:cmd :campaign/load})
+         (separator)
+         (components/ink! "Initial party"))
        (when hub?
          (draw-transit-lounge! (:transit-lounge slice) emit!))
        (if-not (:active ch)
@@ -1136,6 +1134,9 @@
            (draw-extended! slice emit!))))))
 
 (defn draw-header! [slice emit! inner-w]
+  ;; Sections (tabs) + quiet utilities: Save, End Scene,
+  ;; New Session, Theme. Setup & Party (tab 1) is Home.
+  ;; World/dataset/seed/house live in Setup, not here.
   (let [{:keys [btn]} (controls emit!)
         house (:house slice)
         bg (components/header-bg (:tone house))]
@@ -1151,23 +1152,18 @@
                                 emit!
                                 {:cmd :view :view (:id tab)})))
                       (:tabs slice)))
-               [#(components/muted!
-                  (str (when house
-                         (str "(<>) " (:label house) "  "))
-                       (:world-label slice)
-                       "  Depth " (:depth slice) "/"
-                       (:max-depth slice)
-                       "  Progress " (:progress slice) "/"
-                       (:target slice)))
-                #(do (components/align-right! 300.0)
-                     (btn (if (= :ibad (:theme slice))
-                            "Parchment" "Ibad Night")
-                      (ui-set :theme
-                              (if (= :ibad (:theme slice))
-                                :parchment :ibad))))
-                #(btn (str "House: "
-                           (or (:label house) "None"))
-                      (ui-set :house (:next-house slice)))]))))))
+               (when (:tabs-visible? slice)
+                 [#(btn "Save" {:cmd :campaign/save})
+                  #(btn "End Scene (-1 Momentum, min 0)"
+                        (char-cmd {:type :pool/adjust
+                                   :pool :momentum :delta -1}))
+                  #(btn "New Session"
+                        (char-cmd {:type :advancement/new-session}))
+                  #(btn (if (= :ibad (:theme slice))
+                          "Parchment" "Ibad Night")
+                        (ui-set :theme
+                                (if (= :ibad (:theme slice))
+                                  :parchment :ibad)))])))))))
 
 (defn- draw-abstract! [slice emit!]
   (let [{:keys [btn]} (controls emit!)
@@ -1273,15 +1269,12 @@
   (let [{:keys [btn]} (controls emit!)
         cmd {:cmd :action :action :go-back
              :extra {:target-node-id (:id n)}}]
-    ;; muted metadata line; the label button below is prominent
-    (components/muted!
-     (str "[" (:badge n) "]"
-          (when (:domain-label n)
-            (str " (" (:domain-label n) ")"))
-          (when (= :ever-shifting (:persistence n))
-            " ever-shifting")
-          (when (= :dimmed (:state n)) " [wiped]")
-          (when (:unconnected? n) " [unconnected]")))
+    ;; name only; depth row carries depth, tags only when
+    ;; they change play (unconnected/wiped)
+    (when (or (:unconnected? n) (= :dimmed (:state n)))
+      (components/muted!
+       (str (when (= :dimmed (:state n)) "[wiped] ")
+            (when (:unconnected? n) "[unconnected]"))))
     (cond
       (= :current (:state n))
       (components/toggle-btn!
@@ -1297,9 +1290,8 @@
     (doseq [e (get edges-by-from (:id n))]
       (components/row!
        #(components/connector! (:kind e))
-       #(components/muted!
-         (str "[" (badge-of (:to e)) "]"
-              (when (:label e) (str " " (:label e)))))))))
+       #(when (:label e)
+          (components/muted! (:label e)))))))
 
 (defn- draw-expanded-map! [slice emit!]
   ;; depth-banded swimlanes from :depthcrawl-map: fixed rows
@@ -1319,7 +1311,7 @@
 (defn- draw-dag! [slice emit!]
   (let [{:keys [btn]} (controls emit!)
         expanded? (:map-expanded? slice)]
-    (components/ink! "Delve map (Depth 0-6; click a node to go back)")
+    (components/ink! "Delve map")
     (btn (if expanded? "Collapse Map" "Expand Map")
          (ui-set :map-expanded? (not expanded?)))
     (if expanded?
@@ -1334,17 +1326,14 @@
   (let [{:keys [btn]} (controls emit!)
         lbls (:labels slice) target (:target slice)
         phase (:phase slice) pre? (= :pre-delve phase)]
-    (components/muted!
-     (str (:world-label slice) " - setup lives in Setup & Party"))
-    (separator)
-    (components/muted! (labels/label :delve-help))
+    (components/ink! (:world-label slice))
     (separator)
     (text (str (:progress lbls) " " (:progress slice) "/" target
                (when (:seeking-reached? slice) "  REACHED")))
     (progress-bar (:progress-fraction slice)
                   (str (:progress slice) " / " target))
     (components/row!
-     #(btn "+1 Discovery"
+     #(btn "+1"
            (eng-cmd {:type :seeking/adjust-progress :delta 1}))
      #(btn "-1"
            (eng-cmd {:type :seeking/adjust-progress :delta -1})))
@@ -1373,7 +1362,7 @@
                                       :action :go-around}))
           (components/row!
            #(btn "Stay" {:cmd :action :action :stay})
-           #(btn "Getting Lost"
+           #(btn "Getting Lost (-1 Progress)"
                  {:cmd :action :action :getting-lost}))
           (components/muted! "Reset:")
           (components/row!
@@ -1410,36 +1399,48 @@
                      :traits "Veteran"})))))
 
 (defn draw-pinned-strip!
-  "Quiet reference strip: muted title/slots on near-white, so
-   active Conflict turn actions below always outrank it."
+  "Below header, never inside it. Default: faction names,
+   RUN CONFLICT (loudest), Unpin. Squad/traits/notes hidden
+   behind Details toggle."
   [card emit! inner-w]
   (when card
-    (let [{:keys [btn]} (controls emit!)]
+    (let [{:keys [btn]} (controls emit!)
+          expanded? (:expanded? card)]
       (components/pane!
-       "pinned-strip" nil nil inner-w 44.0 false
+       "pinned-strip" nil nil inner-w
+       (if expanded? 110.0 44.0) false
        (components/surface)
        (fn []
          (components/row!
-          #(components/seal! (str "Pinned scene: " (:title card)
-                                 " (" (count (:slots card))
-                                 " entries)"))
-          #(btn "RUN CONFLICT"
-                {:cmd :run-conflict :source :pinned})
-          #(btn "Unpin scene"
+          #(components/seal!
+            (str "Pinned scene: " (:title card) " -- "
+                 (apply str (interpose
+                             " vs "
+                             (map :title (:slots card))))))
+          #(components/escalation-btn!
+            "RUN CONFLICT" 200.0 emit!
+            {:cmd :run-conflict :source :pinned})
+          #(btn "Unpin"
                 (eng-cmd {:type :builder/unpin
-                          :card-id (:id card)})))
-         (doseq [slot (:slots card)]
-           (components/muted!
-            (str "  - " (:title slot) " [" (:squad-size slot) "]"
-                 (when (seq (:traits slot))
-                   (str " " (:traits slot)))))))))))
+                          :card-id (:id card)}))
+          #(btn (if expanded? "Hide details" "Details")
+                (ui-set :pinned-expanded? (not expanded?))))
+         (when expanded?
+           (doseq [slot (:slots card)]
+             (components/muted!
+              (str "  - " (:title slot)
+                   " [" (:squad-size slot) "]"
+                   (when (seq (:traits slot))
+                     (str " " (:traits slot)))
+                   (when (seq (:notes slot))
+                     (str "  GM: " (:notes slot))))))))))))
 
 (defn- draw-builder! [slice emit!]
   (let [{:keys [btn]} (controls emit!)]
     (when-let [b (:encounter-builder slice)]
       (components/ink! (str "ENCOUNTER BUILDER: " (:title b)))
       (components/row!
-       #(components/escalation-btn! "PIN SCENE CARD" 220.0 emit!
+       #(components/primary-btn! "PIN SCENE CARD" 220.0 emit!
                                  (eng-cmd {:type :builder/pin}))
        #(components/escalation-btn! "RUN CONFLICT" 220.0 emit!
                                  {:cmd :run-conflict
@@ -1459,22 +1460,18 @@
     (if-not node
         (do (components/ink! (labels/label :entrance-first))
             (components/muted!
-             "Entrance rolls the first location, detail and event. Read the green READ ALOUD box to your players; amber GM ONLY notes stay secret."))
-        (do (text (str "Node " (:id node) " depth " (:depth node)
-                       (when (:domain node)
-                         (str "  domain lens "
-                              (name (:domain node))))
-                       (when (:unconnected? node)
-                         " [unconnected]")
-                       (when turn
-                         (str "   last action "
-                              (name (:action turn))
-                              "   enc-check " (:enc-check turn)
-                              "/" (:enc-threshold turn)))))
+             "Entrance rolls the first location, detail and event."))
+        (do (let [{:keys [btn]} (controls emit!)]
+              (btn (if (:show-roll-math? slice)
+                     "Hide roll math" "Roll math")
+                   (ui-set :show-roll-math?
+                           (not (:show-roll-math? slice)))))
             (components/card! "locations" (:location node)
-                              right-w)
-            (components/card! "details" (:detail node) right-w)
-            (components/card! "events" (:event node) right-w)
+                              right-w (:show-roll-math? slice))
+            (components/card! "details" (:detail node) right-w
+                              (:show-roll-math? slice))
+            (components/card! "events" (:event node) right-w
+                              (:show-roll-math? slice))
             (when (:encounter-triggered? turn)
               (components/threat! "!! Encounter triggered - wormsign !!")
               (let [{:keys [btn]} (controls emit!)]
@@ -1482,7 +1479,8 @@
                  "RUN CONFLICT" 260.0 emit!
                  {:cmd :run-conflict :source :triggered}))
               (components/card! "encounters" (:encounter turn)
-                                right-w))))))
+                                right-w
+                                (:show-roll-math? slice))))))
 
 (defn draw-depthcrawl! [slice emit! inner-w inner-h]
   (let [rail-w (if (:map-expanded? slice) 560.0 340.0) right-w (- inner-w rail-w 8.0)]
