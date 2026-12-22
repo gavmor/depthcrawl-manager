@@ -9,7 +9,8 @@
             [depthcrawl.gen :as gen]
             [depthcrawl.scenarios :as scenarios]
             [studio.labels :as labels]
-            [studio.projections :as projections]))
+            [studio.projections :as projections]
+            [ui.theme :as theme]))
 
 (defn- step! [ds s cmd] (second (router/step ds s cmd)))
 
@@ -971,6 +972,93 @@
                (kernel/adjacent? (get-in seeded [:conflict :zones])
                                      1 2)]))]))
 
+
+(defn adr011-checks []
+  ;; Palette invariants (ADR-011 s3): closed vocabulary,
+  ;; Header not interactive, Tab slot indices (1.91.5 names),
+  ;; explicit Ibad canvas/inset, TextDisabled floor, dimmed
+  ;; omits interactive, projections semantic-only.
+  (let [parch (theme/resolve-palette :parchment)
+        ibad (theme/resolve-palette :ibad-night)
+        pp (:palette parch) ip (:palette ibad)
+        slots (fn [r tok]
+                (set (map first
+                          (get-in r [:scoped-tokens tok
+                                     :colors]))))]
+    [(check "adr011 closed token vocabulary resolves"
+            true
+            (every? (fn [tok]
+                      (or (contains? (:scoped-tokens parch) tok)
+                          (contains? (:draw-col32 parch) tok)))
+                    (keys theme/token-vocabulary)))
+     (check "adr011 header is not interactive accent"
+            [true true]
+            [(not= (get-in parch [:imgui-style :header])
+                   (get-in parch [:imgui-style :accent]))
+             (not= (get-in ibad [:imgui-style :header])
+                   (get-in ibad [:imgui-style :accent]))])
+     (check "adr011 tab/textlink slot indices 1.91.5"
+            [34 35 37 38 50 24]
+            [(:tab theme/imgui-col)
+             (:tab-selected theme/imgui-col)
+             (:tab-dimmed theme/imgui-col)
+             (:tab-dimmed-selected theme/imgui-col)
+             (:text-link theme/imgui-col)
+             (:header theme/imgui-col)])
+     (check "adr011 warm canvas defeats HSV inversion"
+            [true true]
+            ;; S>=0.10 parchment canvas is skipped by
+            ;; invert-neutral, so Ibad canvas must be explicit
+            [(= (:bg pp) (theme/invert-neutral (:bg pp)))
+             (not= (:bg ip) (theme/invert-neutral (:bg pp)))])
+     (check "adr011 mid-grey inversion trap + floor"
+            [true true]
+            [(< (theme/contrast (theme/invert-neutral
+                                 [0.5 0.5 0.5])
+                                (:surface ip)) 4.5)
+             (>= (nth (theme/rgb->hsv (:muted ip)) 2) 0.55)])
+     (check "adr011 ibad muted contrast floor"
+            true
+            (>= (theme/contrast (:muted ip) (:surface ip))
+                4.5))
+     (check "adr011 ibad canvas/inset explicit dark"
+            [true true]
+            [(< (nth (theme/rgb->hsv (:bg ip)) 2) 0.2)
+             (< (nth (theme/rgb->hsv (:read-bg ip)) 2) 0.2)])
+     (check "adr011 dimmed omits interactive slots"
+            true
+            (empty? (filter (slots parch :state/dimmed)
+                            [(:button theme/imgui-col)
+                             (:text-link theme/imgui-col)])))
+     (check "adr011 current pairs fill+border"
+            true
+            (and (contains? (slots parch :state/current)
+                            (:header theme/imgui-col))
+                 (contains? (slots parch :state/current)
+                            (:border theme/imgui-col))))
+     (check "adr011 inset-read carries font push"
+            :default
+            (get-in parch [:scoped-tokens
+                           :surface/inset-read :font]))
+     (check "adr011 dashed segments unit stepper"
+            4
+            (count (theme/dashed-segments [0 0] [30 40]
+                                          8.0 5.0)))
+     (check "adr011 edge tokens"
+            [:map/route-standard :map/route-side
+             :state/dimmed]
+            [(theme/edge-token :progression :active)
+             (theme/edge-token :domain-pivot :active)
+             (theme/edge-token :progression :dimmed)])
+     (check "adr011 projections house tone not rgb"
+            [:atreides true]
+            [(:tone (:atreides projections/houses))
+             (nil? (:primary (:atreides
+                              projections/houses)))])
+     (check "adr011 textures gap not faked"
+            {}
+            (:textures ibad))]))
+
 (defn -main [& args]
   (let [dataset (loader/load-dataset "datasets/dune.edn")
         ;; entrance: depth 0, threshold 6, check 6 triggers
@@ -1836,7 +1924,8 @@
                                             (into (dag-tier-checks dataset)
                                                   (run-conflict-checks dataset))))
                                 (adr345-checks dataset))
-                          (adr78-checks dataset))
+                          (into (adr78-checks dataset)
+                                (adr011-checks)))
                     (map (fn [[n ok]] (check n true ok))
                          (scenarios/run-all dataset)))]
       (println (if (every? true? all) "ALL PASS" "FAILURES"))

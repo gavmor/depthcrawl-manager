@@ -4,11 +4,28 @@
    studio.components once, and calls ui.* directly. The shell
    (studio.core) owns state, dice, and command dispatch."
   (:require [studio.components :as components]
-            [studio.labels :as labels])
+            [studio.labels :as labels]
+            [ui.theme :as theme])
   (:include "plot_bridge.hpp")
+  ;; ui.theme macro bridge symbols + direct text primitives.
+  ;; No raw Push/Pop calls in this namespace: stack hygiene is
+  ;; theme/with-tokens, with-child, with-id (try/finally).
   (:refer-global :rename {ui.text text
                           ui.separator separator
-                          ui.progress progress-bar}))
+                          ui.progress progress-bar
+                          ui.push_color_slot push-color-slot
+                          ui.pop_style_colors pop-style-colors
+                          ui.push_font_default push-font-default
+                          ui.pop_font pop-font
+                          ui.begin_child_bordered
+                          begin-child-bordered
+                          ui.end_child end-child
+                          ui.push_id push-id
+                          ui.pop_id pop-id
+                          ui.channels_split channels-split
+                          ui.channels_set_current
+                          channels-set-current
+                          ui.channels_merge channels-merge}))
 
 ;; ---------- pane sub-slices ----------
 ;; Each draw-*! receives only its projected slice + emit!, binds
@@ -38,9 +55,12 @@
         ch (:active slice)]
     (text (labels/label :party-roster))
     (doseq [entry (:roster slice)]
-      (btn (str (labels/bracket (:active? entry) (:label entry))
-                " -- " (name (:status entry)))
-           (char-cmd {:type :party/select :id (:id entry)})))
+      (theme/with-id (:id entry)
+        (btn (str (labels/bracket (:active? entry)
+                                  (:label entry))
+                  " -- " (name (:status entry)))
+             (char-cmd {:type :party/select
+                        :id (:id entry)}))))
     (btn (labels/label :new-planned)
          (char-cmd {:type :party/new :mode :planned}))
     (btn (labels/label :randomize)
@@ -604,9 +624,9 @@
               (when (:extra-action-granted? conf)
                 "   EXTRA ACTION GRANTED")))
         (if (get-in conf [:initiative :locked?])
-          (components/amber! (str "[INITIATIVE: "
-                                  (get-in conf [:initiative :label])
-                                  "]"))
+          (components/locked!
+           (str "INITIATIVE: "
+                (get-in conf [:initiative :label])))
           (components/teal! "[INITIATIVE: Keep the Initiative available]"))
         (when (:lasgun-warning? conf)
           (components/threat!
@@ -925,38 +945,58 @@
                  (get-in lounge [:current-hub :label]) ")"))
       (when-let [card (:layover-card lounge)]
         (separator)
-        (components/amber!
-         (str "LAYOVER (rolled " (:roll card) "): "
-              (:title card)))
-        (components/teal!
-         (str "READ ALOUD: " (:read-aloud card)))
-        (components/muted!
-         (str "GM ONLY: " (:gm-notes card)))
-        (components/primary-btn!
-         (or (:clear-label card) "Complete Arrival")
-         300.0 emit!
-         (eng-cmd {:type :macro/resolve-complication})))
+        ;; Conditional card: accent rule + bordered child +
+        ;; scoped threat token; stack stays balanced on every
+        ;; branch (with-tokens/with-child try/finally).
+        (theme/with-tokens (components/resolved)
+          [:signal/threat]
+          (theme/with-child "layover-card" 640.0 150.0 false
+            (components/accent-rule! :signal/threat)
+            (components/threat!
+             (str "LAYOVER (rolled " (:roll card) "): "
+                  (:title card)))
+            (components/teal!
+             (str "READ ALOUD: " (:read-aloud card)))
+            (components/muted!
+             (str "GM ONLY: " (:gm-notes card)))
+            (components/primary-btn!
+             (or (:clear-label card) "Complete Arrival")
+             300.0 emit!
+             (eng-cmd {:type :macro/resolve-complication})))))
       (separator)
       (text (labels/label :routes))
-      (doseq [dest (:destinations lounge)]
-        (components/muted! (str "To " (:label dest)))
-        (doseq [route (:routes dest)]
-          (btn (str (case (:kind route)
-                      :hidden "- - - "
-                      :side-route ". . . "
-                      "===== ")
-                    "Transit to " (:label dest) " via "
-                    (:label route) " ["
-                    (case (:kind route)
-                      :hidden "Confidential Smuggler Berth"
-                      :side-route "Off-Guild FTL"
-                      "Official Heighliner Berth")
-                    ", " (:micro-label route)
-                    ", layover " (apply str (repeat (:dots route) "o")) "]")
-               (eng-cmd {:type :macro/transit
-                         :to-world (:id dest)
-                         :route-id (:route-id route)
-                         :dice :roll}))))
+      ;; Tables API multi-column layout (BeginTable /
+      ;; TableNextRow / TableSetColumnIndex via components
+      ;; table!); deprecated Columns() is never used.
+      (components/table!
+       "transit-routes" 2
+       (fn []
+         (doseq [dest (:destinations lounge)]
+           (doseq [route (:routes dest)]
+             (components/table-row!)
+             (components/table-cell! 0)
+             (components/muted! (str "To " (:label dest)))
+             (components/table-cell! 1)
+             (theme/with-id (str (:id dest) "-"
+                                 (:route-id route))
+               (btn (str (case (:kind route)
+                           :hidden "- - - "
+                           :side-route ". . . "
+                           "===== ")
+                         "Transit to " (:label dest) " via "
+                         (:label route) " ["
+                         (case (:kind route)
+                           :hidden "Confidential Smuggler Berth"
+                           :side-route "Off-Guild FTL"
+                           "Official Heighliner Berth")
+                         ", " (:micro-label route)
+                         ", layover "
+                         (apply str (repeat (:dots route) "o"))
+                         "]")
+                    (eng-cmd {:type :macro/transit
+                              :to-world (:id dest)
+                              :route-id (:route-id route)
+                              :dice :roll})))))))
       (doseq [route (:discoverable lounge)]
         (components/muted! (labels/label :hidden-route))
         (btn (str "Mark discovered: " (:label route))
@@ -1098,10 +1138,7 @@
 (defn draw-header! [slice emit! inner-w]
   (let [{:keys [btn]} (controls emit!)
         house (:house slice)
-        bg (if house
-             (components/mix (components/rail-bg)
-                             (:primary house) 0.30)
-             (components/rail-bg))]
+        bg (components/header-bg (:tone house))]
     (components/pane!
      "header" nil nil inner-w 52.0 false bg
      (fn [] (components/frame! 36.0)
@@ -1122,11 +1159,12 @@
                        (:max-depth slice)
                        "  Progress " (:progress slice) "/"
                        (:target slice)))
-                #(btn (if (= :ibad (:theme slice))
-                        "Parchment" "Ibad Night")
+                #(do (components/align-right! 300.0)
+                     (btn (if (= :ibad (:theme slice))
+                            "Parchment" "Ibad Night")
                       (ui-set :theme
                               (if (= :ibad (:theme slice))
-                                :parchment :ibad)))
+                                :parchment :ibad))))
                 #(btn (str "House: "
                            (or (:label house) "None"))
                       (ui-set :house (:next-house slice)))]))))))
@@ -1249,11 +1287,13 @@
       (components/toggle-btn!
        (str "YOU ARE HERE: " (:label n)) true emit! cmd)
       (:clickable? n)
-      (btn (if (:unconnected? n)
-             (str "- - " (:label n) " - -")
-             (:label n))
-           cmd)
-      :else (components/muted! (:label n)))
+      (theme/with-id (:id n)
+        (btn (if (:unconnected? n)
+               (str "- - " (:label n) " - -")
+               (:label n))
+             cmd))
+      ;; dimmed/wiped: :state/dimmed, static, not clickable
+      :else (components/dimmed! (:label n)))
     (doseq [e (get edges-by-from (:id n))]
       (components/row!
        #(components/connector! (:kind e))
@@ -1405,11 +1445,12 @@
                                  {:cmd :run-conflict
                                   :source :builder}))
       (doseq [[idx slot] (map-indexed vector (:slots b))]
-        (draw-encounter-slot!
-         (assoc slot :slot-idx idx
-                :table-label (str "Table #" (inc idx))
-                :reroll-label "Re-roll")
-         emit!))
+        (theme/with-id (str "encounter-slot-" idx)
+          (draw-encounter-slot!
+           (assoc slot :slot-idx idx
+                  :table-label (str "Table #" (inc idx))
+                  :reroll-label "Re-roll")
+           emit!)))
       (separator))))
 
 (defn- draw-cards! [slice emit! right-w]

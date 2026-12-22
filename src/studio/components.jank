@@ -1,18 +1,24 @@
 (ns studio.components
-  "Higher-order layout/widget helpers for the immediate-mode
-   shell. Direct ui.* calls only -- no spec interpreter. Closure
-   factories (action-btn, input-fn, ...) bind emit! once per
-   pane so each control is one line: label + command."
-  (:require [studio.labels :as labels])
+  "Thin frame-renderer helpers (ADR-011): consumes projected
+   slices' semantic flags and invokes ui.theme tokens /
+   ui.draw primitives. No raw Push/Pop, no color math, no
+   IM_COL32 here -- palettes live in ui.theme, geometry in
+   ui.draw, stack hygiene in theme's try/finally macros.
+   Closure factories (action-btn, input-fn, ...) bind emit!
+   once per pane so each control is one line: label + command."
+  (:require [studio.labels :as labels]
+            [ui.theme :as theme]
+            [ui.draw :as draw])
   (:include "plot_bridge.hpp")
-  (:refer-global :rename {ui.begin_pane begin-pane
-                          ui.end_pane end-pane
-                          ui.set_cursor set-cursor
+  ;; Bridge bindings, including the unqualified symbols
+  ;; ui.theme macros emit (push-color-slot etc.).
+  (:refer-global :rename {ui.set_cursor set-cursor
                           ui.set_next_item_width set-item-width
                           ui.text_colored text-colored
                           ui.text text
                           ui.button button
                           ui.same_line same-line
+                          ui.same_line_at same-line-at
                           ui.separator separator
                           ui.input_text input-text
                           ui.combo_search combo-search
@@ -25,130 +31,68 @@
                           ui.text_wrapped text-wrapped
                           ui.button_colored button-colored
                           ui.text_strikethrough text-strikethrough
-                          ui.diamond_rule diamond-rule
                           ui.elapsed_seconds elapsed-seconds
-                          ui.draw_connector draw-connector
-                          ui.frame_rect frame-rect
-                          ui.badge badge
                           ui.text_scaled_wrapped text-scaled-wrapped
-                          ui.push_text_color push-text-color
-                          ui.pop_style_color pop-style-color
-                          std.sin sin
-                          std.fabs fabs
-                          std.pow pow}))
+                          ui.push_color_slot push-color-slot
+                          ui.pop_style_colors pop-style-colors
+                          ui.push_font_default push-font-default
+                          ui.pop_font pop-font
+                          ui.begin_child_bordered
+                          begin-child-bordered
+                          ui.end_child end-child
+                          ui.push_id push-id
+                          ui.pop_id pop-id
+                          ui.channels_split channels-split
+                          ui.channels_set_current
+                          channels-set-current
+                          ui.channels_merge channels-merge
+                          ui.content_avail_x content-avail-x
+                          ui.cursor_pos_x cursor-pos-x
+                          ui.begin_table begin-table
+                          ui.table_next_row table-next-row
+                          ui.table_next_column table-next-column
+                          ui.table_set_column_index
+                          table-set-column-index
+                          ui.end_table end-table
+                          std.sin sin}))
 
-;; ---------- Imperial folio palettes ----------
-;; Parchment (day/prep) vs Ibad Night (live table). Semantic
-;; accents are constant across modes: Momentum spice-amber,
-;; Threat sapho crimson, Determination Corrino gold, shields
-;; Holtzman blue-violet. Read-aloud is always a dark memocorder
-;; slate so it pops in both modes (trunk test).
-(defn hsv->rgb
-  "h degrees, s/v 0..1 -> [r g b]."
-  [h s v]
-  (let [c (* v s)
-        hp (/ h 60.0)
-        x (* c (- 1.0 (fabs (- (mod hp 2.0) 1.0))))
-        m (- v c)
-        [r g b] (cond (< hp 1.0) [c x 0.0] (< hp 2.0) [x c 0.0]
-                      (< hp 3.0) [0.0 c x] (< hp 4.0) [0.0 x c]
-                      (< hp 5.0) [x 0.0 c] :else [c 0.0 x])]
-    [(+ r m) (+ g m) (+ b m)]))
-(defn- lin [x]
-  (if (<= x 0.03928) (/ x 12.92)
-      (pow (/ (+ x 0.055) 1.055) 2.4)))
-(defn luminance [[r g b]]
-  (+ (* 0.2126 (lin r)) (* 0.7152 (lin g)) (* 0.0722 (lin b))))
-(defn contrast [a b]
-  (let [x (luminance a) y (luminance b)]
-    (/ (+ (max x y) 0.05) (+ (min x y) 0.05))))
-(defn ensure-contrast
-  "Lighten toward white until contrast vs bg >= floor (4.5)."
-  [col bg floor]
-  (loop [c col t 0.0]
-    (if (or (>= (contrast c bg) floor) (>= t 1.0))
-      c
-      (recur (mapv (fn [x] (+ x (* (- 1.0 x) 0.12))) c)
-             (+ t 0.12)))))
-
-(def palettes
-  {:parchment {:dark? false
-               :bg [0.93 0.87 0.72] :surface [0.97 0.93 0.82]
-               :rail [0.90 0.82 0.64] :ink [0.16 0.12 0.08]
-               :muted [0.45 0.38 0.28] :accent [0.72 0.45 0.10]
-               :teal [0.10 0.42 0.28] :amber [0.68 0.38 0.04]
-               :read-bg [0.13 0.12 0.11] :read-ink [0.96 0.91 0.78]
-               :gm-bg [0.88 0.78 0.58] :gm-ink [0.38 0.30 0.20]
-               :momentum [0.62 0.36 0.04] :threat [0.62 0.08 0.12]
-               :determination [0.55 0.42 0.05] :shield [0.30 0.25 0.75]}
-   ;; Ibad Night derived in HSV around hue 222 (Eyes of Ibad);
-   ;; text/semantic colors pass a 4.5 contrast floor vs surface
-   :ibad (let [bg (hsv->rgb 222.0 0.58 0.12)
-               surface (hsv->rgb 222.0 0.52 0.18)
-               floor 4.5
-               ok (fn [c] (ensure-contrast c surface floor))]
-           {:dark? true
-            :bg bg :surface surface
-            :rail (hsv->rgb 222.0 0.55 0.15)
-            :ink (ok (hsv->rgb 222.0 0.08 0.94))
-            :muted (ok (hsv->rgb 222.0 0.28 0.72))
-            :accent (hsv->rgb 222.0 0.72 0.88)
-            :teal (ok (hsv->rgb 160.0 0.55 0.85))
-            :amber (ok (hsv->rgb 36.0 0.75 0.95))
-            :read-bg (hsv->rgb 222.0 0.65 0.06)
-            :read-ink (hsv->rgb 222.0 0.04 0.98)
-            :gm-bg (hsv->rgb 270.0 0.22 0.17)
-            :gm-ink (ensure-contrast (hsv->rgb 270.0 0.12 0.74)
-                                     (hsv->rgb 270.0 0.22 0.17)
-                                     floor)
-            :momentum (ok (hsv->rgb 36.0 0.75 0.95))
-            :threat (ok (hsv->rgb 358.0 0.62 0.95))
-            :determination (ok (hsv->rgb 44.0 0.68 0.92))
-            :shield (ok (hsv->rgb 252.0 0.45 1.00))})})
-(def semantic
-  {:momentum [0.85 0.55 0.12] :threat [0.72 0.12 0.16]
-   :determination [0.80 0.62 0.15] :scarlet [0.65 0.10 0.14]
-   :shield [0.45 0.40 0.95] :gold [0.80 0.62 0.15]})
-(defonce theme (atom :parchment))
-(defn set-theme! [t] (reset! theme (if (= :ibad t) :ibad :parchment)))
-(defn palette [] (get palettes @theme))
-(defn resolve-palette
-  "Resolved theme in three forms: :imgui-style (set_palette
-   args), :scoped-tokens (semantic token -> rgb for
-   with-semantic-token), :draw-col32 (token -> rgb for
-   drawlist helpers; bridge converts via IM_COL32)."
+;; ---------- theme state (resolution cached per theme) ----------
+(defonce theme-key (atom :parchment))
+(defonce resolved-cache (atom nil))
+(defn set-theme! [t]
+  (let [k (theme/normalize-theme t)]
+    (when (not= k @theme-key)
+      (reset! theme-key k)
+      (reset! resolved-cache nil))))
+(defn resolved
+  "Resolved ADR-011 theme map for the active theme."
   []
-  (let [pal (palette)]
-    {:imgui-style {:dark? (boolean (:dark? pal))
-                   :bg (:bg pal) :surface (:surface pal)
-                   :accent (:accent pal) :text (:ink pal)}
-     :scoped-tokens (select-keys pal [:momentum :threat
-                                      :determination :shield
-                                      :teal :amber :muted :ink])
-     :draw-col32 (select-keys pal [:accent :momentum :threat
-                                   :determination :shield
-                                   :muted :read-bg :gm-bg])
-     :canvas (if (:dark? pal) :ibad-blue-obsidian :warm-parchment)
-     :inset :memocorder-slate}))
-(defn with-semantic-token
-  "Scoped token color: push, run thunk, pop in finally --
-   pops stay balanced even if the thunk throws."
-  [token f]
-  (let [col (c token)]
-    (push-text-color (nth col 0) (nth col 1) (nth col 2))
-    (try (f) (finally (pop-style-color)))))
-(defn c [k] (or (get (palette) k) (get semantic k)))
+  (or @resolved-cache
+      (let [r (theme/resolve-palette @theme-key)]
+        (reset! resolved-cache r)
+        r)))
+(defn resolve-palette
+  "Alias: ui.theme/resolve-palette for the active theme."
+  [] (resolved))
+(defn palette [] (:palette (resolved)))
+(defn c [k] (or (get (palette) k) (get theme/semantic k)))
 (defn rail-bg [] (c :rail))
 (defn surface [] (c :surface))
 (defn white [] (c :surface))
+(defn header-bg [house-tone]
+  (theme/header-bg @theme-key house-tone))
+(defn mix
+  "Animation-only interpolation between resolved token colors
+   (shield shimmer, escalation pulse); palette math is
+   ui.theme's."
+  [a b t] (theme/mix a b t))
 (defn pulse
   "0..1 breathing factor from the frame clock (wormsign /
    shield shimmer); restrained amplitude at call sites."
   []
   (+ 0.5 (* 0.5 (sin (* 3.0 (elapsed-seconds))))))
-(defn mix [a b t]
-  (mapv (fn [x y] (+ x (* (- y x) t))) a b))
 
+;; ---------- token-named text ----------
 (defn colored! [col s]
   (text-colored (nth col 0) (nth col 1) (nth col 2) s))
 (defn ink! [s] (colored! (c :ink) s))
@@ -161,29 +105,42 @@
 (defn shield! [s]
   ;; Holtzman shimmer: blue-violet breathing toward white
   (colored! (mix (c :shield) [1.0 1.0 1.0] (* 0.35 (pulse))) s))
-(defn diamond! [] (diamond-rule (nth (c :accent) 0)
-                                (nth (c :accent) 1)
-                                (nth (c :accent) 2)))
+(defn dimmed!
+  "Wiped/dimmed label under :state/dimmed (no interactive
+   color, so it reads static -- ADR-011)."
+  [s]
+  (theme/with-tokens (resolved) :state/dimmed
+    (text s)))
+(defn locked!
+  "Locked label under :state/locked + seal medallion dual cue."
+  [s]
+  (theme/with-tokens (resolved) :state/locked
+    (draw/draw-seal! (resolved) s)))
+
+;; ---------- ui.draw delegates ----------
+(defn diamond! [] (draw/draw-diamond-rule! (resolved)))
 (defn badge! [token s]
-  (let [col (c token)]
-    (badge (nth col 0) (nth col 1) (nth col 2) s)))
+  (draw/draw-badge! (resolved)
+                    (case token
+                      :momentum :signal/momentum
+                      :threat :signal/threat
+                      :determination :signal/determination
+                      :shield :signal/shield
+                      token)
+                    s))
 (defn connector!
-  "Map/route connector: kind -> style+token (solid gold
-   progression/official, dashed amber pivot/smuggler,
-   dotted muted loop/off-guild)."
+  "Map/route connector by edge kind (solid gold progression,
+   dashed amber pivot/side, dotted muted loop)."
   [kind]
-  (let [[style token] (case kind
-                        (:domain-pivot :hidden) [1 :momentum]
-                        (:loop :side-route) [2 :muted]
-                        [0 :determination])
-        col (c token)]
-    (draw-connector style (nth col 0) (nth col 1) (nth col 2))))
-(defn frame! [h]
-  (let [col (c :accent)]
-    (frame-rect h (nth col 0) (nth col 1) (nth col 2))))
+  (draw/draw-map-edge! (resolved) {:kind kind :state :active}))
+(defn frame!
+  "Outer-only folio filigree (header/utilities containers)."
+  [h] (draw/draw-folio-filigree! (resolved) h))
+(defn accent-rule! [token]
+  (draw/draw-accent-header-rule! (resolved) token))
 (defn seal!
-  "Wax-seal lock mark: crimson medallion + label."
-  [s] (threat! (str "(seal) " s)))
+  "Wax-seal lock mark: gradient medallion + label (dual cue)."
+  [s] (draw/draw-seal! (resolved) s))
 (defn strike! [s]
   (let [col (c :threat)]
     (text-strikethrough (nth col 0) (nth col 1) (nth col 2) s)))
@@ -198,14 +155,43 @@
         (>= die (or comp-min 20)) (threat! (die-label die comp-min))
         :else (ink! (die-label die comp-min))))
 
+;; ---------- layout guards ----------
 (defn pane!
-  "Higher-order pane: position, begin, body thunk, end."
+  "Bordered child pane: bg is an rgb triple from a resolved
+   token (rail-bg/white/header-bg) pushed as ChildBg under
+   with-tokens-style scoping via :surface/card + explicit bg
+   override through theme tokens is not expressible for house
+   tints, so bg rides the scoped ChildBg slot directly --
+   still balanced by with-tokens' finally. EndChild is
+   unconditional (theme/with-child)."
   [id x y w h scroll? bg body-fn]
   (when x (set-cursor x y))
-  (begin-pane id w h (boolean scroll?)
-              (nth bg 0) (nth bg 1) (nth bg 2))
-  (body-fn)
-  (end-pane))
+  (let [r (assoc-in (resolved)
+                    [:scoped-tokens :surface/pane :colors]
+                    [[(:child-bg theme/imgui-col) bg 1.0]])]
+    (theme/with-tokens r :surface/pane
+      (theme/with-child id w h scroll?
+        (body-fn)))))
+
+(defn table!
+  "Tables API layout (never deprecated Columns): begin-table,
+   body thunk emits table-next-row/table-set-column-index via
+   row!/cell! helpers, end-table in finally when begun."
+  [id cols body-fn]
+  (when (begin-table id cols)
+    (try (body-fn)
+         (finally (end-table)))))
+(defn table-row! [] (table-next-row))
+(defn table-cell! [idx] (table-set-column-index idx))
+
+(defn align-right!
+  "SameLine + GetContentRegionAvail right alignment: place the
+   next item so `reserved-w` px of controls end at the content
+   edge (header theme/house controls, return CTAs)."
+  [reserved-w]
+  (let [target (+ (cursor-pos-x) (content-avail-x)
+                  (- reserved-w))]
+    (same-line-at (max 0.0 target))))
 
 (defn row!
   "Render thunks left-to-right with same-line between."
@@ -224,12 +210,19 @@
 (defn kv! [label value] (text (str label ": " value)))
 
 (defn tab!
-  "Loud mode tab: active gets ImGui selectable fill + caps +
-   markers (two distinctions, no bold font in bridge)."
+  "Loud mode tab: active gets :state/current fill/border +
+   >> markers + caps (dual cue, no bold font in bridge)."
   [label active? emit! cmd]
-  (when (selectable (if active? (str ">> " label " <<") label)
-                    (boolean active?))
-    (emit! cmd)))
+  (let [render (fn []
+                 (when (selectable
+                        (if active?
+                          (str ">> " label " <<") label)
+                        (boolean active?))
+                   (emit! cmd)))]
+    (if active?
+      (theme/with-tokens (resolved) :state/current
+        (render))
+      (render))))
 
 (defn primary-btn!
   "Oversized sole-primary affordance: spice-amber colored
@@ -250,11 +243,18 @@
       (emit! cmd))))
 
 (defn toggle-btn!
-  "Sub-mode/current-item button with selectable fill when active."
+  "Sub-mode/current-item button: active gets :state/current
+   scoped fill/border + >> marker (dual cue)."
   [label active? emit! cmd]
-  (when (selectable (if active? (str ">> " label) label)
-                    (boolean active?))
-    (emit! cmd)))
+  (let [render (fn []
+                 (when (selectable
+                        (if active? (str ">> " label) label)
+                        (boolean active?))
+                   (emit! cmd)))]
+    (if active?
+      (theme/with-tokens (resolved) :state/current
+        (render))
+      (render))))
 
 (defn error-banner! [error]
   (when error
@@ -344,8 +344,7 @@
 (defn card! [label r right-w]
   (when r
     (let [entry (:entry r)
-          read-bg (c :read-bg) read-ink (c :read-ink)
-          gm-bg (c :gm-bg) gm-ink (c :gm-ink)]
+          read-ink (c :read-ink) gm-ink (c :gm-ink)]
       (dummy 1.0 10.0)
       (ink! (str label " -- " (:title entry)))
       (muted! (str "roll: 2d20 "
@@ -356,22 +355,24 @@
                    " + depth-bonus " (:depth-bonus r)
                    " -> key " (:key r)
                    (when (:clamped? r) " clamped")))
-      ;; memocorder slate: dark in both modes, highest contrast
-      (begin-pane (str "read-aloud-" label) (- right-w 24.0) 72.0
-                  false (nth read-bg 0) (nth read-bg 1)
-                  (nth read-bg 2))
-      (text-scaled-wrapped (nth read-ink 0) (nth read-ink 1)
-                           (nth read-ink 2) 1.15
-                           (str "READ ALOUD: "
-                                (:read-aloud entry)))
-      (end-pane)
+      ;; Illuminated read-aloud inset: :surface/inset-read
+      ;; (tinted ChildBg + Border + default-font push) scoped
+      ;; by with-tokens; EndChild unconditional via with-child.
+      (theme/with-tokens (resolved) :surface/inset-read
+        (theme/with-child (str "read-aloud-" label)
+          (- right-w 24.0) 72.0 false
+          (text-scaled-wrapped (nth read-ink 0) (nth read-ink 1)
+                               (nth read-ink 2) 1.15
+                               (str "READ ALOUD: "
+                                    (:read-aloud entry)))))
       (when (:domain-tag entry)
         (amber! (str "Domain tag: " (:domain-tag entry))))
-      (begin-pane (str "gm-notes-" label) (- right-w 24.0) 52.0
-                  false (nth gm-bg 0) (nth gm-bg 1) (nth gm-bg 2))
-      (text-wrapped (nth gm-ink 0) (nth gm-ink 1) (nth gm-ink 2)
-                    (str "GM ONLY (do not read aloud): "
-                         (:notes entry)))
-      (end-pane)
+      (theme/with-tokens (resolved) :surface/inset-gm
+        (theme/with-child (str "gm-notes-" label)
+          (- right-w 24.0) 52.0 false
+          (text-wrapped (nth gm-ink 0) (nth gm-ink 1)
+                        (nth gm-ink 2)
+                        (str "GM ONLY (do not read aloud): "
+                             (:notes entry)))))
       (doseq [[i fu] (map-indexed vector (:follow-ups r))]
         (card! (str "follow-up encounters " (inc i)) fu right-w)))))

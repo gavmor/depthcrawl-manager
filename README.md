@@ -37,8 +37,15 @@ datasets/dune.edn                 pure data; planetary tables populated,
 src/cli/core.jank                 headless validate / simulate / party / checks
 src/studio/core.jank              ImGui shell: atom, dice, command dispatch
 src/studio/panes.jank             pane sub-slices, direct ui.* via helpers
-src/studio/projections.jank       pure CQRS view-models + display strings
-src/studio/components.jank        higher-order layout + closure control factories
+src/studio/projections.jank       pure CQRS view-models; semantic flags
+                                  only (:current?/:locked?/:dimmed?/:tone),
+                                  no colors or coordinates (ADR-011)
+src/ui/theme.jank                 closed semantic-token vocabulary,
+                                  Parchment/Ibad Night resolve-palette,
+                                  with-tokens/with-child/with-id macros
+src/ui/draw.jank                  ImDrawList primitives (dashed routes,
+                                  outer-only filigree, accent rule, seal)
+src/studio/components.jank        thin helpers + closure control factories
 src/studio/labels.jank            static UI copy lookup maps
 ```
 
@@ -308,7 +315,31 @@ layout helpers (`pane!`, `row!`, `section!`, `kv!`, `card!`) and
 closure control factories (`action-btn`, `input-fn`, `combo-fn`,
 `slider-fn`, `check-fn`, `toggle-fn`) binding `emit!` once per
 pane; panes in `studio/panes.jank` are split at sub-slice
-boundaries and call `ui.*` directly -- no spec interpreter.
+boundaries -- no spec interpreter.
+
+Styling is stratified (ADR-011, kit 0.3.7): projections emit
+semantic flags only; `ui/theme.jank` owns the closed token
+vocabulary (`:surface/canvas`, `:ink/interactive`,
+`:state/current`, `:signal/threat`, `:map/route-side`, ...),
+both palettes, and try/finally stack macros; `ui/draw.jank`
+renders drawlist geometry from resolved tokens. Studio code
+does no raw Push/Pop or color math (grep-verified; bridge
+bindings in the rename table excepted). `ImGuiCol_Header*`
+stays neutral so headings never borrow the interactive
+accent; Tab/TextLink slots use Dear ImGui 1.91.5 names
+(`TabSelected`/`TabDimmed`/`TabDimmedSelected`). Ibad Night
+canvas/inset are explicit (warm parchment saturation defeats
+HSV value inversion) and muted ink carries a contrast/V
+floor. Multi-column layout uses the Tables API, never
+Columns; repeated rows are `with-id`-scoped; header controls
+right-align via SameLine + content-region avail. Current and
+locked states are dual-cue (fill/border + `>>`/YOU ARE HERE;
+seal medallion + label); filigree is outer-container only.
+Skeuomorphism via the bridge: gradient panels/badges, offset
+shadows, bevels, ChannelsSplit seal medallion, InvisibleButton
+hitboxes. Documented gaps, not faked: GPU textures
+(parchment grain, die faces), custom shaders, FreeType,
+merged icon fonts -- kit v1 has no asset embedding.
 Static copy lives in `studio/labels.jank` lookup maps. The scenario
 catalog currently holds 15 scenarios (including the five section 3.4
 advancement entries); migrating the remaining duplicated CLI/test

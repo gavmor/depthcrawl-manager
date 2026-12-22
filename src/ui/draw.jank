@@ -1,0 +1,127 @@
+(ns ui.draw
+  "ADR-011 custom-primitives stratum: ImDrawList geometry from
+   resolved semantic tokens only. No game-rule branching, no
+   state mutation -- callers pass kind/state flags from
+   projections and a resolved theme (ui.theme/resolve-palette);
+   colors are packed IM_COL32 by the kit bridge.
+
+   Skeuomorphism (ADR-011 PS) feasible subset, via kit 0.3.7:
+   gradients (AddRectFilledMultiColor), offset drop shadows,
+   bevels, ChannelsSplit layering, InvisibleButton hitboxes.
+   Gaps, not faked: GPU textures / ImTextureID assets (no
+   asset embedding in kit v1), AddCallback custom shaders,
+   FreeType rasterizer, merged icon fonts (seal is a drawn
+   medallion + text label, not a glyph font)."
+  (:require [ui.theme :as theme])
+  (:include "plot_bridge.hpp")
+  (:refer-global :rename {ui.add_line_screen add-line
+                          ui.add_rect_screen add-rect
+                          ui.add_circle_filled_screen
+                          add-circle-filled
+                          ui.cursor_screen_x cursor-x
+                          ui.cursor_screen_y cursor-y
+                          ui.content_avail_x avail-x
+                          ui.accent_rule accent-rule
+                          ui.gradient_panel gradient-panel
+                          ui.seal_medallion seal-medallion
+                          ui.frame_rect frame-rect
+                          ui.diamond_rule diamond-rule
+                          ui.draw_connector draw-connector
+                          ui.badge badge
+                          ui.invisible_button invisible-button
+                          ui.item_hovered item-hovered?
+                          ui.item_active item-active?
+                          ui.set_cursor_screen set-cursor-screen
+                          ui.channels_split channels-split
+                          ui.channels_set_current
+                          channels-set-current
+                          ui.channels_merge channels-merge
+                          ui.dummy dummy}))
+
+(defn- rgb [resolved token]
+  (or (get-in resolved [:draw-col32 token])
+      (get-in resolved [:palette :muted])))
+
+(defn draw-dashed-line!
+  "Dashed segment [x1 y1]->[x2 y2] in SCREEN space (drawlist
+   coordinates are always screen-space; anchor via
+   GetCursorScreenPos, never window-relative SetCursorPos).
+   Unit-vector stepper is pure ui.theme/dashed-segments."
+  [resolved token [x1 y1] [x2 y2] & [dash-len gap-len thickness]]
+  (let [[r g b] (rgb resolved token)]
+    (doseq [[[ax ay] [bx by]]
+            (theme/dashed-segments [x1 y1] [x2 y2]
+                                   (or dash-len 8.0)
+                                   (or gap-len 5.0))]
+      (add-line ax ay bx by r g b 1.0 (or thickness 2.0)))))
+
+(defn draw-map-edge!
+  "Route edge at the cursor: progression solid gold, side /
+   domain-pivot dashed amber, loop dotted muted, dimmed wiped
+   edges in :state/dimmed. Inline text label is the caller's
+   (special edges only); this draws geometry + node circle +
+   diamond arrowhead via the kit connector."
+  [resolved {:keys [kind state]}]
+  (let [token (theme/edge-token kind state)
+        [r g b] (rgb resolved token)
+        style (cond (= :dimmed state) 2
+                    (= :progression kind) 0
+                    (contains? #{:domain-pivot :side-route
+                                 :hidden} kind) 1
+                    :else 2)]
+    (draw-connector style r g b)))
+
+(defn draw-folio-filigree!
+  "Outer-only folio lattice frame (shadow + bevel + diamond
+   corners) anchored to cursor + content-region avail.
+   ADR-011 clutter guard: call ONLY on outer containers
+   (header, utilities bar), never inner cards."
+  [resolved height]
+  (let [[r g b] (rgb resolved :map/filigree)]
+    (frame-rect height r g b)))
+
+(defn draw-accent-header-rule!
+  "Semantic top rule for a card (e.g. :signal/threat on a
+   Layover Complication card): gradient rule, full width."
+  [resolved token]
+  (let [[r g b] (rgb resolved token)]
+    (accent-rule r g b)))
+
+(defn draw-gradient-backdrop!
+  "Skeuomorphic panel backdrop at cursor: offset shadow +
+   multi-color gradient + bevel, height px, content width.
+   Does not advance the cursor; content draws over it."
+  [resolved height top-token bottom-token]
+  (let [[tr tg tb] (rgb resolved top-token)
+        [br bg bb] (rgb resolved bottom-token)]
+    (gradient-panel height tr tg tb br bg bb)))
+
+(defn draw-seal!
+  "Wax-seal lock mark: ChannelsSplit shadow/gradient medallion
+   + diamond stamp + label (dual cue with :state/locked)."
+  [resolved label]
+  (let [[r g b] (rgb resolved :signal/threat)]
+    (seal-medallion r g b label)))
+
+(defn draw-badge! [resolved token label]
+  (let [[r g b] (or (get-in resolved [:draw-col32 token])
+                    (get-in resolved [:palette
+                                      (keyword (name token))])
+                    (rgb resolved token))]
+    (badge r g b label)))
+
+(defn draw-diamond-rule! [resolved]
+  (let [[r g b] (rgb resolved :map/filigree)]
+    (diamond-rule r g b)))
+
+(defn hitbox!
+  "InvisibleButton hitbox paired with custom drawlist art:
+   reserves w x h at the cursor (screen-space aligned via
+   GetCursorScreenPos by construction), returns
+   {:clicked? :hovered? :active?} for hover-glow / pressed
+   offset feedback. Rendering stays with the caller/draw fns."
+  [id w h]
+  (let [clicked (invisible-button (str id) w h)]
+    {:clicked? (boolean clicked)
+     :hovered? (boolean (item-hovered?))
+     :active? (boolean (item-active?))}))

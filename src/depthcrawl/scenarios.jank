@@ -166,10 +166,12 @@
                      (let [v (projections/project-all
                               nil nil (character/new-party)
                               {:theme :ibad})]
-                       (and (= :spice-amber
+                       (and (= :signal/momentum
                                (get-in v [:visual :tokens :momentum]))
-                            (= :holtzman-blue-violet
+                            (= :signal/shield
                                (get-in v [:visual :tokens :shield]))
+                            (= :state/current
+                               (get-in v [:visual :tokens :current]))
                             (= 4.5 (get-in v [:visual
                                               :contrast-floor])))))))}
    {:name "scenario: conflict unknown command invalid"

@@ -445,8 +445,11 @@
     nil))
 
 (defn draw-frame! []
-  ;; apply folio palette every frame (toggle takes effect
-  ;; immediately; style reset is cheap)
+  ;; ADR-011 thin frame renderer: resolved semantic tokens
+  ;; only -- no color math, no raw Push/Pop in this namespace.
+  ;; Apply folio palette every frame (toggle takes effect
+  ;; immediately; style reset is cheap). Kit set_palette owns
+  ;; Header-neutral + TabSelected/TabDimmed/TextLink slots.
   (components/set-theme! (:theme @app-state))
   (let [style (:imgui-style (components/resolve-palette))
         bg (:bg style) sf (:surface style)

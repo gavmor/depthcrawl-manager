@@ -1,0 +1,447 @@
+(ns ui.theme
+  "ADR-011 theme resolution stratum: closed semantic-token
+   vocabulary, Parchment / Ibad Night palettes, resolve-palette,
+   and stack-safe try/finally macros (with-tokens / with-child /
+   with-id / with-channels).
+
+   Pure and host-loadable: no bridge include, no domain rules.
+   The macros emit unqualified bridge symbols (push-color-slot,
+   pop-style-colors, push-font-default, pop-font,
+   begin-child-bordered, end-child, push-id, pop-id,
+   channels-split, channels-set-current, channels-merge) which
+   the CALLER namespace binds via (:refer-global :rename {...})
+   against plot_bridge.hpp -- the same pattern studio.components
+   already uses. That keeps palette invariants unit-testable on
+   host jank while the GUI binary binds the real ImGui calls.")
+
+;; ---------- color math (confined to this stratum) ----------
+;; Callers in studio/* must not do raw color math; they name a
+;; semantic token and this module resolves it. (mix/pulse shimmer
+;; for shield/escalation live in studio.components as animation,
+;; reading resolved token colors only.)
+
+(defn- fabs [x] (if (neg? x) (- x) x))
+(defn- pow24
+  "x^2.4 for x in [0,1] without cpp/std.pow (pure stratum must
+   stay host-loadable): x^2 * (x^2)^(1/5), fifth root by Newton
+   iteration g' = (4g + a/g^4)/5."
+  [x]
+  (if (<= x 0.0) 0.0
+      (let [x2 (* x x)
+            fifth (loop [g (max x2 0.01) i 0]
+                    (if (>= i 24) g
+                        (let [g2 (* g g) g4 (* g2 g2)]
+                          (recur (/ (+ (* 4.0 g) (/ x2 g4)) 5.0)
+                                 (inc i)))))]
+        (* x2 fifth))))
+
+(defn hsv->rgb
+  "h degrees, s/v 0..1 -> [r g b]."
+  [h s v]
+  (let [c (* v s)
+        hp (/ h 60.0)
+        x (* c (- 1.0 (fabs (- (mod hp 2.0) 1.0))))
+        m (- v c)
+        [r g b] (cond (< hp 1.0) [c x 0.0] (< hp 2.0) [x c 0.0]
+                      (< hp 3.0) [0.0 c x] (< hp 4.0) [0.0 x c]
+                      (< hp 5.0) [x 0.0 c] :else [c 0.0 x])]
+    [(+ r m) (+ g m) (+ b m)]))
+
+(defn rgb->hsv
+  "[r g b] -> [h-degrees s v]."
+  [[r g b]]
+  (let [mx (max r g b) mn (min r g b) d (- mx mn)]
+    [(cond (zero? d) 0.0
+           (= mx r) (* 60.0 (mod (/ (- g b) d) 6.0))
+           (= mx g) (* 60.0 (+ (/ (- b r) d) 2.0))
+           :else (* 60.0 (+ (/ (- r g) d) 4.0)))
+     (if (zero? mx) 0.0 (/ d mx))
+     mx]))
+
+(defn invert-neutral
+  "ADR-011 HSV value inversion: neutrals (S < 0.10) invert
+   V -> 1-V, saturated colors pass through untouched (accent
+   hues preserved). Two known traps, guarded by callers:
+   warm vellum tints have S >= 0.10 and are SKIPPED, and
+   mid-grey V~0.50 inverts to itself. Hence :surface/canvas
+   and :surface/inset-read are explicit in Ibad Night and
+   :ink/muted carries a contrast/V floor -- never derive
+   those three by inversion alone."
+  [rgb]
+  (let [[h s v] (rgb->hsv rgb)]
+    (if (< s 0.10)
+      (hsv->rgb h s (- 1.0 v))
+      rgb)))
+
+(defn- lin [x]
+  (if (<= x 0.03928) (/ x 12.92)
+      (pow24 (/ (+ x 0.055) 1.055))))
+(defn luminance [[r g b]]
+  (+ (* 0.2126 (lin r)) (* 0.7152 (lin g)) (* 0.0722 (lin b))))
+(defn contrast [a b]
+  (let [x (luminance a) y (luminance b)]
+    (/ (+ (max x y) 0.05) (+ (min x y) 0.05))))
+(defn ensure-contrast
+  "Lighten toward white until contrast vs bg >= floor (4.5)."
+  [col bg floor]
+  (loop [c col t 0.0]
+    (if (or (>= (contrast c bg) floor) (>= t 1.0))
+      c
+      (recur (mapv (fn [x] (+ x (* (- 1.0 x) 0.12))) c)
+             (+ t 0.12)))))
+(defn value-floor
+  "Raise HSV V to at least floor-v (hue/saturation kept): the
+   explicit :ink/muted / TextDisabled guard for Ibad Night."
+  [rgb floor-v]
+  (let [[h s v] (rgb->hsv rgb)]
+    (if (< v floor-v) (hsv->rgb h s floor-v) rgb)))
+(defn mix [a b t]
+  (mapv (fn [x y] (+ x (* (- y x) t))) a b))
+
+;; ---------- ImGuiCol_ slot indices (Dear ImGui 1.91.5) ----------
+;; Verified against vendored imgui.h enum ImGuiCol_ order.
+;; Tab names are the 1.90.9+ spellings TabSelected / TabDimmed /
+;; TabDimmedSelected; TabActive / TabUnfocused /
+;; TabUnfocusedActive are obsolete aliases and are never used.
+(def imgui-col
+  {:text 0 :text-disabled 1 :window-bg 2 :child-bg 3
+   :popup-bg 4 :border 5 :border-shadow 6 :frame-bg 7
+   :frame-bg-hovered 8 :frame-bg-active 9 :title-bg 10
+   :button 21 :button-hovered 22 :button-active 23
+   :header 24 :header-hovered 25 :header-active 26
+   :separator 27 :tab-hovered 33 :tab 34 :tab-selected 35
+   :tab-selected-overline 36 :tab-dimmed 37
+   :tab-dimmed-selected 38 :tab-dimmed-selected-overline 39
+   :plot-histogram 42 :table-header-bg 44 :text-link 50})
+
+;; ---------- closed semantic-token vocabulary (ADR-011 s3) ----------
+;; Every visual state registers here; views name tokens, never
+;; colors. :target names the ImGuiCol_ slot(s) / drawlist use.
+(def token-vocabulary
+  {:surface/canvas      {:target "WindowBg"}
+   :surface/card        {:target "ChildBg, FrameBg"}
+   :surface/rail        {:target "scoped ChildBg"}
+   :surface/inset-read  {:target "scoped ChildBg + Border + PushFont"}
+   :surface/inset-gm    {:target "scoped ChildBg + Border"}
+   :ink/primary         {:target "Text"}
+   :ink/muted           {:target "TextDisabled (V/contrast floored)"}
+   :ink/interactive     {:target "Button, ButtonHovered, ButtonActive, TextLink"}
+   :state/current       {:target "scoped Header/ChildBg + Border (dual-cue: fill + >> marker + label)"}
+   :state/locked        {:target "scoped FrameBg + TextDisabled (dual-cue: seal medallion + label)"}
+   :state/dimmed        {:target "scoped TextDisabled + Border (no interactive color)"}
+   :signal/momentum     {:target "scoped Text / PlotHistogram / AddCircleFilled"}
+   :signal/threat       {:target "scoped Text / Button / Border"}
+   :signal/determination {:target "scoped Text / badge"}
+   :signal/shield       {:target "scoped Text (shimmer)"}
+   :signal/teal         {:target "scoped Text (ok/complete)"}
+   :map/route-standard  {:target "ImDrawList::AddLine solid (IM_COL32)"}
+   :map/route-side      {:target "ImDrawList::AddLine dashed (IM_COL32)"}
+   :map/route-loop      {:target "ImDrawList::AddCircleFilled dotted (IM_COL32)"}
+   :map/filigree        {:target "ImDrawList::AddRect/AddLine outer-only (IM_COL32)"}})
+
+;; ---------- palettes ----------
+;; Parchment (day/prep) vs Ibad Night (live table). Semantic
+;; accents hold hue across modes; read-aloud is a dark
+;; memocorder slate in both (trunk test). Ibad canvas + inset
+;; are EXPLICIT (warm parchment S>=0.10 defeats HSV inversion;
+;; see invert-neutral) and muted ink is contrast+V floored.
+(def palettes
+  {:parchment {:dark? false
+               :bg [0.93 0.87 0.72] :surface [0.97 0.93 0.82]
+               :rail [0.90 0.82 0.64] :ink [0.16 0.12 0.08]
+               :muted [0.45 0.38 0.28] :accent [0.72 0.45 0.10]
+               :teal [0.10 0.42 0.28] :amber [0.68 0.38 0.04]
+               :read-bg [0.13 0.12 0.11] :read-ink [0.96 0.91 0.78]
+               :gm-bg [0.88 0.78 0.58] :gm-ink [0.38 0.30 0.20]
+               :momentum [0.62 0.36 0.04] :threat [0.62 0.08 0.12]
+               :determination [0.55 0.42 0.05]
+               :shield [0.30 0.25 0.75]}
+   :ibad (let [;; explicit canvas/inset: NOT invert-neutral of
+               ;; parchment (S>=0.10 warm tints would be skipped
+               ;; and stay light -- the ADR-011 trap)
+               bg (hsv->rgb 222.0 0.58 0.12)
+               surface (hsv->rgb 222.0 0.52 0.18)
+               floor 4.5
+               ok (fn [c] (ensure-contrast c surface floor))]
+           {:dark? true
+            :bg bg :surface surface
+            :rail (hsv->rgb 222.0 0.55 0.15)
+            :ink (ok (hsv->rgb 222.0 0.08 0.94))
+            ;; TextDisabled floor: contrast >= 4.5 AND V >= 0.55
+            :muted (value-floor (ok (hsv->rgb 222.0 0.28 0.72))
+                                0.55)
+            :accent (hsv->rgb 222.0 0.72 0.88)
+            :teal (ok (hsv->rgb 160.0 0.55 0.85))
+            :amber (ok (hsv->rgb 36.0 0.75 0.95))
+            :read-bg (hsv->rgb 222.0 0.65 0.06)
+            :read-ink (hsv->rgb 222.0 0.04 0.98)
+            :gm-bg (hsv->rgb 270.0 0.22 0.17)
+            :gm-ink (ensure-contrast (hsv->rgb 270.0 0.12 0.74)
+                                     (hsv->rgb 270.0 0.22 0.17)
+                                     floor)
+            :momentum (ok (hsv->rgb 36.0 0.75 0.95))
+            :threat (ok (hsv->rgb 358.0 0.62 0.95))
+            :determination (ok (hsv->rgb 44.0 0.68 0.92))
+            :shield (ok (hsv->rgb 252.0 0.45 1.00))})})
+(def semantic
+  {:momentum [0.85 0.55 0.12] :threat [0.72 0.12 0.16]
+   :determination [0.80 0.62 0.15] :scarlet [0.65 0.10 0.14]
+   :shield [0.45 0.40 0.95] :gold [0.80 0.62 0.15]})
+
+;; House banner livery: projections emit :tone (house id) only;
+;; the RGB lives here, never in projections.jank (ADR-011).
+(def house-tints
+  {:atreides [0.12 0.35 0.20] :harkonnen [0.55 0.08 0.10]
+   :corrino [0.80 0.62 0.15]})
+(defn normalize-theme [t]
+  (if (contains? #{:ibad :ibad-night} t) :ibad :parchment))
+(defn palette-for [t] (get palettes (normalize-theme t)))
+
+(defn header-bg
+  "Header pane background for house tone (or nil): rail tinted
+   30% toward house livery."
+  [theme-key house-tone]
+  (let [pal (palette-for theme-key)]
+    (if-let [tint (get house-tints house-tone)]
+      (mix (:rail pal) tint 0.30)
+      (:rail pal))))
+
+(defn- scoped [pal]
+  ;; token -> {:colors [[slot rgb alpha] ...] :font nil|:default}
+  ;; :state/dimmed deliberately omits :ink/interactive so wiped
+  ;; paths look static; :state/current pairs fill+border (the
+  ;; >> / YOU ARE HERE text cue is the second channel).
+  (let [dark? (:dark? pal)
+        current-fill (mix (:surface pal) (:determination pal)
+                          (if dark? 0.45 0.35))
+        locked-fill (mix (:surface pal) (:muted pal) 0.25)]
+    {:surface/canvas {:colors [[(:window-bg imgui-col)
+                                 (:bg pal) 1.0]]}
+     :surface/card {:colors [[(:child-bg imgui-col)
+                               (:surface pal) 1.0]
+                              [(:frame-bg imgui-col)
+                               (mix (:surface pal) (:ink pal)
+                                    (if dark? 0.10 0.06)) 1.0]]}
+     :surface/rail {:colors [[(:child-bg imgui-col)
+                               (:rail pal) 1.0]]}
+     :surface/inset-read {:colors [[(:child-bg imgui-col)
+                                     (:read-bg pal) 1.0]
+                                    [(:border imgui-col)
+                                     (:determination pal) 1.0]
+                                    [(:text imgui-col)
+                                     (:read-ink pal) 1.0]]
+                          :font :default}
+     :surface/inset-gm {:colors [[(:child-bg imgui-col)
+                                   (:gm-bg pal) 1.0]
+                                  [(:text imgui-col)
+                                   (:gm-ink pal) 1.0]]}
+     :ink/primary {:colors [[(:text imgui-col) (:ink pal) 1.0]]}
+     :ink/muted {:colors [[(:text imgui-col) (:muted pal) 1.0]
+                           [(:text-disabled imgui-col)
+                            (:muted pal) 1.0]]}
+     :ink/interactive {:colors [[(:button imgui-col)
+                                  (mix (:surface pal)
+                                       (:accent pal) 0.35) 1.0]
+                                 [(:button-hovered imgui-col)
+                                  (mix (:surface pal)
+                                       (:accent pal) 0.55) 1.0]
+                                 [(:button-active imgui-col)
+                                  (:accent pal) 1.0]
+                                 [(:text-link imgui-col)
+                                  (:accent pal) 1.0]]}
+     :state/current {:colors [[(:header imgui-col) current-fill 1.0]
+                               [(:child-bg imgui-col)
+                                current-fill 1.0]
+                               [(:border imgui-col)
+                                (if dark?
+                                  (:determination pal)
+                                  (:ink pal)) 1.0]
+                               [(:text imgui-col) (:ink pal) 1.0]]}
+     :state/locked {:colors [[(:frame-bg imgui-col) locked-fill 1.0]
+                              [(:text-disabled imgui-col)
+                               (:muted pal) 1.0]
+                              [(:text imgui-col) (:muted pal) 1.0]]}
+     :state/dimmed {:colors [[(:text imgui-col)
+                               (mix (:muted pal) (:bg pal) 0.35)
+                               0.75]
+                              [(:text-disabled imgui-col)
+                               (:muted pal) 0.75]
+                              [(:border imgui-col)
+                               (mix (:muted pal) (:bg pal) 0.5)
+                               0.75]]}
+     :signal/momentum {:colors [[(:text imgui-col)
+                                  (:momentum pal) 1.0]
+                                 [(:plot-histogram imgui-col)
+                                  (:momentum pal) 1.0]]}
+     :signal/threat {:colors [[(:text imgui-col) (:threat pal) 1.0]
+                               [(:border imgui-col)
+                                (:threat pal) 1.0]]}
+     :signal/determination {:colors [[(:text imgui-col)
+                                       (:determination pal) 1.0]]}
+     :signal/shield {:colors [[(:text imgui-col)
+                                (:shield pal) 1.0]]}
+     :signal/teal {:colors [[(:text imgui-col) (:teal pal) 1.0]]}}))
+
+(defn resolve-palette
+  "ADR-011 resolve-palette: theme-key :parchment | :ibad
+   (:ibad-night alias) -> {:imgui-style :scoped-tokens
+   :draw-col32 :textures}. :imgui-style feeds the kit
+   set_palette bridge (which owns Header-neutral + Tab*/
+   TextLink slots); :scoped-tokens feeds with-tokens;
+   :draw-col32 maps map tokens to rgb triples the bridge
+   packs via IM_COL32. :textures is {} -- GPU texture assets
+   (parchment grain, wax seal, die faces) are a documented
+   gap: kit v1 has no asset embedding / ImTextureID surface,
+   so nothing is faked here."
+  [theme-key]
+  (let [pal (palette-for theme-key)
+        dark? (boolean (:dark? pal))]
+    {:theme (normalize-theme theme-key)
+     :dark? dark?
+     :palette pal
+     :imgui-style {:dark? dark?
+                   :bg (:bg pal) :surface (:surface pal)
+                   :accent (:accent pal) :text (:ink pal)
+                   ;; Header is NOT interactive (ADR-011 inv.1):
+                   ;; neutral card tint, asserted in tests and
+                   ;; enforced again in kit set_palette.
+                   :header (mix (:surface pal) (:ink pal)
+                                (if dark? 0.14 0.10))
+                   :text-disabled (:muted pal)
+                   :text-link (:accent pal)
+                   :tab-selected (:surface pal)
+                   :tab-dimmed (mix (:surface pal) (:bg pal)
+                                    0.60)}
+     :scoped-tokens (scoped pal)
+     :draw-col32 {:map/route-standard (:determination pal)
+                  :map/route-side (:momentum pal)
+                  :map/route-loop (:muted pal)
+                  :map/filigree (:accent pal)
+                  :state/dimmed (mix (:muted pal) (:bg pal)
+                                     0.35)
+                  :signal/momentum (:momentum pal)
+                  :signal/threat (:threat pal)
+                  :signal/determination (:determination pal)
+                  :signal/shield (:shield pal)}
+     :textures {}
+     :canvas (if dark? :ibad-blue-obsidian :warm-parchment)
+     :inset :memocorder-slate}))
+
+;; ---------- pure draw geometry (ui.draw renders it) ----------
+(defn dashed-segments
+  "Unit-vector dashed stepper: [x1 y1]->[x2 y2] as a vector of
+   [[ax ay] [bx by]] dash segments. Pure; ui.draw/draw-dashed-line!
+   feeds each segment to AddLine."
+  [[x1 y1] [x2 y2] dash-len gap-len]
+  (let [dx (- x2 x1) dy (- y2 y1)
+        dist (let [s (+ (* dx dx) (* dy dy))]
+               (loop [g (max 1.0 s) i 0]
+                 (if (>= i 16) g
+                     (recur (* 0.5 (+ g (/ s g))) (inc i)))))]
+    (if (pos? dist)
+      (let [ux (/ dx dist) uy (/ dy dist)
+            step (+ dash-len gap-len)]
+        (loop [t 0.0 acc []]
+          (if (< t dist)
+            (let [t-end (min dist (+ t dash-len))]
+              (recur (+ t step)
+                     (conj acc [[(+ x1 (* ux t))
+                                 (+ y1 (* uy t))]
+                                [(+ x1 (* ux t-end))
+                                 (+ y1 (* uy t-end))]])))
+            acc)))
+      [])))
+
+(defn edge-token
+  "Map edge kind/state -> draw token. Dimmed/wiped edges never
+   borrow route colors (ever-shifting is opt-in, off default;
+   dimmed only exists when a world opted in)."
+  [kind state]
+  (cond (= :dimmed state) :state/dimmed
+        (= :progression kind) :map/route-standard
+        (contains? #{:domain-pivot :side-route :hidden} kind)
+        :map/route-side
+        :else :map/route-loop))
+
+;; ---------- stack-safe macros (try/finally, ADR-011 s4) ----------
+;; Bridge symbols are emitted unqualified on purpose (see ns
+;; docstring): caller binds them via refer-global rename.
+
+(defmacro with-tokens
+  "Push scoped ImGuiCol_ colors (+ default font when a token
+   carries :font) from resolved theme, guaranteeing balanced
+   pops via finally. PushFont: kit push-font-default is
+   PushFont(nullptr) -- Dear ImGui 1.91.5 has no two-arg
+   PushFont(font, 0.0f) (1.92+); pushing the default font
+   preserves the current unscaled base size without the
+   double-scaling that passing GetFontSize() back would cause,
+   which is exactly the 0.0f semantics ADR-011 requires."
+  [theme token-keys & body]
+  (let [th (gensym "theme") toks (gensym "toks")
+        pairs (gensym "pairs") font (gensym "font")
+        n (gensym "n") pair (gensym "pair")]
+    (list 'let [th theme
+                toks (list 'if (list 'keyword? token-keys)
+                           [token-keys] token-keys)
+                pairs (list 'vec
+                            (list 'mapcat
+                                  (list 'fn ['tok]
+                                        (list 'get-in th
+                                              [:scoped-tokens 'tok
+                                               :colors] []))
+                                  toks))
+                font (list 'some
+                           (list 'fn ['tok]
+                                 (list 'get-in th
+                                       [:scoped-tokens 'tok :font]))
+                           toks)
+                n (list 'count pairs)]
+          (list 'doseq [pair pairs]
+                (list 'push-color-slot
+                      (list 'nth pair 0)
+                      (list 'nth (list 'nth pair 1) 0)
+                      (list 'nth (list 'nth pair 1) 1)
+                      (list 'nth (list 'nth pair 1) 2)
+                      (list 'nth pair 2)))
+          (list 'when font (list 'push-font-default))
+          (list 'try
+                (cons 'do body)
+                (list 'finally
+                      (list 'when font (list 'pop-font))
+                      (list 'when (list 'pos? n)
+                            (list 'pop-style-colors n)))))))
+
+(defmacro with-child
+  "BeginChild with ImGuiChildFlags_Borders (kit
+   begin-child-bordered); EndChild runs UNCONDITIONALLY in
+   finally whether BeginChild returned true or false, and the
+   body only renders when visible. Multi-column layout uses
+   the Tables API (begin-table/table-set-column-index), never
+   the deprecated Columns() API -- there is no Columns bridge
+   primitive to call."
+  [id width height scroll? & body]
+  (let [vis (gensym "visible")]
+    (list 'let [vis (list 'begin-child-bordered id width height
+                          (list 'boolean scroll?))]
+          (list 'try
+                (list 'when vis (cons 'do body))
+                (list 'finally (list 'end-child))))))
+
+(defmacro with-id
+  "Scope Dear ImGui's ID stack for repeated rows (roster
+   buttons, per-zone actions) keyed by stable entity id."
+  [id & body]
+  (list 'do
+        (list 'push-id (list 'str id))
+        (list 'try (cons 'do body)
+              (list 'finally (list 'pop-id)))))
+
+(defmacro with-channels
+  "ImDrawListSplitter scope: ChannelsSplit(n), body draws on
+   channels via channels-set-current, ChannelsMerge in finally
+   even if a branch short-circuits (PS skeuomorphism RAII)."
+  [n & body]
+  (list 'do
+        (list 'channels-split n)
+        (list 'try (cons 'do body)
+              (list 'finally (list 'channels-merge)))))

@@ -19,7 +19,14 @@ and **Ibad Night** (deep blue-obsidian, live table), and cycle the
 Corrino gold) across the header. Semantic colors hold in both
 modes: Momentum spice-amber, Threat sapho crimson, Determination
 Corrino gold, defensive shields Holtzman blue-violet (shimmering).
-Read-aloud text always sits on a dark memocorder slate. Dice show
+Read-aloud text always sits on a dark memocorder slate inset;
+GM notes sit on a folio-margin inset. The current delve node
+and active tab carry a highlighted fill plus `>>` markers
+(YOU ARE HERE on the map); locked slots and a locked Keep
+the Initiative carry a wax-seal medallion; wiped ever-shifting
+nodes (opt-in per world, off by default) render dimmed and
+unclickable. Decorative folio framing appears only on outer
+containers (header, utilities bar), never inside cards. Dice show
 `[1 CRIT]` / `[20 COMPLICATION]` marks; challenged Drive
 statements are struck through; a lasgun in a shielded conflict
 raises an atomic-hazard warning. `DEPTHCRAWL_THEME=ibad` and

@@ -452,6 +452,11 @@
                                           :requirement (conflict/defeat-requirement c combatant)
                                           :label (str (or (:progress track) 0) " / "
                                                       (conflict/defeat-requirement c combatant))}
+                           :pending-defeat?
+                           (= :pending-defeat (:status combatant))
+                           :tone (if (= :pending-defeat
+                                        (:status combatant))
+                                   :signal/threat :ink/primary)
                            :can-resist-defeat?
                            (boolean (and (= :pending-defeat (:status combatant))
                                          (contains? #{:pc :notable :major} (:tier combatant))
@@ -502,6 +507,11 @@
                      (count (conflict/defensive-assets
                              c (:zone combatant)))
                      :resist-defeat-cost resist-cost
+                     :pending-defeat?
+                     (= :pending-defeat (:status combatant))
+                     :tone (if (= :pending-defeat
+                                  (:status combatant))
+                             :signal/threat :ink/primary)
                      :can-resist-defeat?
                      (boolean
                       (and (= :pending-defeat (:status combatant))
@@ -599,13 +609,14 @@
   (get-in dataset [:worlds world :label]))
 
 (def houses
-  ;; House banner tints (primary/secondary livery)
+  ;; ADR-011: projections emit semantic :tone only -- house
+  ;; livery RGB lives in ui.theme/house-tints, never here.
   {:atreides {:id :atreides :label "House Atreides"
-              :primary [0.12 0.35 0.20] :secondary [0.05 0.05 0.05]}
+              :tone :atreides}
    :harkonnen {:id :harkonnen :label "House Harkonnen"
-               :primary [0.55 0.08 0.10] :secondary [0.05 0.05 0.05]}
+               :tone :harkonnen}
    :corrino {:id :corrino :label "House Corrino"
-             :primary [0.80 0.62 0.15] :secondary [0.65 0.10 0.14]}})
+             :tone :corrino}})
 (def house-cycle [nil :atreides :harkonnen :corrino])
 
 (defn header-pane [dataset session view & [ui]]
@@ -637,11 +648,15 @@
      ;; launchpad (no active campaign): live tabs hidden
      :tabs-visible? (boolean session)
      :tabs [{:id :setup :label "1 SETUP & PARTY"
-             :active? (= :setup view)}
+             :active? (= :setup view)
+             :current? (= :setup view) :tone :state/current}
             {:id :delve :label "2 DELVE"
-             :active? (= :delve view)}
+             :active? (= :delve view)
+             :current? (= :delve view) :tone :state/current}
             {:id :conflict :label "3 CONFLICT"
-             :active? (= :conflict view)}]
+             :active? (= :conflict view)
+             :current? (= :conflict view)
+             :tone :state/current}]
      :utilities {:quiet? true
                  :world-label (world-label dataset
                                            (:world session))
@@ -820,6 +835,12 @@
                                  dimmed? :dimmed
                                  :else :visited)
                     :unconnected? (unconnected? id)
+                    :current? current?
+                    :locked? dimmed?
+                    :dimmed? dimmed?
+                    :tone (cond current? :state/current
+                                dimmed? :state/dimmed
+                                :else :ink/interactive)
                     :clickable? (and (not current?)
                                      (not dimmed?))}))
                order)
@@ -1043,16 +1064,23 @@
                     :inset :memocorder-slate
                     ;; warm parchment saturation floor (HSV S)
                     :parchment-saturation-min 0.1
-                    :tokens {:momentum :spice-amber
-                             :threat :sapho-crimson
-                             :determination :corrino-gold
-                             :shield :holtzman-blue-violet
-                             :read-aloud :memocorder-slate
-                             :gm-notes :folio-margin
-                             :locked :wax-seal
-                             :route-official :solid-gold
-                             :route-smuggler :dashed-amber
-                             :route-off-guild :dotted-grey}}
+                    ;; ADR-011 closed vocabulary names;
+                    ;; resolution to color is ui.theme's
+                    :tokens {:momentum :signal/momentum
+                             :threat :signal/threat
+                             :determination
+                             :signal/determination
+                             :shield :signal/shield
+                             :read-aloud :surface/inset-read
+                             :gm-notes :surface/inset-gm
+                             :locked :state/locked
+                             :current :state/current
+                             :dimmed :state/dimmed
+                             :route-official
+                             :map/route-standard
+                             :route-smuggler :map/route-side
+                             :route-off-guild
+                             :map/route-loop}}
            :resource-bar (resource-bar party)
            :character-sheet (character-sheet dataset party)
            :skill-roller (skill-roller party ui)
@@ -1083,16 +1111,23 @@
                     :inset :memocorder-slate
                     ;; warm parchment saturation floor (HSV S)
                     :parchment-saturation-min 0.1
-                    :tokens {:momentum :spice-amber
-                             :threat :sapho-crimson
-                             :determination :corrino-gold
-                             :shield :holtzman-blue-violet
-                             :read-aloud :memocorder-slate
-                             :gm-notes :folio-margin
-                             :locked :wax-seal
-                             :route-official :solid-gold
-                             :route-smuggler :dashed-amber
-                             :route-off-guild :dotted-grey}}
+                    ;; ADR-011 closed vocabulary names;
+                    ;; resolution to color is ui.theme's
+                    :tokens {:momentum :signal/momentum
+                             :threat :signal/threat
+                             :determination
+                             :signal/determination
+                             :shield :signal/shield
+                             :read-aloud :surface/inset-read
+                             :gm-notes :surface/inset-gm
+                             :locked :state/locked
+                             :current :state/current
+                             :dimmed :state/dimmed
+                             :route-official
+                             :map/route-standard
+                             :route-smuggler :map/route-side
+                             :route-off-guild
+                             :map/route-loop}}
            :resource-bar (resource-bar party)
             :skill-roller (skill-roller party ui)
             :options (or (:character dataset) {})
