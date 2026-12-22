@@ -809,7 +809,7 @@
    roller/pools live in the persistent utilities bar above."
   [slice emit! inner-w inner-h]
   (components/pane!
-   "conflict-tab" 8.0 68.0 (- inner-w 8.0) (- inner-h 60.0)
+   "conflict-tab" 8.0 126.0 (- inner-w 8.0) (- inner-h 118.0)
    true components/white
    (fn []
      (if-not (:active slice)
@@ -1153,11 +1153,11 @@
 
 (defn draw-depthcrawl! [slice emit! inner-w inner-h]
   (let [rail-w (if (:map-expanded? slice) 560.0 340.0) right-w (- inner-w rail-w 8.0)]
-    (components/pane! "rail" 8.0 68.0 rail-w (- inner-h 60.0)
+    (components/pane! "rail" 8.0 126.0 rail-w (- inner-h 118.0)
                       true components/rail-bg
                       (fn [] (draw-rail! slice emit!)))
-    (components/pane! "cards" (+ 16.0 rail-w) 68.0 right-w
-                      (- inner-h 60.0) true components/white
+    (components/pane! "cards" (+ 16.0 rail-w) 126.0 right-w
+                      (- inner-h 118.0) true components/white
                       (fn [] (draw-cards! slice emit!
                                           right-w)))))
 
