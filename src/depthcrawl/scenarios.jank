@@ -494,15 +494,6 @@
     :expect (fn [p]
               (let [sheet (projections/character-sheet p)
                     before (:gate-before p)]
-                (do (when-not (and (some? (:creation before))
-                     (seq (get-in before [:creation :open-slots]))
-                     (false? (get-in before [:advancement :enabled?]))
-                     (some? (get-in before [:advancement :lock-reason]))
-                     (= :complete (:status (get (:characters p) (:active-id p))))
-                     (nil? (:creation sheet))
-                     (true? (get-in sheet [:advancement :enabled?]))
-                     (projections/invariants-hold? p))
-                      (throw (ex-info (str "epic6 diag " (pr-str {:before before :status (:status (get (:characters p) (:active-id p))) :creation (:creation sheet) :adv (:advancement sheet) :inv (projections/invariants-hold? p) :last (:last-result p)})) {})))
                     (and (some? (:creation before))
                      (seq (get-in before [:creation :open-slots]))
                      (false? (get-in before [:advancement :enabled?]))
@@ -510,7 +501,7 @@
                      (= :complete (:status (get (:characters p) (:active-id p))))
                      (nil? (:creation sheet))
                      (true? (get-in sheet [:advancement :enabled?]))
-                     (projections/invariants-hold? p)))) )}
+                     (projections/invariants-hold? p))))}
    {:name "epic6/advancement-syncs-skill-roller"
     :context :character
     :init (fn [ds]

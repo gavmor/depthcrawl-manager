@@ -143,8 +143,9 @@
        :can-finalize? (and dataset (empty? (character/validate-planned-draft dataset ch)))})))
 
 (defn- advancement-slice [dataset ch creation]
-  (let [enabled? (boolean (and dataset
-                               (character/advancement-eligible? dataset ch)))
+  (let [enabled? (boolean (if dataset
+                            (character/advancement-eligible? dataset ch)
+                            (complete-status? ch)))
         ap (or (:advancement-points ch) 0)
         cdata (:character dataset)
         skill-cost (character/next-skill-cost ch)
