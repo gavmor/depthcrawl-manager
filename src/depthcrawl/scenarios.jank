@@ -437,6 +437,98 @@
     :expect (fn [p]
               (and (= 20 (:advancement-points (pc p)))
                    (projections/invariants-hold? p)))}
+   {:name "epic6/in-play-slot-promotion-and-advancement-gate"
+    :context :character
+    :init (fn [ds]
+            (let [ev (fn [p e] (second (character/step ds p e)))
+                  party (-> (character/new-party)
+                            (ev {:type :party/new :mode :in-play})
+                            (ev {:type :char/set-field :field :concept
+                                 :value "Wanderer"})
+                            (ev {:type :char/set-drive :drive :duty :rating 8})
+                            (ev {:type :char/set-drive-statement
+                                 :drive :duty :statement "Serve"})
+                            (ev {:type :char/add-asset
+                                 :asset {:label "Secret" :tangible? false}})
+                            (ev {:type :char/start-in-play})
+                            (ev {:type :char/set-field :field :name
+                                 :value "Agent"})
+                            (ev {:type :char/set-field
+                                 :field :reputation-trait :value "Known"})
+                            (ev {:type :char/set-field :field :ambition
+                                 :value "Rise"})
+                            (ev {:type :char/set-skill :skill :discipline
+                                 :rating 5})
+                            (ev {:type :char/set-skill :skill :move :rating 5})
+                            (ev {:type :char/set-skill :skill :understand
+                                 :rating 5})
+                            (ev {:type :char/add-focus
+                                 :focus {:skill :battle :label "Duelling"}})
+                            (ev {:type :char/add-focus
+                                 :focus {:skill :communicate :label "Talk"}})
+                            (ev {:type :char/add-talent
+                                 :talent {:id :cautious :param :discipline}})
+                            (ev {:type :char/add-talent
+                                 :talent {:id :specialist :param :espionage}})
+                            (ev {:type :char/set-drive :drive :faith :rating 7})
+                            (ev {:type :char/set-drive-statement
+                                 :drive :faith :statement "Believe"})
+                            (ev {:type :char/set-drive :drive :justice
+                                 :rating 6})
+                            (ev {:type :char/set-drive-statement
+                                 :drive :justice :statement "Judge"})
+                            (ev {:type :char/set-drive :drive :power :rating 5})
+                            (ev {:type :char/set-drive :drive :truth :rating 4})
+                            (ev {:type :char/add-asset
+                                 :asset {:label "Blade" :tangible? true}}))
+                  sheet (projections/character-sheet ds party)]
+              (assoc party :gate-before
+                     {:creation (:creation sheet)
+                      :advancement (:advancement sheet)})))
+    :cmds [{:cmd {:type :advancement/earn :trigger :pain}
+            :expect-invalid? true
+            :expect-code :advancement/not-complete}
+           ;; last open slot: third asset -> auto-promote
+           {:type :char/add-asset
+            :asset {:label "Contact" :tangible? false}}]
+    :expect (fn [p]
+              (let [sheet (projections/character-sheet p)
+                    before (:gate-before p)]
+                (and (some? (:creation before))
+                     (seq (get-in before [:creation :open-slots]))
+                     (false? (get-in before [:advancement :enabled?]))
+                     (some? (get-in before [:advancement :lock-reason]))
+                     (= :complete (:status (get (:characters p) (:active-id p))))
+                     (nil? (:creation sheet))
+                     (true? (get-in sheet [:advancement :enabled?]))
+                     (projections/invariants-hold? p))))}
+   {:name "epic6/advancement-syncs-skill-roller"
+    :context :character
+    :init (fn [ds]
+            (seed-complete-pc
+             ds :pc-1
+             {:advancement-points 10
+              :skills {:battle 5 :communicate 5 :discipline 5
+                       :move 6 :understand 5}
+              :drives {:duty {:rating 8 :status :active
+                              :statement "Serve"}
+                       :faith {:rating 7 :status :active
+                               :statement "Believe"}
+                       :justice {:rating 6 :status :active
+                                 :statement "Judge"}
+                       :power {:rating 5 :status :active}
+                       :truth {:rating 4 :status :active}}}))
+    :cmds [{:type :advancement/spend :char-id :pc-1
+            :upgrade :skill :skill :move}]
+    :expect (fn [p]
+              (let [roller (projections/skill-roller
+                            p {:roll-skill :move :roll-drive :duty})]
+                (and (= 7 (get-in (pc p) [:skills :move]))
+                     ;; Move 7 + Duty 8, no manual refresh
+                     (= 15 (:target-number roller))
+                     (= :move (:skill roller))
+                     (projections/invariants-hold? p))))}
+
 ])
 
 (defn- step-for [context]

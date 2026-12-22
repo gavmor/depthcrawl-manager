@@ -207,7 +207,10 @@ A complete, play-ready character before session one:
 - Finalize → play-ready, Determination 1, Advancement Points 0.
 
 Validation errors accumulate and are shown per field; finalize
-only succeeds when all pass.
+only succeeds when all pass. A **Remaining Requirements** checklist
+with just-in-time cues (e.g. Choose Primary Focus, Add Drive
+Statement (6–8), Add 1 Tangible Asset) sits atop the sheet until
+complete, then disappears entirely.
 
 ### Creation in Play
 
@@ -217,7 +220,9 @@ Secondary 6 and other Skills blank, 2 Focuses, 1+ Talents, one
 Drive at 8 with statement, 1 Asset (may be intangible). Filled
 slots lock (GM edit mode unlocks); blank Skill fills must keep
 total 28 reachable. Advancement stays locked until the sheet
-auto-promotes to complete when Planned rules pass.
+auto-promotes to complete when Planned rules pass; the checklist
+and cues vanish and Advancement unlocks (its lock label counts the
+remaining slots until then).
 
 ### Randomize Agent
 
@@ -237,7 +242,8 @@ types follow the design record.
 Focus widens the critical range to the Skill rating (otherwise
 crit on 1). Complication level 1–5 widens the complication range
 (natural 20 at level 1, down to 16+ at level 5). An ally can add
-one assistance die (select from roster; ally successes count only
+one assistance die (select ally, ally Skill, and ally Focus from
+the roller; ally successes count only
 if the lead scored at least 1; ally complications are attributed
 to both).
 
@@ -303,7 +309,11 @@ track.
 - **Lasting Defeat**: victor spends 2 Momentum; defeated character
   gains a lasting Trait.
 
-The studio conflict pane seeds a demo conflict (hero/minor/notable
+Zones render first as cards grouping their combatants (live
+Defeat `progress / requirement`) and Assets; an initiative pill
+reads **Locked until an enemy acts** when Keep the Initiative is
+unavailable, and **Resist Defeat** appears only on the pending-
+defeat combatant's zone card. The studio conflict pane seeds a demo conflict (hero/minor/notable
 plus a defensive asset); there is no zone editor yet — zones come
 from seeding a conflict from the current crawl location.
 
@@ -320,8 +330,13 @@ permanent Asset 3, Asset Quality `2 × new Quality`. Retraining
 costs half rounded up plus a sacrifice (Skill point above 4,
 Focus, or Talent; Assets not retrainable; sacrificed Skill keeps
 its once-per-Skill slot, raised Skill consumes its own). Drives
-can never be bought with AP. Retraining is command-driven; the
-studio pane covers earn/spend.
+can never be bought with AP (quiet note only, no buy control).
+The studio pane shows exact costs and blocked reasons inline
+(Max 8, Already advanced, Not enough AP); the **Retraining**
+toggle halves costs (rounded up) and reveals a sacrifice picker
+(Skill above 4 / Focus / Talent). Impress Group badges
+**Used this session** once spent. Purchases sync to the 2d20
+roller target immediately.
 
 ## CLI
 

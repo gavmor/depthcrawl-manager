@@ -78,6 +78,20 @@
         (separator)
         (text (str "Last result: " (pr-str result)))))))
 
+
+(defn- draw-creation!
+  "Story C: Remaining Requirements checklist + cues; nil slice
+   (complete) renders nothing."
+  [slice emit!]
+  (when-let [creation (get-in slice [:active :creation])]
+    (components/amber! "Remaining Requirements")
+    (doseq [item (:missing-items creation)]
+      (components/amber! (str "- " (:label item)
+                              "  [" (:cue item) "]")))
+    (when (:can-finalize? creation)
+      (components/teal! "All requirements met - finalize to complete."))
+    (separator)))
+
 (defn- draw-identity! [slice emit!]
   (let [{:keys [btn fld combo slider]} (controls emit!)
         ch (:active slice) cdata (:options slice)]
@@ -109,7 +123,7 @@
                   (fn [v] (char-cmd {:type :char/set-skill
                                      :skill (:id skill)
                                      :rating v})))
-          (btn (str "Fill " (:label skill) " at 5")
+          (do (components/amber! "Cue: Fill blank Skill (4-8), locks once set") (btn (str "Fill " (:label skill) " at 5")
                (char-cmd {:type :char/set-skill
                           :skill (:id skill) :rating 5})))))))
 
@@ -174,11 +188,11 @@
                                       :drive (:id drive)
                                       :rating r}))))
                       [8 7 6 5 4])))
-        (inp (str "##drive-stmt-" (name (:id drive)))
+        (do (when (and (integer? (:rating d)) (>= (:rating d) 6) (or (nil? (:statement d)) (= "" (:statement d)))) (components/amber! "Cue: Add Drive Statement (6-8)")) (inp (str "##drive-stmt-" (name (:id drive)))
              (:statement d) 420.0
              (fn [v] (char-cmd {:type :char/set-drive-statement
                                 :drive (:id drive)
-                                :statement v})))))
+                                :statement v})))))))
     (when (seq (:crossed-out-drives ch))
       (text "Recover a crossed-out drive:")
       (inp "##recover-statement" (:recover-statement ui) 420.0
@@ -236,88 +250,115 @@
          (:ambition ch) (field-cmd :ambition))))
 
 (defn- draw-advancement!
-  "ADR-008 advancement controls: renders only the projected
-   character slice (AP + next costs precomputed in projections)
-   and emits :advancement/* commands. Retraining needs a
-   sacrifice picker and stays command/scenario-driven for now;
-   its talent cost is projected on the slice."
+  "Story E: triggers (Impress once/session), exact costs,
+   blocked reasons, retrain toggle + sacrifice picker, no
+   Drive buy. All numbers precomputed in projections."
   [slice emit!]
-  (let [{:keys [btn]} (controls emit!)
-        ch (:active slice) cdata (:options slice)
-        char-id (:id ch)
-        earn (fn [trigger]
-               (char-cmd {:type :advancement/earn
-                          :char-id char-id :trigger trigger}))
-        spend (fn [extra]
-                (char-cmd (merge {:type :advancement/spend
-                                  :char-id char-id}
-                                 extra)))]
+  (let [{:keys [btn check]} (controls emit!)
+        ch (:active slice) cdata (:options slice) ui (:ui slice)
+        adv (:advancement ch) char-id (:id ch)
+        retrain? (boolean (:retrain? ui))
+        earn (fn [t] (char-cmd {:type :advancement/earn
+                                :char-id char-id :trigger t}))
+        cmd (fn [extra]
+              (char-cmd (merge {:type (if retrain?
+                                        :advancement/retrain
+                                        :advancement/spend)
+                                :char-id char-id} extra)))]
     (separator)
-    (text (str "Advancement: " (:ap ch) " AP"
-               "  next Skill " (:next-skill-cost ch)
-               " / Focus " (:next-focus-cost ch)
-               " / Talent " (:next-talent-cost ch)
-               " (retrain Talent " (:retrain-talent-cost ch) ")"
-               (when-not (:advancement-eligible? ch)
-                 "  [locked until creation complete]")))
+    (components/ink! (str "Advancement: " (:ap adv) " AP"
+                          (when-not (:enabled? adv)
+                            (str "  [LOCKED: " (:lock-reason adv) "]"))))
     (text "Earn AP:")
-    (components/row!
-     #(btn "Pain +1" (earn :pain))
-     #(btn "Failure +1" (earn :failure))
-     #(btn "Peril +1" (earn :peril)))
-    (components/row!
-     #(btn "Ambition minor +1" (earn :ambition-minor))
-     #(btn "Ambition major +3" (earn :ambition-major))
-     #(btn (if (:can-impress-group? ch)
-             "Impress group +1"
-             "Impress group (done this session)")
-           (earn :impress-group))
-     #(btn "New session"
-           (char-cmd {:type :advancement/new-session
-                      :char-id char-id})))
-    (text "Spend AP:")
-    (doseq [skill (:skills cdata)]
-      (let [rating (get (:skills ch) (:id skill))]
-        (when (and rating (< rating 8)
-                   (not (contains? (:advanced-skills ch)
-                                   (:id skill))))
-          (btn (str "Raise " (:label skill) " " rating "->"
-                    (inc rating) " (" (:next-skill-cost ch)
-                    " AP)")
-               (spend {:upgrade :skill
-                       :skill (:id skill)})))
-        (when (and rating (>= rating 6))
-          (btn (str "Add " (:label skill) " focus ("
-                    (:next-focus-cost ch) " AP)")
-               (spend {:upgrade :focus :skill (:id skill)
-                       :focus (str (:label skill)
-                                   " focus")})))))
-    (doseq [talent (:talents cdata)]
-      (when-not (some #(= (:id talent) (:id %)) (:talents ch))
-        (btn (str "Buy talent " (:label talent) " ("
-                  (:next-talent-cost ch) " AP)")
-             (spend {:upgrade :talent
-                     :talent {:id (:id talent)
-                              :param (case (:param-type talent)
-                                       :skill (:primary-skill ch)
-                                       :drive (:ambition-drive ch)
-                                       :category
-                                       (first (:categories
-                                               talent))
-                                       nil)}}))))
-    (doseq [[idx asset] (map-indexed vector (:assets ch))]
-      (cond
-        (and (not (:permanent? asset))
-             (not (:temporary? asset)))
-        (btn (str "Make " (:label asset) " permanent (3 AP)")
-             (spend {:upgrade :asset-permanent
-                     :asset-idx idx}))
-        (:permanent? asset)
-        (btn (str "Raise " (:label asset) " Quality to "
-                  (inc (or (:quality asset) 0)) " ("
-                  (* 2 (inc (or (:quality asset) 0))) " AP)")
-             (spend {:upgrade :asset-quality
-                     :asset-idx idx}))))))
+    (apply components/row!
+           (map (fn [t]
+                  (fn [] (btn (str (:label t)
+                                   (when (:note t)
+                                     (str " (" (:note t) ")")))
+                              (and (:enabled? adv)
+                                   (not (:disabled? t)))
+                              (earn (:id t)))))
+                (:triggers adv)))
+    (btn "New session (re-arm Impress Group)"
+         (char-cmd {:type :advancement/new-session :char-id char-id}))
+    (check "Retraining (half cost rounded up + sacrifice)"
+           retrain? (fn [v] (ui-set :retrain? v)))
+    (when retrain?
+      (text "Sacrifice picker:")
+      (text (str "Skill sacrifice: "
+                 (pr-str (:sacrifice-skill ui))
+                 "  Focus: " (pr-str (:sacrifice-focus ui))
+                 "  Talent: " (pr-str (:sacrifice-talent ui))))
+      (apply components/row!
+             (map (fn [sk]
+                    (fn [] (btn (str "Sacrifice " (:label sk))
+                                (ui-set :sacrifice-skill (:id sk)))))
+                  (:skills cdata)))
+      (apply components/row!
+             (map (fn [f]
+                    (fn [] (btn (str "Sacrifice focus " (:label f))
+                                (ui-set :sacrifice-focus (:label f)))))
+                  (:focuses ch)))
+      (apply components/row!
+             (map (fn [t]
+                    (fn [] (btn (str "Sacrifice talent " (name (:id t)))
+                                (ui-set :sacrifice-talent (:id t)))))
+                  (:talents ch))))
+    (text (if retrain? "Retrain (cost + sacrifice):" "Spend AP:"))
+    (doseq [u (:upgrades adv)]
+      (let [cost (if retrain? (:retrain-cost u) (:cost u))
+            blocked (or (:blocked-reason u)
+                        (when (and retrain? (nil? cost))
+                          "Not retrainable")
+                        (when-not (:enabled? adv) (:lock-reason adv))
+                        (when (and cost (< (:ap adv) cost))
+                          "Not enough AP"))]
+        (case (:upgrade u)
+          :skill
+          (btn (str "Raise " (:label u) " " (:rating u) "->"
+                    (when (:rating u) (inc (:rating u)))
+                    " (" cost " AP"
+                    (when retrain?
+                      (str " + sacrifice " (pr-str (:sacrifice-skill ui))))
+                    ")"
+                    (when blocked (str " [" blocked "]")))
+               (nil? blocked)
+               (cmd {:upgrade :skill :skill (:target u)
+                     :sacrifice-skill (:sacrifice-skill ui)}))
+          :focus
+          (doseq [skill (:skills cdata)
+                  :when (>= (or (get (:skills ch) (:id skill)) 0) 6)]
+            (btn (str "Add " (:label skill) " focus (" cost " AP)"
+                      (when blocked (str " [" blocked "]")))
+                 (nil? blocked)
+                 (cmd {:upgrade :focus :skill (:id skill)
+                       :focus (str (:label skill) " focus")
+                       :sacrifice-focus (:sacrifice-focus ui)})))
+          :talent
+          (doseq [talent (:talents cdata)
+                  :when (not (some #(= (:id talent) (:id %))
+                                   (:talents ch)))]
+            (btn (str "Buy talent " (:label talent) " (" cost " AP)"
+                      (when blocked (str " [" blocked "]")))
+                 (nil? blocked)
+                 (cmd {:upgrade :talent
+                       :talent {:id (:id talent)
+                                :param (case (:param-type talent)
+                                         :skill (:primary-skill ch)
+                                         :drive (:ambition-drive ch)
+                                         :category (first (:categories talent))
+                                         nil)}
+                       :sacrifice-talent (:sacrifice-talent ui)})))
+          (:asset-permanent :asset-quality)
+          (btn (str (if (= :asset-permanent (:upgrade u))
+                      (str "Make " (:label u) " permanent")
+                      (str "Raise " (:label u) " Quality"))
+                    " (" cost " AP)"
+                    (when blocked (str " [" blocked "]")))
+               (nil? blocked)
+               (cmd {:upgrade (:upgrade u) :asset-idx (:target u)}))
+          nil)))
+    (components/muted! (:drives-note adv))))
 
 (defn- spend-cmd [ui effect & [extra]]
   (char-cmd (merge {:type :char/spend-determination
@@ -421,6 +462,14 @@
                  (:ally-options roller))
             [#(tog "Focus applies" (:roll-focus? ui)
                    (fn [v] (ui-set :roll-focus? v)))]))
+    (components/row!
+     #(combo "##ally-skill" (or (:roll-ally-skill ui) (:roll-skill ui))
+             (:skills cdata) 200.0 (fn [v] (ui-set :roll-ally-skill v)))
+     #(tog "Ally focus" (:roll-ally-focus? ui)
+           (fn [v] (ui-set :roll-ally-focus? v))))
+    (text (str "Assist: " (pr-str (:assist roller))
+               "  Effective Difficulty " (:effective-diff roller)
+               " (base " (:base-difficulty roller) ")"))
     (text "Applied Traits & Assets (difficulty modifiers):")
     (doseq [asset (:assets ch)]
       (check (str (:label asset) " (-1 difficulty)##mod-"
@@ -446,7 +495,7 @@
                     :drive (:roll-drive ui)
                     :difficulty (:roll-difficulty ui)
                     :comp-level (:roll-comp-level ui)
-                    :ally-id (:roll-ally-id ui)
+                    :ally-id (:roll-ally-id ui) :ally-focus? (:roll-ally-focus? ui)
                     :modifiers (:modifiers roller)
                     :impossible? (:roll-impossible? ui)
                     :focus? (:roll-focus? ui)}))
@@ -542,6 +591,43 @@
                 " (cannot keep)")
               (when (:extra-action-granted? conf)
                 "   EXTRA ACTION GRANTED")))
+        (if (get-in conf [:initiative :locked?])
+          (components/amber! (str "[INITIATIVE: "
+                                  (get-in conf [:initiative :label])
+                                  "]"))
+          (components/teal! "[INITIATIVE: Keep the Initiative available]"))
+        (components/ink! "ZONES")
+        (doseq [card (:zone-cards conf)]
+          (components/ink! (str "Zone: " (:label card)))
+          (doseq [c (:combatants card)]
+            (text (str "  " (:label c) " [" (name (:tier c)) "/"
+                       (name (:side c)) "] " (name (:status c))
+                       "  Defeat " (get-in c [:defeat-track :label])))
+            (when (:can-resist-defeat? c)
+              (components/row!
+               #(btn (str ">> Resist Defeat " (:label c) " ("
+                          (:resist-defeat-cost c) " Momentum) <<")
+                     {:cmd :conflict :op :resist-defeat
+                      :target-id (:id c) :payment-type :momentum})
+               #(btn (str "Resist Defeat " (:label c) " (+"
+                          (:resist-defeat-cost c) " Threat)")
+                     {:cmd :conflict :op :resist-defeat
+                      :target-id (:id c) :payment-type :threat}))))
+          (doseq [a (:assets card)]
+            (components/muted!
+             (str "  Asset " (name (:id a)) " Q" (:quality a)
+                  (when (:defensive? a) " defensive")
+                  (when (:wielded? a) " wielded")))))
+        (when-let [dp (:drive-panel conf)]
+          (components/muted!
+           (str "Determination " (:determination dp) "/"
+                (:determination-max dp) "  Drives: "
+                (apply str (interpose ", "
+                                      (map (fn [d] (str (:label d) " "
+                                                        (:rating d)
+                                                        (when (= :crossed-out (:status d))
+                                                          " crossed-out")))
+                                           (:drives dp)))))))
         (components/ink! "TURN ACTIONS")
         (doseq [combatant (:combatants conf)]
           (components/ink!
@@ -583,13 +669,6 @@
                    {:cmd :conflict :op :attack
                     :target-id (:id combatant)
                     :bonus-momentum? true})
-             #(btn (str "Resist Defeat ("
-                        (:resist-defeat-cost combatant)
-                        " Momentum)")
-                   (:can-resist-defeat? combatant)
-                   {:cmd :conflict :op :resist-defeat
-                    :target-id (:id combatant)
-                    :payment-type :momentum})
              #(btn (str "Lasting Defeat "
                         (name (:id combatant))
                         " (2 Momentum)")
@@ -630,11 +709,10 @@
         (components/muted! "Position & movement")
         (doseq [card (:zone-cards conf)]
           (components/muted!
-           (str (name (:zone-id card)) ": "
+           (str (:label card) ": "
                 (apply str (interpose ", "
-                                      (map name
-                                           (:assets
-                                            card)))))))
+                                      (map (fn [a] (name (:id a)))
+                                           (:assets card)))))))
         (when (:pending-shift-prompt conf)
           (components/amber! (:pending-shift-prompt conf)))
         (apply components/row!
@@ -709,6 +787,7 @@
                                    :sheet-toggle-show))
                 (ui-set :show-sheet? (not show?)))
            (when show?
+             (draw-creation! slice emit!)
              (draw-identity! slice emit!)
              (draw-focuses-talents! slice emit!)
              (draw-drives! slice emit!)
@@ -818,6 +897,7 @@
        (if-not (:active ch)
          (text (labels/label :create-first))
          (do (components/ink! "Character creation & sheet")
+             (draw-creation! ch emit!)
              (draw-identity! ch emit!)
              (draw-focuses-talents! ch emit!)
              (draw-drives! ch emit!)

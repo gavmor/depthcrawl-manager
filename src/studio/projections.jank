@@ -54,12 +54,199 @@
 (defn- active-char [party]
   (get (:characters party) (:active-id party)))
 
+
+(defn- complete-status? [ch]
+  (boolean (some #(= (:status ch) %) [:complete :play-ready])))
+
+(defn- creation-slice
+  "Story C: nil once complete/play-ready (banners vanish);
+   otherwise missing checklist with just-in-time cues, open and
+   locked slots. Derived from planned validations + blanks."
+  [dataset ch]
+  (when (not (complete-status? ch))
+    (let [cdata (:character dataset)
+          skills (or (:skills cdata) (mapv (fn [[id _]] {:id id :label (name id)}) (:skills ch)))
+          drives (or (:drives cdata) (mapv (fn [[id _]] {:id id :label (name id)}) (:drives ch)))
+          blank-skills (filter #(nil? (get (:skills ch) (:id %))) skills)
+          rated (reduce + 0 (keep #(get (:skills ch) (:id %)) skills))
+          items (vec
+                 (concat
+                  (when (character/blank? (:name ch))
+                    [{:key :name :label "Add a name" :cue "Name"}])
+                  (when (character/blank? (:concept ch))
+                    [{:key :concept :label "Add a concept" :cue "Concept"}])
+                  (when (nil? (:archetype-id ch))
+                    [{:key :archetype :label "Choose an archetype"
+                      :cue "Choose Archetype"}])
+                  (when (seq blank-skills)
+                    [{:key :skills
+                      :label (str "Fill blank Skills ("
+                                  (apply str (interpose ", " (map :label blank-skills)))
+                                  "); " (- 28 rated) " points to reach total 28")
+                      :cue "Fill blank Skill (4-8)"}])
+                  (when (and (empty? blank-skills) (not= 28 rated))
+                    [{:key :skills
+                      :label (str "Skills total " rated " / 28 ("
+                                  (- 28 rated) " points remaining)")
+                      :cue "Distribute Skill points to total 28"}])
+                  (when (< (count (:focuses ch)) 4)
+                    [{:key :focuses
+                      :label (str "Add " (- 4 (count (:focuses ch)))
+                                  " Focus(es), incl. Primary Skill Focus")
+                      :cue "Choose Primary Focus"}])
+                  (when (< (count (:talents ch)) 3)
+                    [{:key :talents
+                      :label (str "Add " (- 3 (count (:talents ch)))
+                                  " Talent(s) (Faction mandatory Talent if any)")
+                      :cue "Choose Talent"}])
+                  (for [d drives
+                        :let [e (get (:drives ch) (:id d))]
+                        :when (nil? (:rating e))]
+                    {:key (keyword (str "drive-" (name (:id d))))
+                     :label (str "Assign a Drive rating to " (:label d))
+                     :cue (str "Assign " (:label d) " rating")})
+                  (for [d drives
+                        :let [e (get (:drives ch) (:id d))]
+                        :when (and (integer? (:rating e))
+                                   (>= (:rating e) 6)
+                                   (character/blank? (:statement e)))]
+                    {:key (keyword (str "drive-statement-" (name (:id d))))
+                     :label (str "Assign Statement to " (:label d)
+                                 " (" (:rating e) ")")
+                     :cue "Add Drive Statement (6-8)"})
+                  (when (< (count (:assets ch)) 3)
+                    [{:key :assets
+                      :label (str "Add " (- 3 (count (:assets ch)))
+                                  " Asset(s)")
+                      :cue "Add Asset"}])
+                  (when (and (seq (:assets ch))
+                             (not (some :tangible? (:assets ch))))
+                    [{:key :tangible-asset :label "Add 1 Tangible Asset"
+                      :cue "Mark an Asset Tangible"}])
+                  (when (character/blank? (:reputation-trait ch))
+                    [{:key :reputation-trait
+                      :label "Add Reputation Trait"
+                      :cue "Reputation Trait"}])
+                  (when (character/blank? (:ambition ch))
+                    [{:key :ambition :label "Add Ambition"
+                      :cue "Ambition"}])))]
+      {:mode (:creation-mode ch)
+       :status (:status ch)
+       :missing-items items
+       :open-slots (set (map :key items))
+       :locked-slots (set (concat
+                           (when (:archetype-id ch) [:archetype])
+                           (when (:primary-skill ch) [:primary-skill])
+                           (map #(keyword (str "skill-" (name (:id %))))
+                                (filter #(some? (get (:skills ch) (:id %)))
+                                        skills))))
+       :can-finalize? (and dataset (empty? (character/validate-planned-draft dataset ch)))})))
+
+(defn- advancement-slice [dataset ch creation]
+  (let [enabled? (boolean (and dataset
+                               (character/advancement-eligible? dataset ch)))
+        ap (or (:advancement-points ch) 0)
+        cdata (:character dataset)
+        skill-cost (character/next-skill-cost ch)
+        focus-cost (character/next-focus-cost ch)
+        talent-cost (character/next-talent-cost ch)
+        retrain (fn [c] (quot (inc c) 2))
+        missing (count (:missing-items creation))]
+    {:enabled? enabled?
+     :lock-reason (when-not enabled?
+                    (if (pos? missing)
+                      (str "Fill " missing " remaining slot(s) to unlock")
+                      "Locked until creation complete"))
+     :ap ap
+     :triggers [{:id :pain :label "Pain (+1)" :points 1}
+                {:id :failure :label "Failure (+1)" :points 1
+                 :note "Difficulty 3+"}
+                {:id :peril :label "Peril (+1)" :points 1
+                 :note "GM spends 4+ Threat"}
+                {:id :ambition-minor :label "Minor Ambition (+1)" :points 1}
+                {:id :ambition-major :label "Major Ambition (+3)" :points 3}
+                {:id :impress-group :label "Impress Group (+1)" :points 1
+                 :disabled? (boolean (:impressed-group-this-session? ch))
+                 :note (when (:impressed-group-this-session? ch)
+                         "Used this session")}]
+     :upgrades
+     (vec (concat
+           (for [sk (:skills cdata)
+                 :let [rating (get (:skills ch) (:id sk))
+                       blocked (cond (nil? rating) "Blank skill"
+                                     (>= rating 8) "Max 8"
+                                     (contains? (set (:advanced-skills ch))
+                                                (:id sk))
+                                     "Already advanced"
+                                     :else nil)]]
+             {:upgrade :skill :target (:id sk) :label (:label sk)
+              :rating rating :cost skill-cost
+              :retrain-cost (retrain skill-cost)
+              :affordable? (and enabled? (nil? blocked) (>= ap skill-cost))
+              :retrain-affordable? (and enabled? (nil? blocked)
+                                        (>= ap (retrain skill-cost)))
+              :blocked-reason blocked
+              :sacrifice-options
+              (vec (for [o (:skills cdata)
+                         :let [r (get (:skills ch) (:id o))]
+                         :when (and (not= (:id o) (:id sk))
+                                    (integer? r) (> r 4))]
+                     {:id (:id o) :label (str (:label o) " " r "->" (dec r)
+                                              " (min 4)")}))})
+           [{:upgrade :focus :label "New Focus" :cost focus-cost
+             :retrain-cost (retrain focus-cost)
+             :affordable? (and enabled? (>= ap focus-cost))
+             :blocked-reason nil
+             :sacrifice-options (mapv (fn [f] {:id (:label f)
+                                               :label (:label f)
+                                               :entry f})
+                                      (:focuses ch))}
+            {:upgrade :talent :label "New Talent" :cost talent-cost
+             :retrain-cost (retrain talent-cost)
+             :affordable? (and enabled? (>= ap talent-cost))
+             :blocked-reason nil
+             :sacrifice-options (mapv (fn [t] {:id (:id t)
+                                               :label (name (:id t))
+                                               :entry t})
+                                      (:talents ch))}]
+           (for [[idx a] (map-indexed vector (:assets ch))]
+             (if (:permanent? a)
+               {:upgrade :asset-quality :target idx :label (:label a)
+                :cost (* 2 (inc (or (:quality a) 0)))
+                :retrain-cost nil
+                :affordable? (and enabled?
+                                  (>= ap (* 2 (inc (or (:quality a) 0)))))
+                :blocked-reason nil}
+               {:upgrade :asset-permanent :target idx :label (:label a)
+                :cost 3 :retrain-cost nil
+                :affordable? (and enabled? (>= ap 3))
+                :blocked-reason (when (:temporary? a)
+                                  "Temporary asset")}))))
+     :drives-note "Drives change through Challenge and Recovery, never AP."}))
+
+(defn- drive-panel [dataset ch]
+  {:determination (or (:determination ch) 0)
+   :determination-max 3
+   :drives (vec (for [d (or (get-in dataset [:character :drives])
+                            (mapv (fn [[id _]] {:id id :label (name id)})
+                                  (:drives ch)))
+                      :let [e (get (:drives ch) (:id d))]]
+                  {:key (:id d) :label (:label d)
+                   :rating (:rating e)
+                   :status (or (:status e) :active)
+                   :statement (:statement e)
+                   :can-recover? (= :crossed-out (:status e))}))})
+
 (defn character-sheet
   ([party] (character-sheet nil party))
   ([dataset party]
-   (let [ch (active-char party)]
+   (let [ch (active-char party)
+         creation (when ch (creation-slice dataset ch))]
      (when ch
-       {:id (:id ch)
+       {:creation creation
+        :advancement (advancement-slice dataset ch creation)
+        :drive-panel (drive-panel dataset ch)
+        :id (:id ch)
         :active-char-id (:id ch)
         :name (:name ch)
         :status (:status ch)
@@ -164,9 +351,26 @@
          bonus (or (:bonus-dice party) 0)
          momentum (or (get-in party [:pools :momentum]) 0)
          last-test (:last-skill-test party)]
-     {:skill skill
+     {:actor-id (:active-id party)
+      :skill skill
       :drive drive
       :difficulty difficulty
+      :base-difficulty difficulty
+      :effective-diff (character/effective-difficulty difficulty modifiers)
+      :assist {:enabled? (some? (:roll-ally-id ui))
+               :ally-id (:roll-ally-id ui)
+               :ally-skill (or (:roll-ally-skill ui) skill)
+               :ally-focus? (boolean (:roll-ally-focus? ui))}
+      :applied-modifiers
+      (vec (concat (map (fn [a] {:id (:label a)
+                                 :label (str (:label a) " (Asset)")
+                                 :active? (contains? (:mod-asset-labels ui)
+                                                     (:label a))})
+                        (:assets ch))
+                   [{:id :complication :label "Active complication (Trait)"
+                     :active? (boolean (:mod-complication? ui))}
+                    {:id :enabler :label "Enabling trait/asset"
+                     :active? (boolean (:mod-enable? ui))}]))
       :effective-difficulty
       (character/effective-difficulty difficulty modifiers)
       :modifiers modifiers
@@ -198,7 +402,11 @@
       :can-succeed-at-cost?
       (boolean (and last-test (:valid? last-test)
                     (not (:passed? last-test))))
-      :last-result (:last-result party)})))
+      :last-result (when (and last-test (:valid? last-test))
+                     {:successes (:successes last-test)
+                      :complications (:complications last-test)
+                      :passed? (:passed? last-test)
+                      :momentum-gained (or (:momentum-generated last-test) 0)})})))
 
 (defn conflict-pane
   ([party] (conflict-pane party {}))
@@ -214,11 +422,45 @@
           :domain-label (:label domain-def)
           :zone-kind (:zone-kind domain-def)
           :zones (vec (keys (:zones c)))
+          :initiative {:can-keep? (boolean (:can-keep-initiative? c))
+                       :locked? (not (:can-keep-initiative? c))
+                       :label (if (:can-keep-initiative? c)
+                                "Keep the Initiative available"
+                                "Locked until an enemy acts")
+                       :cost (:keep-initiative-cost c)
+                       :last-kept-side (:last-kept-side c)
+                       :next-action-diff-mod (or (:next-action-diff-mod c) 0)}
+          :roller (skill-roller party ui)
+          :drive-panel (let [ch (active-char party)]
+                         (when ch (drive-panel nil ch)))
           :zone-cards
           (mapv (fn [zone]
                   {:zone-id zone
+                   :label (name zone)
+                   :combatants
+                   (vec (for [[id combatant] (sort-by first (:combatants c))
+                              :when (= zone (:zone combatant))
+                              :let [track (get (:defeat-tracks c) id)
+                                    rc (inc (or (:pending-defeat-quality combatant)
+                                                (get-in c [:last-attack :quality]) 0))]]
+                          {:id id :label (or (:label combatant) (name id))
+                           :side (:side combatant) :tier (:tier combatant)
+                           :status (:status combatant)
+                           :defeat-track {:progress (or (:progress track) 0)
+                                          :requirement (conflict/defeat-requirement c combatant)
+                                          :label (str (or (:progress track) 0) " / "
+                                                      (conflict/defeat-requirement c combatant))}
+                           :can-resist-defeat?
+                           (boolean (and (= :pending-defeat (:status combatant))
+                                         (contains? #{:pc :notable :major} (:tier combatant))
+                                         (not (:resisted-defeat? combatant))))
+                           :resist-defeat-cost rc}))
                    :assets (vec (keep (fn [[asset z]]
-                                        (when (= z zone) asset))
+                                        (when (= z zone)
+                                          {:id asset
+                                           :quality (or (:quality (get (:assets c) asset)) 0)
+                                           :defensive? (boolean (:defensive? (get (:assets c) asset)))
+                                           :wielded? (boolean (:wielded? (get (:assets c) asset)))}))
                                       (:asset-zones c)))})
                 (keys (:zones c)))
           :asset-zones (:asset-zones c)
