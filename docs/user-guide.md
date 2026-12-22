@@ -102,7 +102,16 @@ unconnected Getting Lost node sits in its row with a dashed
 `[unconnected]` tag and no incoming edge. The current node is
 marked YOU ARE HERE; clicking any node button goes back to it and
 loads its cards (button label = location card title). **Expand
-Map** widens the rail and shows child/edge ids per node.
+Map** widens the rail into depth-banded swimlanes: each node
+shows a muted badge (`D<depth>-<branch>`, e.g. `D2-B`) and
+domain tag above its prominent label button, with connectors
+listed under it -- quiet `->` for standard progression,
+`- - > Pivot: <Domain>` for a lateral domain pivot, and
+`.. > Loop` / `Repeated location` for loops. Special edges
+carry inline labels; progression needs no legend. Persistence
+(rock-anchored by default, or ever-shifting when a dataset
+declares it) is display metadata only -- nodes are never wiped
+between expeditions.
 
 **Rolls.** Generating actions roll Location, Detail, and Event,
 each 2d20. Locations/Details/Encounters add Depth × 2, clamped to

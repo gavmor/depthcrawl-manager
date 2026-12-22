@@ -1559,7 +1559,7 @@
         flat (vec (mapcat :nodes tiers))
         by-id (into {} (map (fn [n] [(:node-id n) n]) flat))
         root (get by-id (first (:node-order s5)))]
-    [(check "dag fixed 0-6 grid" [0 1 2 3 4 5 6]
+    (into [(check "dag fixed 0-6 grid" [0 1 2 3 4 5 6]
             (mapv :depth tiers))
      (check "dag root label name-matches card title"
             (get-in (get (:nodes s5) (:node-id root))
@@ -1579,7 +1579,61 @@
              (:child-ids (get by-id island-id))])
      (check "dag current flagged once"
             [(:current-node-id s5)]
-            (mapv :node-id (filter :current? flat)))]))
+            (mapv :node-id (filter :current? flat)))]
+     ;; ---- :depthcrawl-map swimlanes ----
+     (let [order (:node-order s5)
+           root-id (first order)
+           ;; force a domain pivot root->child, a repeated title
+           ;; on the last node, and an explicit loop link
+           child-id (second order)
+           s6 (-> s5
+                  (assoc-in [:nodes root-id :domain] :political)
+                  (assoc-in [:nodes child-id :domain] :economic)
+                  (assoc-in [:nodes (:current-node-id s5)
+                             :location :entry :title]
+                            (get-in s5 [:nodes root-id
+                                        :location :entry
+                                        :title])))
+           s6 (step! dataset s6 {:type :map/link-nodes
+                                 :node-a root-id
+                                 :node-b island-id})
+           m (projections/project-depthcrawl-map dataset s6)
+           mn (into {} (map (fn [n] [(:id n) n]) (:nodes m)))
+           edge-to (fn [id]
+                     (first (filter #(= id (:to %))
+                                    (:edges m))))]
+       [(check "map layout swimlanes, badges D<depth>-<branch>"
+               [:swimlanes "D0-A" true]
+               [(:layout m) (:badge (get mn root-id))
+                (every? #(and (= "D" (subs (:badge %) 0 1))
+                              (= "-" (subs (:badge %) 2 3)))
+                        (:nodes m))])
+        (check "map node state/persistence/clickable defaults"
+               [:current :rock-anchored false true]
+               [(:state (get mn (:current-node-id s6)))
+                (:persistence (get mn root-id))
+                (:clickable? (get mn (:current-node-id s6)))
+                (:clickable? (get mn root-id))])
+        (check "map domain tag label from dataset"
+               "Economic" (:domain-label (get mn child-id)))
+        (check "map pivot edge dashed-kind with inline label"
+               [:domain-pivot "Pivot: Economic"]
+               [(:kind (edge-to child-id))
+                (:label (edge-to child-id))])
+        (check "map progression edges quiet, label nil"
+               true
+               (every? #(nil? (:label %))
+                       (filter #(= :progression (:kind %))
+                               (:edges m))))
+        (check "map unconnected island: no parent edge, loop link only"
+               [true [:loop]]
+               [(:unconnected? (get mn island-id))
+                (mapv :kind (filter #(= island-id (:to %))
+                                    (:edges m)))])
+        (check "map repeated location classified loop"
+               [:loop "Repeated location"]
+               (let [e (edge-to (:current-node-id s6))]
+                 [(:kind e) (:label e)]))]))))
 
 (defn label-projection-checks [dataset]
   (let [session (engine/initial-state dataset)

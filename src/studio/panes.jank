@@ -926,17 +926,69 @@
        (str "    -> " (pr-str (:child-ids n))
             "  edges " (pr-str (:edges-to n)))))))
 
+(defn- edge-glyph [edge]
+  ;; connector grammar, inline label only on special edges:
+  ;; progression quiet solid, pivot dashed, loop dotted
+  (case (:kind edge)
+    :domain-pivot "- - >"
+    :loop ".. >"
+    "->"))
+
+(defn- draw-map-node! [n edges-by-from badge-of emit!]
+  (let [{:keys [btn]} (controls emit!)
+        cmd {:cmd :action :action :go-back
+             :extra {:target-node-id (:id n)}}]
+    ;; muted metadata line; the label button below is prominent
+    (components/muted!
+     (str "[" (:badge n) "]"
+          (when (:domain-label n)
+            (str " (" (:domain-label n) ")"))
+          (when (= :ever-shifting (:persistence n))
+            " ever-shifting")
+          (when (:unconnected? n) " [unconnected]")))
+    (cond
+      (= :current (:state n))
+      (components/toggle-btn!
+       (str "YOU ARE HERE: " (:label n)) true emit! cmd)
+      (:clickable? n)
+      (btn (if (:unconnected? n)
+             (str "- - " (:label n) " - -")
+             (:label n))
+           cmd)
+      :else (components/muted! (:label n)))
+    (doseq [e (get edges-by-from (:id n))]
+      (components/muted!
+       (str "    " (edge-glyph e) " [" (badge-of (:to e)) "]"
+            (when (:label e) (str " " (:label e))))))))
+
+(defn- draw-expanded-map! [slice emit!]
+  ;; depth-banded swimlanes from :depthcrawl-map: fixed rows
+  ;; 0-6, siblings left-to-right in branch order
+  (let [m (:depthcrawl-map slice)
+        by-depth (group-by :depth (:nodes m))
+        badge-of (into {} (map (fn [n] [(:id n) (:badge n)])
+                               (:nodes m)))
+        edges-by-from (group-by :from (:edges m))]
+    (doseq [depth (range 7)]
+      (components/muted!
+       (str "Depth " depth
+            (when (empty? (get by-depth depth)) " --")))
+      (doseq [n (get by-depth depth)]
+        (draw-map-node! n edges-by-from badge-of emit!)))))
+
 (defn- draw-dag! [slice emit!]
   (let [{:keys [btn]} (controls emit!)
         expanded? (:map-expanded? slice)]
     (components/ink! "Delve map (Depth 0-6; click a node to go back)")
     (btn (if expanded? "Collapse Map" "Expand Map")
          (ui-set :map-expanded? (not expanded?)))
-    (doseq [tier (:dag-tiers slice)]
-      (components/muted! (str "Depth " (:depth tier)
-                              (when (empty? (:nodes tier)) " --")))
-      (doseq [n (:nodes tier)]
-        (draw-dag-node! n expanded? emit!)))))
+    (if expanded?
+      (draw-expanded-map! slice emit!)
+      (doseq [tier (:dag-tiers slice)]
+        (components/muted! (str "Depth " (:depth tier)
+                                (when (empty? (:nodes tier)) " --")))
+        (doseq [n (:nodes tier)]
+          (draw-dag-node! n expanded? emit!))))))
 
 (defn- draw-rail! [slice emit!]
   (let [{:keys [btn]} (controls emit!)

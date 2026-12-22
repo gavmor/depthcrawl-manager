@@ -445,6 +445,157 @@
                                    (get by-depth depth)))})
           (range 7))))
 
+(defn- branch-letter
+  "0->A, 25->Z, 26->AA: sibling column within a depth band."
+  [i]
+  (loop [n i s ""]
+    (let [s (str (nth "ABCDEFGHIJKLMNOPQRSTUVWXYZ" (mod n 26)) s)
+          n (- (quot n 26) 1)]
+      (if (neg? n) s (recur n s)))))
+
+(defn project-depthcrawl-map
+  "Depth-banded swimlane map slice: flat :nodes (visit order,
+   badge D<depth>-<branch>, prominent :label, muted metadata)
+   and flat pre-classified :edges. Edge kinds: :progression
+   (quiet, :label nil), :domain-pivot (parent domain differs,
+   inline \"Pivot: <Domain>\" label), :loop (explicit non-parent
+   exit from :map/link-nodes, or a repeated location title;
+   inline label). Unconnected (Getting Lost) nodes get no
+   incoming edge. :persistence is display-only metadata --
+   node :persistence, else dataset world :persistence, else
+   :rock-anchored; nothing is ever wiped or dimmed by reset
+   (terrain/reset distinction dropped 2026-12-20). :state is
+   :current/:visited, or :dimmed only if a node carries
+   :dimmed? (display-only, not clickable)."
+  ([session] (project-depthcrawl-map nil session))
+  ([dataset session]
+   (let [nodes (:nodes session {})
+         visited (set (keys nodes))
+         order (vec (filter visited (:node-order session)))
+         order (if (= (count order) (count visited))
+                 order
+                 (vec (sort visited)))
+         order-idx (into {} (map-indexed (fn [i id] [id i]) order))
+         root-id (first order)
+         depth-of (fn [id]
+                    (let [n (get nodes id)]
+                      (min 6 (max 0 (or (:tier n) (:depth n) 0)))))
+         ;; branch = column within the depth band, visit order
+         branch-of (into {}
+                         (mapcat (fn [[_depth ids]]
+                                   (map-indexed
+                                    (fn [i id]
+                                      [id (branch-letter i)])
+                                    (sort-by order-idx ids)))
+                                 (group-by depth-of order)))
+         domain-label (fn [domain]
+                        (or (:label (first
+                                     (filter #(= domain (:id %))
+                                             (:domains dataset))))
+                            (when domain (name domain))))
+         world-persistence (get-in dataset
+                                   [:worlds (:world session)
+                                    :persistence])
+         persistence-of (fn [n]
+                          (let [p (or (:persistence n)
+                                      world-persistence)]
+                            (if (contains? #{:rock-anchored
+                                             :ever-shifting} p)
+                              p
+                              :rock-anchored)))
+         unconnected? (fn [id]
+                        (let [n (get nodes id)]
+                          (boolean
+                           (and (not= id root-id)
+                                (pos? (depth-of id))
+                                (not (contains?
+                                      visited
+                                      (:parent-id n)))))))
+         label-of (fn [id] (node-label (get nodes id)))
+         ;; earliest earlier node with the same location title
+         repeat-of (fn [id]
+                     (first (filter
+                             #(and (not= % id)
+                                   (< (order-idx %)
+                                      (order-idx id))
+                                   (= (label-of %)
+                                      (label-of id)))
+                             order)))
+         map-nodes
+         (mapv (fn [id]
+                 (let [n (get nodes id)
+                       current? (= id (:current-node-id session))
+                       dimmed? (boolean (:dimmed? n))]
+                   {:id id
+                    :depth (depth-of id)
+                    :branch (branch-of id)
+                    :badge (str "D" (depth-of id) "-"
+                                (branch-of id))
+                    :label (label-of id)
+                    :domain (:domain n)
+                    :domain-label (domain-label (:domain n))
+                    :persistence (persistence-of n)
+                    :state (cond current? :current
+                                 dimmed? :dimmed
+                                 :else :visited)
+                    :unconnected? (unconnected? id)
+                    :clickable? (and (not current?)
+                                     (not dimmed?))}))
+               order)
+         parent-edges
+         (vec (keep (fn [id]
+                      (let [n (get nodes id)
+                            parent (:parent-id n)]
+                        (when (and parent
+                                   (contains? visited parent)
+                                   (not (unconnected? id)))
+                          (let [pivot? (and (:domain n)
+                                            (:domain
+                                             (get nodes parent))
+                                            (not= (:domain n)
+                                                  (:domain
+                                                   (get nodes
+                                                        parent))))
+                                repeated (repeat-of id)]
+                            {:from parent :to id
+                             :kind (cond pivot? :domain-pivot
+                                         repeated :loop
+                                         :else :progression)
+                             :label (cond pivot?
+                                          (str "Pivot: "
+                                               (domain-label
+                                                (:domain n)))
+                                          repeated
+                                          "Repeated location"
+                                          :else nil)
+                             :state :active}))))
+                    order))
+         parent-pair? (fn [a b]
+                        (or (= a (:parent-id (get nodes b)))
+                            (= b (:parent-id (get nodes a)))))
+         ;; explicit :map/link-nodes exits that are not the
+         ;; parent link: loop/shortcut connectors, deduped
+         loop-edges
+         (vec (mapcat (fn [id]
+                        (map (fn [other]
+                               {:from id :to other
+                                :kind :loop :label "Loop"
+                                :state :active})
+                             (sort (filter
+                                    #(and (contains? visited %)
+                                          (not (parent-pair?
+                                                id %))
+                                          (< (order-idx id)
+                                             (order-idx %)))
+                                    (kernel/neighbors
+                                     (get nodes id))))))
+                      order))]
+     {:layout :swimlanes
+      :max-depth 6
+      :current-node-id (:current-node-id session)
+      :nodes map-nodes
+      :edges (into parent-edges loop-edges)})))
+
 (defn depthcrawl-pane
   ([dataset session] (depthcrawl-pane dataset session {}))
   ([dataset session ui]
@@ -501,6 +652,7 @@
                    (sort (keys (:nodes session))))
       :node-count (count (:nodes session))
       :dag-tiers (project-dag-tiers session)
+      :depthcrawl-map (project-depthcrawl-map dataset session)
       :map-expanded? (boolean (:map-expanded? ui))
       :current-node (get (:nodes session) (:current-node-id session))
       :last-turn (:last-turn session)
