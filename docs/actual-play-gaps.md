@@ -230,3 +230,229 @@ scenario tests until an episode (or a live GM test per
 `docs/gm-usability-test.md`) exercises them. Episode 2 is being
 pulled for the same treatment; expect this doc to gain a companion
 or a revision once it lands.
+
+---
+
+# Episode 2 — pools arrive, and accounting is the game
+
+Evidence base: **“DUNE02 | Apostates of Dune”** (2h50m), same feed,
+transcribed locally in 15-minute chunks; timestamps are episode
+time. Episode 2 inverts episode 1's headline: Momentum, Threat, and
+Determination are now spent constantly, an extended test carries
+the set-piece, and a duel finally starts. What it exposes is not
+missing machinery so much as *bookkeeping load* — the table's
+friction is tracking, remembering, and re-deriving numbers the app
+already knows.
+
+Revised ordering, by observed friction: **pool accounting first**,
+then the extended test as workhorse, the banked-items list,
+missing assets, crit threshold, difficulty negotiation, teach
+moments, and the mechanic-free stretches that still frame it all.
+
+## 9. Pool accounting is the #1 friction
+
+**Evidence.** Pools enter at 0:20:02 (3 successes build 3 Momentum
+on a Difficulty 0 teaching roll) and never leave. The GM slips
+pools mid-sentence at 0:26:46 — “spend momentum to up that to
+three… or I mean spend a threat” — raising Difficulty 2→3 with
+Threat. A player asks “it costs one momentum or one determination?”
+at 0:37:03. Momentum spends need a menu recited aloud
+(0:37:54–0:39:35: extra die, create trait/asset for 2, obtain
+information at one question per point, refund if the GM cannot
+answer, 0:39:18). Determination count is unknown at 0:27:46 (“I
+don't know how many I have”), triggering a book lookup
+(0:27:50–0:28:16: one at adventure start, max three). At 1:54:16
+the table notes “a decent stack of momentum” and the GM coaches
+spending freely because hoarded Momentum does nothing
+(1:54:29–1:54:47). At 2:18:18 the GM admits “I forgot to put the
+two additional momentum from Cassandra's” roll. Threat buys dice
+escalatingly in the duel (2:18:51, then two more at 2:19:04).
+
+**Current state.** Pools exist and are persistent in the utilities
+bar, but gains/spends are manual adjustments; nothing prompts
+“+2 Momentum from that roll,” records *why* a point moved, or
+shows the spend menu at the moment of decision. Episode 1 gap 6
+(disambiguation) is confirmed and upgraded: the pools are not
+merely confusable, they are *unaudited*.
+
+**Proposed change.** Make every pool movement a ledger entry
+attached to its cause (roll, talent, GM spend) with one-tap
+confirm on gains the roller already computed; show the Momentum
+spend menu (extra die / create asset / obtain information /
+refund rule) inline post-roll; Determination count on the sheet
+face, never a lookup. Forgotten gains (2:18:18) should be
+impossible by construction: surplus successes propose the gain,
+the GM only declines.
+
+**Priority: Highest.** This is the session's continuous tax.
+
+## 10. Extended test is the workhorse — and it's improvised
+
+**Evidence.** The set-piece chase runs 1:46:51–2:14:22 (~27
+minutes): extended test to 7 successes, anyone may contribute,
+failure subtracts, the infiltrator's successes undo progress
+one-for-one, three-round limit (1:48:14–1:49:43). Initiative order
+is itself negotiated — leaving the infiltrator last lets them keep
+the initiative and act twice (1:47:34–1:47:50). The scoring rule
+is renegotiated mid-test: all successes count, then only *extra*
+successes count (1:53:04–1:54:08), and re-litigated for the
+opponent at 2:00:51. Tracking is physical improvisation: “I don't
+know how to keep track of this on hash marks… I'm using a die”
+(2:01:02–2:01:13). The GM self-balances aloud at 1:57:14–1:57:40,
+noting the book's requirement-from-skill guidance. It ends at
+exactly 7 (2:14:22) and hands straight into the duel.
+
+**Current state.** Extended tests exist in core
+(`start-extended-test` / `advance-extended-test`, progress vs
+requirement) but as a quiet register, not a scene: no rounds, no
+opponent subtraction, no contributor list, no initiative-order
+choice, no mid-test rule toggle.
+
+**Proposed change.** Promote the extended test to a first-class
+scene card like the pinned scene: requirement, progress, rounds
+remaining, whose turn, opponent clock, and the scoring rule
+(all vs extra successes) as an explicit, changeable setting —
+because this GM changed it live. Progress display replaces the
+hash-mark die. Keep-initiative risk (acting last) shown on the
+order picker.
+
+**Priority: High.** It carried the episode's climax; conflict
+machinery got the last fifteen minutes.
+
+## 11. Banked list: complications and questions persist
+
+**Evidence.** At 1:50:18 the GM spends the complication banked in
+episode 1: “I banked a complication from you last round or last
+session. I'm going to use that complication now.” Banking also
+applies to information: at 0:52:01 a player banks their second
+obtain-information question for later in the conversation, and the
+GM allows it. Deferred items survive across sessions and are
+redeemed at dramatically chosen moments.
+
+**Current state.** Episode 1 gap 5 stands, now with cross-session
+proof. No banked list exists; complications are counts.
+
+**Proposed change.** As gap 5, generalized: one banked-items list
+(complications, unanswered questions, owed answers) persisted in
+campaign save, each with origin and a redeem action. This is now
+evidenced twice, in two forms, across two episodes.
+
+**Priority: High** (upgraded from Medium-High).
+
+## 12. Assets are missing at the table
+
+**Evidence.** At 0:37:25 the GM reminds players assets can be
+pulled in; responses: “I don't think we do” / “I have assets” /
+“I don't have any” / “You should have three” / “I think I have
+one… none of mine apply here because I can't shield or stab”
+(0:37:31–0:37:49). Creating an asset costs a rules search
+(0:37:54–0:38:44). When assets finally matter in the duel, the GM
+must teach that a blade *enables* the conflict rather than adding
+a bonus, and a shield forces extra successes to reach the
+personal zone (2:19:09–2:20:47).
+
+**Current state.** Assets exist on sheets and in conflict zones,
+but nothing surfaces “you have 3 assets, 1 tangible, none chosen”
+as a creation-completeness cue in play, and the roller does not
+prompt applicable assets (episode 1's applied-modifiers strip is
+manual).
+
+**Proposed change.** Asset slots as visible creation state
+(chosen/blank, tangible flagged) until filled — Creation in Play
+again — plus an asset prompt in the roller (“applicable asset?”)
+and plain-language asset effect lines (“enables attack”, “+1
+success to reach you”) instead of bare names.
+
+**Priority: High.** A whole character-sheet section was absent
+from play until the duel forced it.
+
+## 13. Crit threshold: taught wrong, repeatedly
+
+**Evidence.** The GM teaches focus crit as “anything you roll at
+or below your target number” at 0:27:32, 1:24:31, and 1:51:56;
+a player repeats it at 1:56:52 (“if it's both of them just being
+under the target number, then that's four”) and is not corrected.
+Episode 1's minute of confusion (gap 3) has resolved into a
+confidently wrong rule at this table.
+
+**Current state.** Core computes crit ≤ skill with focus; the
+roller still does not display the threshold.
+
+**Proposed change.** Gap 3, unchanged and now urgent: project and
+render “Crit ≤ Skill N” in the roller and mark dice post-roll.
+The app is the only participant who knows the rule; it should say
+so quietly on every roll.
+
+**Priority: High** (cheap; correctness, not convenience).
+
+## 14. Difficulty is negotiated, not declared
+
+**Evidence.** Difficulty is argued into existence: Threat raises
+it (0:26:40, 0:36:14–0:36:25, 1:52:37), a talent lowers it to 0
+(2:02:05–2:02:12), a player asks “what is the difficulty?”
+(2:12:57) and the GM reasons aloud from the operative's elite
+status to Difficulty 2 (2:13:16–2:13:29). Drive choice is likewise
+negotiated (Duty vs Power, 0:35:41–0:36:11) and statement
+applicability ruled conversationally (0:36:32–0:37:01; neutral
+ruling at 1:56:31–1:56:43).
+
+**Current state.** Difficulty is a number input; its provenance
+(base, Threat raise, talent reduction) is not recorded, and
+statement ruling has no toggle (gap 2).
+
+**Proposed change.** Difficulty as a small ledger too: base ±
+modifiers with reasons, Threat spend attached. Statement toggle
+per gap 2, including the observed third state, *neutral* —
+neither applies nor contradicts.
+
+**Priority: Medium-High.** Same ledger pattern as pools; build
+once, use twice.
+
+## 15. Teach moments are the UI copy
+
+**Evidence.** Determination gets a full teach (0:27:50–0:30:11:
+set a die to 1, re-roll, declaration, extra action, how it is
+earned). Momentum spends are recited as a menu (0:38:32–0:39:18).
+The extended test is taught before it runs (1:46:51–1:49:43).
+Talents are read aloud from the sheet (0:50:16–0:50:35 hyper
+awareness; 2:17:35–2:18:12 duel talents). Conflict asset rules
+are taught at first contact (2:19:09–2:20:47).
+
+**Current state.** Gap 1 (teach-as-you-go) confirmed at scale:
+every mechanic's first appearance carries a spoken tutorial the
+app could have carried.
+
+**Proposed change.** Gap 1, with the episode's actual scripts as
+the copy source: one line per mechanic at first use, then silent.
+Talent text must be one tap from the roller — players read it
+aloud because the table needs the exact wording.
+
+**Priority: High**, merged with gap 1.
+
+## 16. Mechanic-free stretches still frame everything
+
+**Evidence.** Rolls cluster: opening tests 0:19–0:46, an
+information spend at 0:50, one test at 1:23, then the extended
+test and duel 1:46–2:36. Between them, roughly 0:52–1:23 and
+1:25–1:46 are pure politics, family, and exposition; the GM
+explicitly declines a roll at 1:40:35. Even in the “mechanical”
+episode, most minutes need scene notes, not machinery (gap 7).
+
+**Current state / proposed change.** Gap 7 stands: hand-made
+scene cards and a no-roll ruling record remain the surface for
+the majority of session time. Episode 2 adds that when mechanics
+*do* arrive, they arrive as a sustained set-piece (extended test
+→ duel), so entering that mode should be one gesture with pools,
+banked items, and assets already in view.
+
+**Priority: Medium**, unchanged.
+
+---
+
+## What episode 2 does not evidence
+
+Delve generation, macro travel, advancement, and defeat-track
+conflict (the duel is a single contested roll plus asset-zone
+teaching, resolved narratively) remain unexercised. The
+extended test, not conflict, is this system's observed
+set-piece engine.
