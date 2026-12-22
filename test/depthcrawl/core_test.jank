@@ -1887,6 +1887,275 @@
              (get-in again
                      [1 :conflict :combatants :foe-1 :label])])]))
 
+;; ---------- projection observation laws (Maguire) ----------
+;; Generators construct state ONLY through public smart
+;; constructors / command steps (new-campaign, campaign-step,
+;; party-step, builder/pin, engine/run-conflict, conflict/step,
+;; save->campaign load boundary) -- never raw state maps -- so
+;; the laws quantify over reachable states. Dice/seed variation
+;; comes from kernel/draw-dice. Each law is a property over a
+;; seed sweep, not a fixed scenario.
+
+(defn- law-escalated
+  "Seed -> [session party] with a pinned Two Factions scene
+   escalated via Run Conflict and (mod seed 3) hero attacks
+   landed on foe-1."
+  [dataset seed]
+  (let [c0 (router/new-campaign dataset)
+        c1 (second (router/campaign-step
+                    dataset c0 {:type :campaign/start
+                                :world :ix}))
+        c2 (second (router/campaign-step
+                    dataset c1 {:type :party/randomize-agent}))
+        session (-> (:session c2)
+                    (#(act dataset % :entrance quiet))
+                    (#(act dataset % :go-around
+                           (assoc quiet :evt [5 5]
+                                  :evt-follow-ups
+                                  [[4 5] [12 13]])))
+                    (#(step! dataset % {:type :builder/pin})))
+        party0 (second (engine/run-conflict
+                        session (:party c2) {:source :pinned}))
+        atk {:type :conflict/attack
+             :spec {:attacker-id :hero :target-id :foe-1
+                    :asset-id :asset-1
+                    :defense-dice [15 16]
+                    :test-spec {:char-id (:active-id party0)
+                                :skill :battle :drive :duty
+                                :dice [2 3]}}}]
+    [session
+     (reduce (fn [p _]
+               (second (conflict/step dataset p atk)))
+             party0 (range (mod seed 3)))]))
+
+(defn observation-law-checks [dataset]
+  (let [status-map (fn [cs]
+                     (into {} (map (fn [c]
+                                     [(:id c) (:status c)])
+                                   cs)))
+        track-map (fn [cs]
+                    (into {}
+                          (map (fn [c]
+                                 [(:id c)
+                                  [(:defeat-progress c)
+                                   (:defeat-requirement c)]])
+                               cs)))]
+    [;; Law 1: cross-pane agreement. Conflict pane, its zone
+     ;; cards, character pane's conflict, target tracks and
+     ;; the pinned strip all show the same status/track truth.
+     (check "law1 cross-pane status/track agreement (12 seeds)"
+            true
+            (every? (fn [seed]
+                      (let [[session party]
+                            (law-escalated dataset seed)
+                            view (projections/project-all
+                                  dataset session party
+                                  {:view :conflict
+                                   :campaign-active? true})
+                            conf (:conflict view)
+                            zone-cs (vec (mapcat :combatants
+                                                 (:zone-cards
+                                                  conf)))]
+                        (and (= (status-map (:combatants conf))
+                                (status-map zone-cs)
+                                (status-map
+                                 (get-in view
+                                         [:character :conflict
+                                          :combatants]))
+                                (status-map
+                                 (get-in view
+                                         [:pinned-scene
+                                          :combatants])))
+                             (= (track-map (:combatants conf))
+                                (track-map
+                                 (get-in view
+                                         [:pinned-scene
+                                          :combatants]))
+                                (into {}
+                                      (map (fn [t]
+                                             [(:id t)
+                                              [(:progress t)
+                                               (:requirement t)]])
+                                           (:target-defeat-tracks
+                                            conf)))))))
+                    (range 1 13)))
+     ;; Law 2: silence on completion. Complete/play-ready =>
+     ;; :creation nil and advancement enabled, no lingering
+     ;; cues. A valid-but-unfinalized draft is the lifecycle
+     ;; boundary: checklist empty + can-finalize, advancement
+     ;; still locked (finalize is a real step, not a banner).
+     (check "law2 silence on completion (40 generated PCs)"
+            true
+            (and (every? (fn [seed]
+                           (let [[result _]
+                                 (character/random-planned-character
+                                  dataset seed {})
+                                 fin (character/finalize-planned-character
+                                      dataset (second result))]
+                             (and (= :valid (first result))
+                                  (= :valid (first fin))
+                                  (= :play-ready
+                                     (:status (second fin))))))
+                         (range 1 41))
+                 (let [party (party-event
+                              dataset (planned-party dataset)
+                              {:type :char/finalize})
+                       sheet (projections/character-sheet
+                              dataset party)]
+                   (and (nil? (:creation sheet))
+                        (true? (get-in sheet
+                                       [:advancement
+                                        :enabled?]))))
+                 (let [sheet (projections/character-sheet
+                              dataset (planned-party dataset))]
+                   (and (= [] (get-in sheet
+                                      [:creation
+                                       :missing-items]))
+                        (true? (get-in sheet
+                                       [:creation
+                                        :can-finalize?]))
+                        (false? (get-in sheet
+                                        [:advancement
+                                         :enabled?]))))
+                 (let [party (party-event
+                              dataset (character/new-party)
+                              {:type :party/new :mode :planned})
+                       sheet (projections/character-sheet
+                              dataset party)]
+                   (and (some? (:creation sheet))
+                        (seq (get-in sheet
+                                     [:creation :missing-items]))
+                        (false? (get-in sheet
+                                        [:advancement
+                                         :enabled?]))
+                        (string? (get-in sheet
+                                         [:advancement
+                                          :lock-reason]))))))
+     ;; Law 3: no dead-end affordances on the launchpad.
+     (check "law3 launchpad has no live-play affordances"
+            true
+            (every? (fn [theme]
+                      (let [c (router/new-campaign dataset)
+                            view (projections/project-all
+                                  dataset (:session c)
+                                  (:party c)
+                                  {:view :setup
+                                   :theme theme
+                                   :campaign-active? false})]
+                        (and (= :launchpad
+                                (get-in view
+                                        [:setup :view-state]))
+                             (false? (get-in view
+                                             [:header
+                                              :tabs-visible?]))
+                             (= [:theme]
+                                (mapv :id
+                                      (get-in view
+                                              [:header :utilities
+                                               :items])))
+                             (false? (get-in view
+                                             [:utilities-bar
+                                              :visible?]))
+                             (nil? (get-in view
+                                           [:setup
+                                            :transit-lounge])))))
+                    [:parchment :ibad]))
+     (check "law3 hub restores tabs + live utilities"
+            true
+            (let [c (second (router/campaign-step
+                             dataset
+                             (router/new-campaign dataset)
+                             {:type :campaign/start
+                              :world :arrakis}))
+                  view (projections/project-all
+                        dataset (:session c) (:party c)
+                        {:view :setup :campaign-active? true})
+                  ids (set (map :id (get-in view
+                                            [:header :utilities
+                                             :items])))]
+              (and (= :hub (get-in view [:setup :view-state]))
+                   (true? (get-in view
+                                  [:header :tabs-visible?]))
+                   (contains? ids :end-scene)
+                   (contains? ids :new-session))))
+     ;; Law 4: distinguishability. States differing in
+     ;; actionable GM truth never project to identical
+     ;; visual-state tokens.
+     (check "law4 initiative locked vs unlocked distinguishable"
+            true
+            (let [[session party] (law-escalated dataset 1)
+                  kept (second
+                        (conflict/step
+                         dataset party
+                         {:type :conflict/keep-initiative
+                          :spec {:side :pc
+                                 :mode :extra-action}}))
+                  open (:initiative
+                        (projections/conflict-pane party))
+                  locked (:initiative
+                          (projections/conflict-pane kept))]
+              (and (true? (:can-keep? open))
+                   (true? (:locked? locked))
+                   (not= (:label open) (:label locked))
+                   (not= open locked))))
+     (check "law4 pending-defeat vs active distinguishable"
+            true
+            (let [[_ party] (law-escalated dataset 2)
+                  foe (first (filter #(= :foe-1 (:id %))
+                                     (:combatants
+                                      (projections/conflict-pane
+                                       party))))]
+              ;; 2 landed attacks: 3+3 toward requirement 6
+              (and (= :pending-defeat (:status foe))
+                   (true? (:pending-defeat? foe))
+                   (true? (:can-resist-defeat? foe))
+                   (= :signal/threat (:tone foe)))))
+     (check "law4 current node + dimmed node distinguishable"
+            true
+            (let [c (second (router/campaign-step
+                             dataset
+                             (router/new-campaign dataset)
+                             {:type :campaign/start
+                              :world :arrakis}))
+                  s1 (act dataset (:session c) :entrance quiet)
+                  s2 (act dataset s1 :go-deeper quiet)
+                  m1 (projections/project-depthcrawl-map
+                      dataset s1)
+                  m2 (projections/project-depthcrawl-map
+                      dataset s2)
+                  ;; dimmed (wiped ever-shifting) node enters
+                  ;; only through the save/load boundary
+                  loaded (second
+                          (router/save->campaign
+                           dataset
+                           {:session
+                            {:world :arrakis
+                             :current-node-id :n-0
+                             :node-order [:n-0 :n-1]
+                             :nodes
+                             {:n-0 {:id :n-0 :depth 0
+                                    :label "Entrance"
+                                    :persistence
+                                    :rock-anchored}
+                              :n-1 {:id :n-1 :depth 1
+                                    :label "Open Sand"
+                                    :parent-id :n-0
+                                    :persistence
+                                    :ever-shifting
+                                    :dimmed? true}}}}))
+                  dm (projections/project-depthcrawl-map
+                      dataset (:session loaded))
+                  dimmed (first (filter #(= :n-1 (:id %))
+                                        (:nodes dm)))]
+              (and (not= (:current-node-id m1)
+                         (:current-node-id m2))
+                   (= 1 (count (filter #(= :current
+                                           (:state %))
+                                       (:nodes m2))))
+                   (= :dimmed (:state dimmed))
+                   (false? (:clickable? dimmed))
+                   (= :state/dimmed (:tone dimmed)))))]))
+
 (defn label-projection-checks [dataset]
   (let [session (engine/initial-state dataset)
         party (party-event dataset (character/new-party)
@@ -1928,8 +2197,9 @@
     (let [all (into (into (into (into (into results
                                             (character-checks dataset))
                                       (into (label-projection-checks dataset)
-                                            (into (dag-tier-checks dataset)
-                                                  (run-conflict-checks dataset))))
+                                            (into (observation-law-checks dataset)
+                                                  (into (dag-tier-checks dataset)
+                                                        (run-conflict-checks dataset)))))
                                 (adr345-checks dataset))
                           (into (adr78-checks dataset)
                                 (adr011-checks)))

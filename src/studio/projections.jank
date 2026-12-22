@@ -621,6 +621,11 @@
 
 (defn header-pane [dataset session view & [ui]]
   (let [labels (:ui/labels dataset)
+        ;; observation law 3: launchpad (no active campaign)
+        ;; projects no live-play tabs/utilities -- no dead ends
+        active? (if (contains? ui :campaign-active?)
+                  (boolean (:campaign-active? ui))
+                  (boolean session))
         target (get-in session [:seeking :target])]
     {:title (:setting/title dataset)
      :world-label (world-label dataset (:world session))
@@ -646,7 +651,7 @@
                                  :else (recur (inc j))))]
                    (nth house-cycle (mod (inc i) (count house-cycle))))
      ;; launchpad (no active campaign): live tabs hidden
-     :tabs-visible? (boolean session)
+     :tabs-visible? active?
      :tabs [{:id :setup :label "1 SETUP & PARTY"
              :active? (= :setup view)
              :current? (= :setup view) :tone :state/current}
@@ -660,14 +665,20 @@
      ;; presumed-guilty: header = sections + 5 quiet utilities
      ;; (Setup home is tab 1); world/dataset/seed live in Setup
      :utilities {:quiet? true
-                 :items [{:id :setup :label "Setup & Party"}
-                         {:id :save :label "Save"}
-                         {:id :end-scene
-                          :label "End Scene (-1 Momentum, min 0)"}
-                         {:id :new-session :label "New Session"}
-                         {:id :theme
-                          :label (if (= :ibad (:theme ui))
-                                   "Parchment" "Ibad Night")}]}
+                 ;; launchpad: theme only; Save/End Scene/New
+                 ;; Session are live-play utilities (law 3)
+                 :items (cond-> [{:id :theme
+                                   :label (if (= :ibad (:theme ui))
+                                            "Parchment"
+                                            "Ibad Night")}]
+                          active?
+                          (into [{:id :setup
+                                  :label "Setup & Party"}
+                                 {:id :save :label "Save"}
+                                 {:id :end-scene
+                                  :label "End Scene (-1 Momentum, min 0)"}
+                                 {:id :new-session
+                                  :label "New Session"}]))}
      :header-line
      (str "Depthcrawl Manager -- " (:setting/title dataset)
           "   " (:world labels) ": "
@@ -1100,11 +1111,32 @@
            :skill-roller (skill-roller party ui)
            :conflict (conflict-pane party ui)
            :character (character-pane dataset party ui)
+           ;; observation law 1: pinned strip carries the same
+           ;; combatant status truth as the Conflict pane, so
+           ;; the two can never disagree on screen
            :pinned-scene (when-let [card (first (:pinned-cards
                                                  session))]
-                           (assoc card :expanded?
+                           (assoc card
+                                  :expanded?
                                   (boolean
-                                   (:pinned-expanded? ui))))
+                                   (:pinned-expanded? ui))
+                                  :conflict-active?
+                                  (boolean (:conflict party))
+                                  :combatants
+                                  (mapv (fn [c]
+                                          {:id (:id c)
+                                           :label (:label c)
+                                           :status (:status c)
+                                           :pending-defeat?
+                                           (:pending-defeat? c)
+                                           :tone (:tone c)
+                                           :defeat-progress
+                                           (:defeat-progress c)
+                                           :defeat-requirement
+                                           (:defeat-requirement c)})
+                                        (:combatants
+                                         (conflict-pane
+                                          party ui)))))
            :encounter-builder
            (when-let [b (:encounter-builder session)]
              (assoc b :slots

@@ -13,6 +13,8 @@ archetype/faction entries are still **placeholders**.
 **[User guide](docs/user-guide.md)** — install, depthcrawl loop,
 macro pointcrawl, Abstract Pivot, characters, conflict,
 advancement, CLI, dataset authoring, troubleshooting.
+**[GM usability test](docs/gm-usability-test.md)** — lean
+20-minute silent script, Setup → Delve → Pin → Run Conflict.
 
 ## Architecture
 
