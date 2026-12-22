@@ -25,6 +25,8 @@ statements are struck through; a lasgun in a shielded conflict
 raises an atomic-hazard warning. `DEPTHCRAWL_THEME=ibad` and
 `DEPTHCRAWL_HOUSE=atreides` set the opening look.
 
+![Ibad Night conflict](depthcrawl-ibad-conflict.png)
+
 ## Install
 
 Download from the
