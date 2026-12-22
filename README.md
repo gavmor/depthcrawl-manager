@@ -319,7 +319,7 @@ closure control factories (`action-btn`, `input-fn`, `combo-fn`,
 pane; panes in `studio/panes.jank` are split at sub-slice
 boundaries -- no spec interpreter.
 
-Styling is stratified (ADR-011, kit 0.3.8): projections emit
+Styling is stratified (ADR-011, kit 0.3.9): projections emit
 semantic flags only; `ui/theme.jank` owns the closed token
 vocabulary (`:surface/canvas`, `:ink/interactive`,
 `:state/current`, `:signal/threat`, `:map/route-side`, ...),
