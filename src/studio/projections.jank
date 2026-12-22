@@ -667,18 +667,19 @@
      :utilities {:quiet? true
                  ;; launchpad: theme only; Save/End Scene/New
                  ;; Session are live-play utilities (law 3)
-                 :items (cond-> [{:id :theme
-                                   :label (if (= :ibad (:theme ui))
-                                            "Parchment"
-                                            "Ibad Night")}]
-                          active?
-                          (into [{:id :setup
+                 :items (into (if active?
+                                [{:id :setup
                                   :label "Setup & Party"}
                                  {:id :save :label "Save"}
                                  {:id :end-scene
                                   :label "End Scene (-1 Momentum, min 0)"}
                                  {:id :new-session
-                                  :label "New Session"}]))}
+                                  :label "New Session"}]
+                                [])
+                              [{:id :theme
+                                :label (if (= :ibad (:theme ui))
+                                         "Parchment"
+                                         "Ibad Night")}])}
      :header-line
      (str "Depthcrawl Manager -- " (:setting/title dataset)
           "   " (:world labels) ": "
