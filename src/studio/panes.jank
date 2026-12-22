@@ -1142,8 +1142,8 @@
         house (:house slice)
         bg (components/header-bg (:tone house))]
     (components/pane!
-     "header" nil nil inner-w 52.0 false bg
-     (fn [] (components/frame! 36.0)
+     "header" nil nil inner-w 44.0 false bg
+     (fn [] (components/spacer! 6.0)
        (apply components/row!
               (concat
                (when (:tabs-visible? slice)

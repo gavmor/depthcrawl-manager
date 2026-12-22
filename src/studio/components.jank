@@ -30,6 +30,7 @@
                           ui.dummy dummy
                           ui.text_wrapped text-wrapped
                           ui.button_colored button-colored
+                          ui.tab_button tab-button
                           ui.text_strikethrough text-strikethrough
                           ui.elapsed_seconds elapsed-seconds
                           ui.text_scaled_wrapped text-scaled-wrapped
@@ -212,6 +213,8 @@
       (when (next fs) (same-line))
       (recur (rest fs)))))
 
+(defn spacer! [h] (dummy 1.0 h))
+
 (defn section! [title body-fn]
   ;; Spanning heading + rule, space above / tight below:
   ;; grouping by proximity, no box around the section.
@@ -222,18 +225,20 @@
 (defn kv! [label value] (text (str label ": " value)))
 
 (defn tab!
-  "Loud mode tab: active gets determination-filled button +
-   >> markers + caps (dual cue). A selectable's Header fill
-   spans the full row width, so active uses a sized colored
-   button instead -- :state/current fill, text-width only."
+  "True tab (kit 0.3.10 tab_button): every tab identical
+   180x30 geometry on one baseline, rounded top / square
+   bottom. Active: surface fill connecting to the pane below
+   + determination overline + bold label (dual cue, no >>
+   markers distorting widths). Inactive: rail fill, muted ink."
   [label active? emit! cmd]
-  (if active?
-    (let [col (c :determination)]
-      (when (button-colored (str ">> " label " <<") 0.0
-                            (nth col 0) (nth col 1)
-                            (nth col 2))
-        (emit! cmd)))
-    (when (button label) (emit! cmd))))
+  (let [fill (if active? (c :surface) (c :rail))
+        ink (if active? (c :ink) (c :muted))
+        acc (c :determination)]
+    (when (tab-button label 180.0 30.0 (boolean active?)
+                      (nth fill 0) (nth fill 1) (nth fill 2)
+                      (nth ink 0) (nth ink 1) (nth ink 2)
+                      (nth acc 0) (nth acc 1) (nth acc 2))
+      (emit! cmd))))
 
 (defn primary-btn!
   "Oversized sole-primary affordance: spice-amber colored
