@@ -391,4 +391,4 @@
         (try (doseq [[i fu] (map-indexed vector (:follow-ups r))]
                (card! (str "follow-up encounters " (inc i)) fu
                       (- right-w 18.0) show-math?))
-             (finally (unindent 18.0))))))
+             (finally (unindent 18.0)))))))
