@@ -1135,36 +1135,29 @@
            (draw-extended! slice emit!))))))
 
 (defn draw-header! [slice emit! inner-w]
-  ;; Sections (tabs) + quiet utilities: Save, End Scene,
-  ;; New Session, Theme. Setup & Party (tab 1) is Home.
-  ;; World/dataset/seed/house live in Setup, not here.
-  (let [{:keys [btn]} (controls emit!)
-        house (:house slice)
+  ;; Sections as a real ImGui tab bar + trailing utilities
+  ;; (Save, End Scene, New Session, Theme). Setup & Party
+  ;; (tab 1) is Home. World/dataset/seed/house live in Setup.
+  ;; The mode pane renders decoupled below this bar.
+  (let [house (:house slice)
         bg (components/header-bg (:tone house))]
     (components/pane!
-     "header" nil nil inner-w 44.0 false bg
-     (fn [] (components/spacer! 6.0)
-       (apply components/row!
-              (concat
-               (when (:tabs-visible? slice)
-                 (map (fn [tab]
-                        (fn [] (components/tab!
-                                (:label tab) (:active? tab)
-                                emit!
-                                {:cmd :view :view (:id tab)})))
-                      (:tabs slice)))
-               (when (:tabs-visible? slice)
-                 [#(btn "Save" {:cmd :campaign/save})
-                  #(btn "End Scene (-1 Momentum, min 0)"
-                        (char-cmd {:type :pool/adjust
-                                   :pool :momentum :delta -1}))
-                  #(btn "New Session"
-                        (char-cmd {:type :advancement/new-session}))
-                  #(btn (if (= :ibad (:theme slice))
-                          "Parchment" "Ibad Night")
-                        (ui-set :theme
-                                (if (= :ibad (:theme slice))
-                                  :parchment :ibad)))])))))))
+     "header" nil nil inner-w 40.0 false bg
+     (fn []
+       (when (:tabs-visible? slice)
+         (components/tab-bar!
+          (:tabs slice)
+          [["Save" {:cmd :campaign/save}]
+           ["End Scene (-1 Momentum, min 0)"
+            (char-cmd {:type :pool/adjust
+                       :pool :momentum :delta -1})]
+           ["New Session"
+            (char-cmd {:type :advancement/new-session})]
+           [(if (= :ibad (:theme slice)) "Parchment" "Ibad Night")
+            (ui-set :theme
+                    (if (= :ibad (:theme slice))
+                      :parchment :ibad))]]
+          emit!))))))
 
 (defn- draw-abstract! [slice emit!]
   (let [{:keys [btn]} (controls emit!)

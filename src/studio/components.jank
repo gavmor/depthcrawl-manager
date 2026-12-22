@@ -30,7 +30,11 @@
                           ui.dummy dummy
                           ui.text_wrapped text-wrapped
                           ui.button_colored button-colored
-                          ui.tab_button tab-button
+                          ui.begin_tab_bar begin-tab-bar
+                          ui.end_tab_bar end-tab-bar
+                          ui.begin_tab_item begin-tab-item
+                          ui.end_tab_item end-tab-item
+                          ui.tab_item_button tab-item-button
                           ui.text_strikethrough text-strikethrough
                           ui.elapsed_seconds elapsed-seconds
                           ui.text_scaled_wrapped text-scaled-wrapped
@@ -224,21 +228,24 @@
 
 (defn kv! [label value] (text (str label ": " value)))
 
-(defn tab!
-  "True tab (kit 0.3.10 tab_button): every tab identical
-   180x30 geometry on one baseline, rounded top / square
-   bottom. Active: surface fill connecting to the pane below
-   + determination overline + bold label (dual cue, no >>
-   markers distorting widths). Inactive: rail fill, muted ink."
-  [label active? emit! cmd]
-  (let [fill (if active? (c :surface) (c :rail))
-        ink (if active? (c :ink) (c :muted))
-        acc (c :determination)]
-    (when (tab-button label 180.0 30.0 (boolean active?)
-                      (nth fill 0) (nth fill 1) (nth fill 2)
-                      (nth ink 0) (nth ink 1) (nth ink 2)
-                      (nth acc 0) (nth acc 1) (nth acc 2))
-      (emit! cmd))))
+(defn tab-bar!
+  "Real ImGui tab bar: mode tabs left (ImGui-owned equal
+   height/baseline, selected connects below, accent overline,
+   TabSelected/TabDimmed palette slots), utilities as trailing
+   TabItemButtons on the right -- separate from modes, never
+   selectable. No >> markers: label widths never change.
+   Emits a view switch only on transition (selected and not
+   already active); active tabs pass SetSelected so external
+   mode jumps (Run Conflict, Start Delve) resync the bar.
+   tabs: [{:id :label :active?}]; utilities: [[label cmd]...]."
+  [tabs utilities emit!]
+  (theme/with-tab-bar "mode-tabs"
+    (doseq [tab tabs]
+      (theme/with-tab-item [selected? (:label tab) (:active? tab)]
+        (when (and selected? (not (:active? tab)))
+          (emit! {:cmd :view :view (:id tab)}))))
+    (doseq [[label cmd] utilities]
+      (when (tab-item-button label) (emit! cmd)))))
 
 (defn primary-btn!
   "Oversized sole-primary affordance: spice-amber colored

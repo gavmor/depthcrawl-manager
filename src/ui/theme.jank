@@ -459,3 +459,32 @@
         (list 'channels-split n)
         (list 'try (cons 'do body)
               (list 'finally (list 'channels-merge)))))
+
+(defmacro with-tab-bar
+  "BeginTabBar scope: end-tab-bar in finally, body only when
+   the bar began. The mode pane renders decoupled BELOW the
+   bar (after this form), never inside a tab item."
+  [id & body]
+  (let [vis (gensym "visible")]
+    (list 'let [vis (list 'begin-tab-bar id)]
+          (list 'try
+                (list 'when vis (cons 'do body))
+                (list 'finally
+                      (list 'when vis (list 'end-tab-bar)))))))
+
+(defmacro with-tab-item
+  "BeginTabItem scope: end-tab-item ONLY when begin returned
+   true (conditional End -- the opposite of BeginChild).
+   Binds selected? for the body; caller emits a mode switch
+   only on transition (selected? and not active?). active?
+   passes SetSelected in the bridge, so programmatic mode
+   changes resync ImGui's selection."
+  [[selected-sym label active?] & body]
+  (let [sel (gensym "selected")]
+    (list 'let [sel (list 'begin-tab-item label
+                          (list 'boolean active?))
+                selected-sym sel]
+          (list 'try (cons 'do body)
+                (list 'finally
+                      (list 'when sel
+                            (list 'end-tab-item)))))))
