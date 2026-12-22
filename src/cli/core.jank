@@ -103,7 +103,9 @@
             s3 (step! ds s2 {:type :builder/pin})]
         (assert-eq! "pinned card" "2 Squads"
                     (get-in s3 [:pinned-cards 0 :slots 0 :squad-size]))))
-    (let [m1 (step! ds (engine/initial-state ds) {:type :macro/travel :route-id :kaitain-arrakis
+    (let [m1 (step! ds (assoc-in (engine/initial-state ds)
+                                 [:macro :current-hub] :kaitain)
+                    {:type :macro/travel :route-id :kaitain-arrakis
                                  :destination :arrakis :dice {:transit-rolls [3]}})
           m2 (step! ds m1 {:type :macro/discover-route
                                  :route-id :sietch-scrap-pipeline})
