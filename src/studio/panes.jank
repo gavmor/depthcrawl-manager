@@ -193,7 +193,7 @@
              (:statement d) 420.0
              (fn [v] (char-cmd {:type :char/set-drive-statement
                                 :drive (:id drive)
-                                :statement v}))))))
+                                :statement v})))))
     (when (seq (:crossed-out-drives ch))
       (text "Recover a crossed-out drive:")
       (inp "##recover-statement" (:recover-statement ui) 420.0
