@@ -88,6 +88,11 @@
     (doseq [item (:missing-items creation)]
       (components/amber! (str "- " (:label item)
                               "  [" (:cue item) "]")))
+    (when (seq (:locked-slots creation))
+      (components/seal!
+       (str "Locked slots (wax-sealed): "
+            (apply str (interpose ", "
+                                  (map name (:locked-slots creation)))))))
     (when (:can-finalize? creation)
       (components/teal! "All requirements met - finalize to complete."))
     (separator)))
@@ -606,7 +611,6 @@
         (when (:lasgun-warning? conf)
           (components/threat!
            "!! LASGUN + SHIELD: atomic hazard - Great Convention violation !!"))
-        (components/diamond!)
         (components/ink! "ZONES")
         (doseq [card (:zone-cards conf)]
           (components/ink! (str "Zone: " (:label card)))
@@ -1369,7 +1373,7 @@
        (components/surface)
        (fn []
          (components/row!
-          #(components/muted! (str "Pinned scene: " (:title card)
+          #(components/seal! (str "Pinned scene: " (:title card)
                                  " (" (count (:slots card))
                                  " entries)"))
           #(btn "RUN CONFLICT"

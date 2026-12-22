@@ -148,9 +148,10 @@
     :init (fn [_] (conflict-fixture 4))
     :cmds []
     :expect (fn [s]
-              (let [view (projections/project-all
-                          nil nil s {:view :delve :theme :ibad
-                                     :house :atreides})
+              (let [view {:header (projections/header-pane
+                                   nil nil :delve
+                                   {:theme :ibad
+                                    :house :atreides})}
                     armed (assoc-in s [:conflict :assets :blade
                                        :label] "Lasgun")]
                 (and (= :ibad (get-in view [:header :theme]))

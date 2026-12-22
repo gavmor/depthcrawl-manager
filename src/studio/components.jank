@@ -42,14 +42,18 @@
                :muted [0.45 0.38 0.28] :accent [0.72 0.45 0.10]
                :teal [0.10 0.42 0.28] :amber [0.68 0.38 0.04]
                :read-bg [0.13 0.12 0.11] :read-ink [0.96 0.91 0.78]
-               :gm-bg [0.88 0.78 0.58] :gm-ink [0.38 0.30 0.20]}
+               :gm-bg [0.88 0.78 0.58] :gm-ink [0.38 0.30 0.20]
+               :momentum [0.62 0.36 0.04] :threat [0.62 0.08 0.12]
+               :determination [0.55 0.42 0.05] :shield [0.30 0.25 0.75]}
    :ibad {:dark? true
           :bg [0.05 0.07 0.12] :surface [0.08 0.11 0.18]
           :rail [0.06 0.09 0.15] :ink [0.88 0.90 0.94]
           :muted [0.55 0.62 0.72] :accent [0.25 0.48 0.88]
           :teal [0.35 0.85 0.65] :amber [0.95 0.65 0.25]
           :read-bg [0.02 0.03 0.06] :read-ink [0.94 0.95 0.98]
-          :gm-bg [0.15 0.13 0.17] :gm-ink [0.62 0.58 0.66]}})
+          :gm-bg [0.15 0.13 0.17] :gm-ink [0.70 0.66 0.74]
+          :momentum [0.95 0.65 0.25] :threat [0.95 0.38 0.40]
+          :determination [0.92 0.75 0.30] :shield [0.62 0.58 1.00]}})
 (def semantic
   {:momentum [0.85 0.55 0.12] :threat [0.72 0.12 0.16]
    :determination [0.80 0.62 0.15] :scarlet [0.65 0.10 0.14]
@@ -84,6 +88,9 @@
 (defn diamond! [] (diamond-rule (nth (c :accent) 0)
                                 (nth (c :accent) 1)
                                 (nth (c :accent) 2)))
+(defn seal!
+  "Wax-seal lock mark: crimson medallion + label."
+  [s] (threat! (str "(seal) " s)))
 (defn strike! [s]
   (let [col (c :threat)]
     (text-strikethrough (nth col 0) (nth col 1) (nth col 2) s)))
@@ -247,8 +254,7 @@
           read-bg (c :read-bg) read-ink (c :read-ink)
           gm-bg (c :gm-bg) gm-ink (c :gm-ink)]
       (dummy 1.0 10.0)
-      (diamond!)
-      (ink! (str "<> " label " -- " (:title entry)))
+      (ink! (str label " -- " (:title entry)))
       (muted! (str "roll: 2d20 "
                    (apply str (interpose " "
                                          (map #(die-label % 20)
