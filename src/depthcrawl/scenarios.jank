@@ -510,7 +510,7 @@
                      (= :complete (:status (get (:characters p) (:active-id p))))
                      (nil? (:creation sheet))
                      (true? (get-in sheet [:advancement :enabled?]))
-                     (projections/invariants-hold? p))))}
+                     (projections/invariants-hold? p)))) )}
    {:name "epic6/advancement-syncs-skill-roller"
     :context :character
     :init (fn [ds]
