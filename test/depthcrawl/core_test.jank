@@ -1013,9 +1013,10 @@
              (not= (:bg ip) (theme/invert-neutral (:bg pp)))])
      (check "adr011 mid-grey inversion trap + floor"
             [true true]
-            [(< (theme/contrast (theme/invert-neutral
-                                 [0.5 0.5 0.5])
-                                (:surface ip)) 4.5)
+            [(and (= [0.5 0.5 0.5]
+                     (theme/invert-neutral [0.5 0.5 0.5]))
+                  (< (theme/contrast [0.5 0.5 0.5]
+                                     (:surface pp)) 4.5))
              (>= (nth (theme/rgb->hsv (:muted ip)) 2) 0.55)])
      (check "adr011 ibad muted contrast floor"
             true
