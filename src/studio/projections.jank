@@ -1038,6 +1038,11 @@
                             true))
            :visual {:theme (or (:theme ui) :parchment)
                     :contrast-floor 4.5
+                    :canvas (if (= :ibad (:theme ui))
+                              :ibad-blue-obsidian :warm-parchment)
+                    :inset :memocorder-slate
+                    ;; warm parchment saturation floor (HSV S)
+                    :parchment-saturation-min 0.1
                     :tokens {:momentum :spice-amber
                              :threat :sapho-crimson
                              :determination :corrino-gold
@@ -1073,6 +1078,11 @@
                                       (:view ui)))
             :visual {:theme (or (:theme ui) :parchment)
                     :contrast-floor 4.5
+                    :canvas (if (= :ibad (:theme ui))
+                              :ibad-blue-obsidian :warm-parchment)
+                    :inset :memocorder-slate
+                    ;; warm parchment saturation floor (HSV S)
+                    :parchment-saturation-min 0.1
                     :tokens {:momentum :spice-amber
                              :threat :sapho-crimson
                              :determination :corrino-gold

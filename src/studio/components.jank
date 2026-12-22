@@ -31,6 +31,8 @@
                           ui.frame_rect frame-rect
                           ui.badge badge
                           ui.text_scaled_wrapped text-scaled-wrapped
+                          ui.push_text_color push-text-color
+                          ui.pop_style_color pop-style-color
                           std.sin sin
                           std.fabs fabs
                           std.pow pow}))
@@ -110,6 +112,31 @@
 (defonce theme (atom :parchment))
 (defn set-theme! [t] (reset! theme (if (= :ibad t) :ibad :parchment)))
 (defn palette [] (get palettes @theme))
+(defn resolve-palette
+  "Resolved theme in three forms: :imgui-style (set_palette
+   args), :scoped-tokens (semantic token -> rgb for
+   with-semantic-token), :draw-col32 (token -> rgb for
+   drawlist helpers; bridge converts via IM_COL32)."
+  []
+  (let [pal (palette)]
+    {:imgui-style {:dark? (boolean (:dark? pal))
+                   :bg (:bg pal) :surface (:surface pal)
+                   :accent (:accent pal) :text (:ink pal)}
+     :scoped-tokens (select-keys pal [:momentum :threat
+                                      :determination :shield
+                                      :teal :amber :muted :ink])
+     :draw-col32 (select-keys pal [:accent :momentum :threat
+                                   :determination :shield
+                                   :muted :read-bg :gm-bg])
+     :canvas (if (:dark? pal) :ibad-blue-obsidian :warm-parchment)
+     :inset :memocorder-slate}))
+(defn with-semantic-token
+  "Scoped token color: push, run thunk, pop in finally --
+   pops stay balanced even if the thunk throws."
+  [token f]
+  (let [col (c token)]
+    (push-text-color (nth col 0) (nth col 1) (nth col 2))
+    (try (f) (finally (pop-style-color)))))
 (defn c [k] (or (get (palette) k) (get semantic k)))
 (defn rail-bg [] (c :rail))
 (defn surface [] (c :surface))

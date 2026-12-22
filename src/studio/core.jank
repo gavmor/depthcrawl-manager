@@ -448,10 +448,10 @@
   ;; apply folio palette every frame (toggle takes effect
   ;; immediately; style reset is cheap)
   (components/set-theme! (:theme @app-state))
-  (let [pal (components/palette)
-        bg (:bg pal) sf (:surface pal)
-        ac (:accent pal) tx (:ink pal)]
-    (set-palette! (boolean (:dark? pal))
+  (let [style (:imgui-style (components/resolve-palette))
+        bg (:bg style) sf (:surface style)
+        ac (:accent style) tx (:text style)]
+    (set-palette! (boolean (:dark? style))
                   (nth bg 0) (nth bg 1) (nth bg 2)
                   (nth sf 0) (nth sf 1) (nth sf 2)
                   (nth ac 0) (nth ac 1) (nth ac 2)
