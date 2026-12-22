@@ -42,9 +42,9 @@
            :view (let [v (when (getenv "DEPTHCRAWL_VIEW")
                            (cpp/std.string
                             (getenv "DEPTHCRAWL_VIEW")))]
-                   (cond (getenv "DEPTHCRAWL_DEMO") :delve
-                         (= "delve" v) :delve
+                   (cond (= "delve" v) :delve
                          (= "conflict" v) :conflict
+                         (getenv "DEPTHCRAWL_DEMO") :delve
                          :else :setup))
            :party (character/new-party)
            ;; ADR-010 Setup two-state: launchpad until a campaign
@@ -463,7 +463,12 @@
               (assoc app :dataset-files (scan-datasets)))))
     (when (getenv "DEPTHCRAWL_DEMO")
       (emit! {:cmd :action :action :entrance})
-      (emit! {:cmd :action :action :go-deeper}))
+      (emit! {:cmd :action :action :go-deeper})
+      (when (= :conflict (:view @app-state))
+        (when (empty? (:order (:party @app-state)))
+          (emit! {:cmd :char
+                  :event {:type :party/randomize-agent}}))
+        (emit! {:cmd :conflict :op :start :domain :skirmish})))
     (when (and (getenv "DEPTHCRAWL_VIEW")
                (empty? (:order (:party @app-state))))
       (emit! {:cmd :char :event {:type :party/randomize-agent}})))
