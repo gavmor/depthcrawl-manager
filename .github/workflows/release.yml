@@ -60,6 +60,10 @@ jobs:
             grep -qE "gui: [0-9]+ frames" /tmp/fresh-$layout.out
             grep -qE "kit-diag|kit-debug" /tmp/fresh-$layout.out
             ! grep -q "persistent_string" /tmp/fresh-$layout.out
+            ! grep -q "TODO: port flesh" /tmp/fresh-$layout.out
+            if [ "$layout" = beside ]; then
+              grep -q "dataset candidate dune.edn loaded" /tmp/fresh-$layout.out
+            fi
           done
           head -c 6 target/depthcrawl-cli.com | grep -q MZqFpD
           head -c 6 target/depthcrawl-gm.com | grep -q MZqFpD
