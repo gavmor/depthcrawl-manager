@@ -730,3 +730,117 @@ Conflict/zones/defeat tracks, extended tests, delve generation,
 macro travel, advancement, and asset use in anger remain
 unexercised. The observed set-pieces are still social: a press
 conference, a contested read, a self-roll against conscience.
+
+---
+# Episode 5 (DUNE05, 2h43m)
+
+Twelve player rolls plus one GM contested roll; every
+substantive roll is information-gathering Understand except one
+group scene. Difficulty stated only twice, both Difficulty 2.
+Momentum earned 4, never spent; Threat spent twice.
+No extended test, conflict, zones, initiative, defeat, or
+Battle/Communicate rolls. Acceptance scenarios: `ap/ep5-*`;
+table in `docs/actual-play-acceptance.md`.
+
+## 31. Determination awarded as a bennie
+
+**Evidence.** GM awards 1 Determination for a disguise detail
+(0:54:45), explicitly acknowledging the house rule: used "more
+like bennies" for interesting choices, because RAW would
+require rolling constantly.
+
+**Current state.** No award command; `gain-determination` is
+internal (drive recovery). Awards indistinguishable from edits.
+
+**Proposed change.** Award action with reason for Determination
+and Momentum (gap 29), in the pool ledger (gap 17).
+
+**Priority: Medium-High.** The GM is telling us the economy he
+actually wants.
+
+## 32. Contested margin and assist accounting
+
+**Evidence.** Contested Understand+Power read (0:22:21):
+etiquette focus rejected, GM spends 1 Threat for extra die,
+assist success taught as adding to main pool, 2 vs 1 earns
+2 Momentum.
+
+**Current state.** No opposed-test command (gap 27); scenario
+fakes margin as Difficulty 0 surplus. Assist exists.
+
+**Proposed change.** Opposed test with both pools, spends,
+margin-to-Momentum rule explicit.
+
+**Priority: Medium-High** (gap 27 reconfirmed).
+
+## 33. Complication activation needs the prompt
+
+**Evidence.** Natural 1 + 20 complication manifests immediately
+(0:45:43), counting ambiguous. Group sneak complication bought
+for 1 Threat only after a chat-mod reminder; GM teaches he
+would otherwise have imposed it unpaid (1:21:52).
+
+**Current state.** Complications counted automatically; no
+pending/activated state or prompt (gap 24).
+
+**Proposed change.** Banked complication in pending state with
+Threat-activation prompt at roll time (gaps 11/24).
+
+**Priority: High.** The reminder came from chat; the app
+should be the reminder.
+
+## 34. Assets granted, declined, conspicuous
+
+**Evidence.** Hidden stiletto granted in fiction, added to
+sheet, no roll/cost (0:35:49). Ixian damper offered then
+declined because visibly shimmering (2:16:28). Danger sense
+activates narratively, no roll/cost (~1:52:20).
+
+**Current state.** Asset add exists; no provenance, no
+conspicuousness/enabler state (gap 21).
+
+**Proposed change.** Asset provenance (granted/found/bought)
+and applicability prompt including downside/conspicuousness.
+
+**Priority: Medium.**
+
+## 35. Understand-only information economy, unstated Difficulty
+
+**Evidence.** Nearly every roll is Understand for information;
+Difficulty unstated in most, focus applicability ruled case by
+case (etiquette rejected, deductive reasoning/canny ruled out
+at 2:12:53), failure sometimes not declared. Payoff is intel
+and memorized floor plans, unformalized (1:02:33).
+
+**Current state.** Roller requires Difficulty; no intel/
+question bank (gap 20), no focus-applicability record.
+
+**Proposed change.** Information-roll framing: question,
+focus ruling, Difficulty provenance (gap 30), payoff recorded
+as banked intel/trait.
+
+**Priority: Medium-High.** This is the observed core loop.
+
+## 36. Momentum earned, never spent; mechanic-free majority
+
+**Evidence.** Momentum +4 across episode, zero spends;
+Determination spend taught at first use (1:02:33). Mechanic-
+free stretches include 1:24–1:55 and 2:17–end.
+
+**Current state.** Pools bare numbers, spend menu absent at
+roll time (gaps 9/17); scene notes absent (gap 7).
+
+**Proposed change.** Spend-menu affordance beside pools;
+notes primary surface.
+
+**Priority: Medium.**
+
+## What episode 5 does not evidence
+
+Conflict, zones, initiative, defeat tracks, extended tests,
+delve generation, macro travel, advancement, and
+Battle/Communicate rolls remain unexercised — fifth episode.
+The observed game is social information-gathering with pool
+accounting; the machinery built for set-pieces remains
+unvalidated by play and justified, if at all, by the
+activities complexity currently deletes.

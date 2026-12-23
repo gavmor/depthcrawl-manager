@@ -1,9 +1,9 @@
-# Actual-Play Acceptance Suites — Apostates of Dune ep1+ep2+ep3+ep4
+# Actual-Play Acceptance Suites — Apostates of Dune ep1+ep2+ep3+ep4+ep5
 
 Each mechanical moment from `docs/actual-play-gaps.md` is translated
 into a scenario in `src/depthcrawl/scenarios.jank` (single-sourced
 catalog, run by tests and CLI checks via the generic
-`kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/ep1-*` / `ap/ep2-*` / `ap/ep3-*` / `ap/ep4-*`.
+`kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/ep1-*` / `ap/ep2-*` / `ap/ep3-*` / `ap/ep4-*` / `ap/ep5-*`.
 Dice are explicit; where the transcript does not state a die value,
 dice are reconstructed to reproduce the narrated outcome
 (successes / complications / pool movement), not claimed as the
@@ -71,6 +71,22 @@ the cast's actual sheets.
 | Contested Understand, NPC 3 vs PC 2 (1:49:03) | `ap/ep4-contested-understand-npc-wins` | Partial: NPC successes faked as Difficulty; **gap**: no opposed test |
 | Self-roll natural 20, last Threat buys complication (1:53) | `ap/ep4-self-roll-complication-threat-activation` | Partial: complication counted; **gap**: no Threat activation/bank |
 | Mechanic-free stretches (0:52–1:30, 1:55–end) | — | Gap 7/16 stands |
+
+## Episode 5 (DUNE05)
+
+| Moment (episode time) | Scenario | Representable? |
+|---|---|---|
+| Understand+Duty read, 1 success (0:17:57) | `ap/ep5-understand-duty-read-bodyguard` | Yes; difficulty unstated at table |
+| Contested read, Threat extra die, assist, 2 vs 1 earns 2 Momentum (0:22:21) | `ap/ep5-contested-read-threat-assist` | Partial: margin faked as Diff 0; **gap**: no opposed command |
+| Hidden stiletto asset granted (0:35:49) | `ap/ep5-asset-granted-hidden-stiletto` | Partial: add yes; no provenance |
+| Natural 1 + 20, complication manifests (0:45:43) | `ap/ep5-natural-one-twenty-complication` | Partial: counted; **gap**: no activation/bank |
+| Determination awarded as bennie (0:54:45) | `ap/ep5-determination-bennie-award-gap` | **Gap**: no award command/reason |
+| Diff 2, statement auto-1, 4 successes, +2 Momentum (1:02:33) | `ap/ep5-statement-auto-one-difficulty-two` | Yes; intel payoff unformalized |
+| Group sneak vs observation, complication bought after reminder (1:21:52) | `ap/ep5-group-sneak-complication-threat-buy` | Partial: sequential; **gap**: no group/opposed, no prompt |
+| Understand+Truth lecture, 1 success (1:55:06) | — | Determination spend unconfirmed in transcript |
+| Two Diff 2 Understand pitch rolls, foci ruled out (2:12:53) | `ap/ep5-pitch-two-understand-difficulty-two` | Yes |
+| Damper asset declined as conspicuous (2:16:28) | — | **Gap**: no conspicuousness state |
+| Mechanic-free stretches (1:24–1:55, 2:17–end) | — | Gap 7/36 stands |
 
 ## Coverage expectation
 
