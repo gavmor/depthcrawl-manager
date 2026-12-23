@@ -1856,6 +1856,125 @@
                            (seq (get-in sheet [:creation
                                                :missing-items])))))}
 
+   ;; ---- Actual play Inherit the Sand ep9 (Escape from Dune) ----
+   {:name "ap/its-ep9-maker-hooks-asset-grant"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :char/add-asset
+            :asset {:label "Maker hooks" :tangible? true}}]
+    ;; narrated (0:22:53): GM grants whole party maker-hooks
+    ;; asset for worm-riding. Partial: grant to active only,
+    ;; no party-wide asset / provenance (gap 51)
+    :expect (fn [p] (= "Maker hooks"
+                       (:label (last (get-in p [:characters
+                                                :cassandra
+                                                :assets])))))}
+   {:name "ap/its-ep9-worm-leap-three-momentum-two-dice"
+    :context :character
+    :init (fn [_] (ap-party {:pools {:momentum 4 :threat 0}}))
+    :cmds [{:type :pool/buy-bonus-die :payment :momentum}
+           {:type :pool/buy-bonus-die :payment :momentum}
+           {:type :char/skill-test :skill :move :drive :duty
+            :difficulty 2 :dice [3 8 11 18]}]
+    ;; narrated (0:33:28): leap onto sandworm Diff 2 (was 3,
+    ;; fear controlled), spend 3 Momentum for 2 extra dice,
+    ;; 4d20, 4 successes, +2 Momentum back. Escalating
+    ;; bonus-die price 1+2 representable
+    :expect (fn [p] (and (= 4 (:successes (:last-skill-test p)))
+                         (= 3 (get-in p [:pools :momentum]))))}
+   {:name "ap/its-ep9-threat-for-extra-dice"
+    :context :character
+    :init (fn [_] (ap-party {:pools {:momentum 1 :threat 0}}))
+    :cmds [{:type :pool/adjust :pool :threat :delta 2}
+           {:type :char/skill-test :skill :move :drive :duty
+            :difficulty 2 :dice [2 5 9 14]}]
+    ;; narrated (0:38:35): player gives GM 2 Threat rather
+    ;; than spend last Momentum, to buy extra dice for worm
+    ;; mount; 6 successes narrated, fixture 4. GAP: threat-
+    ;; for-dice is manual adjust, no priced command (gap 53)
+    :expect (fn [p] (and (:passed? (:last-skill-test p))
+                         (= 2 (get-in p [:pools :threat]))
+                         (= 1 (get-in p [:pools :momentum]))))}
+   {:name "ap/its-ep9-threat-four-narrative-purchase-gap"
+    :context :character
+    :init (fn [_] (ap-party {:pools {:momentum 4 :threat 11}}))
+    :cmds [{:type :pool/adjust :pool :threat :delta -4}]
+    ;; narrated (0:46:19): GM spends 4 Threat from giant pile
+    ;; to fill sky with Atreides ornithopters. GAP: narrative
+    ;; purchase unrecorded (gap 44 reconfirmed, priced)
+    :expect (fn [p] (and (= 7 (get-in p [:pools :threat]))
+                         (nil? (:banked-items p))
+                         (nil? (:pool-ledger p))))}
+   {:name "ap/its-ep9-determination-two-auto-successes-gap"
+    :context :character
+    :init (fn [_] (ap-party {:pools {:momentum 4 :threat 7}}))
+    :cmds [{:type :pool/buy-bonus-die :payment :momentum}
+           {:type :pool/buy-bonus-die :payment :momentum}
+           {:type :char/skill-test :skill :move :drive :duty
+            :difficulty 3 :dice [4 18 19 20]}]
+    ;; narrated (0:49:41): cargo-bag entry Diff 3, spend 3
+    ;; Momentum 2 dice, 1 success, Determination adds TWO
+    ;; automatic successes (total 4 with later die). App
+    ;; determination is auto-1 die only. GAP gap 54
+    :expect (fn [p] (and (= 1 (:successes (:last-skill-test p)))
+                         (not (:passed? (:last-skill-test p)))))}
+   {:name "ap/its-ep9-create-asset-weapons-online"
+    :context :character
+    :init (fn [_] (assoc (ap-party {:pools {:momentum 1 :threat 0}})
+                         :active-id :helenus))
+    :cmds [{:type :pool/buy-bonus-die :payment :momentum}
+           {:type :char/skill-test :skill :battle :drive :power
+            :difficulty 2 :focus? true :dice [6 7 18]}
+           {:type :char/add-asset
+            :asset {:label "Weapons system online"
+                    :tangible? true}}]
+    ;; narrated (1:08:53): creating asset requires Diff 2
+    ;; roll; Battle+Power, focus, both dice under Battle 8,
+    ;; asset created to fight back. Partial: creation roll
+    ;; and asset unlinked, no temporary-asset lifecycle
+    :expect (fn [p] (and (:passed? (:last-skill-test p))
+                         (= "Weapons system online"
+                            (:label (last (get-in p [:characters
+                                                     :helenus
+                                                     :assets]))))))}
+   {:name "ap/its-ep9-complication-opposite-trait-gap"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :char/skill-test :skill :battle :drive :power
+            :difficulty 2 :dice [5 20]}]
+    ;; narrated (1:13:41): clear-takeoff trait roll succeeds
+    ;; with natural 20; complication = opposite trait Rough
+    ;; Takeoff, takeoff Difficulty rises to 3. GAP: no trait
+    ;; state, complication unrecorded (gap 55)
+    :expect (fn [p] (and (:passed? (:last-skill-test p))
+                         (= 1 (:complications (:last-skill-test p)))
+                         (nil? (:traits p))
+                         (nil? (:banked-items p))))}
+   {:name "ap/its-ep9-scene-momentum-decay-gap"
+    :context :character
+    :init (fn [_] (ap-party {:pools {:momentum 2 :threat 8}}))
+    :cmds [{:type :pool/adjust :pool :momentum :delta -1}]
+    ;; narrated (1:26:29): new scene, GM takes 1 Momentum
+    ;; (2->1) against his 8 Threat. GAP: scene-boundary
+    ;; decay manual, no ledger/lifecycle (gap 17/53)
+    :expect (fn [p] (and (= 1 (get-in p [:pools :momentum]))
+                         (= 8 (get-in p [:pools :threat]))
+                         (nil? (:pool-ledger p))))}
+   {:name "ap/its-ep9-talent-minus-two-complication"
+    :context :character
+    :init (fn [_] (assoc (ap-party) :active-id :pyrrha))
+    :cmds [{:type :char/skill-test :skill :understand
+            :drive :truth :difficulty 3
+            :modifiers [{:label "Always Watching"
+                         :effect :reduce-diff}
+                        {:label "Always Watching"
+                         :effect :reduce-diff}]
+            :dice [6 20]}]
+    ;; narrated (1:35:51): talent -2 Difficulty (3->1) to
+    ;; notice hidden enemy, 1 success + natural 20
+    ;; complication. Partial: generic modifiers only
+    :expect (fn [p] (and (= 1 (:difficulty (:last-skill-test p)))
+                         (:passed? (:last-skill-test p))
+                         (= 1 (:complications (:last-skill-test p)))))}
+
 ])
 
 (def contexts

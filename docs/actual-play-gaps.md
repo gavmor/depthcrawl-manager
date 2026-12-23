@@ -1268,3 +1268,65 @@ advancement, enemy houses, homeworld generation — by design
 or deferral. What it does evidence, independently of
 Apostates: creation is house-first, trait-stacked,
 talent-effect-driven, and unfinished at session's end.
+
+## Inherit the Sand ep9 (Escape from Dune) — conflict candidate 1
+
+1h49m, Jared Logan GM. House Houdin escapes Atreides forces:
+sandworm riding, ornithopter takeoff, patron reveal. **No
+conflict machinery**: no zones, initiative, defeat tracks,
+resist, or Keep Initiative. Combat-adjacent beats resolve as
+trait/asset creation rolls (weapons online, clear takeoff)
+and pool spends. Scenarios `ap/its-ep9-*`.
+
+## 53. Pool prices are negotiated aloud, every time
+
+**Evidence.** Spend 3 Momentum = 2 dice (0:33:28); give GM
+2 Threat instead of spending last Momentum (0:38:35); GM
+spends 4 Threat to fill sky with ornithopters (0:46:19);
+new scene decay 2→1 Momentum vs 8 Threat (1:26:29);
+verbal pool audit before nearly every roll.
+
+**Current state.** Escalating bonus-die price exists;
+threat-for-dice, narrative purchases, scene decay are
+manual `:pool/adjust` with no record.
+
+**Proposed change.** Pool ledger (gap 9/17) with priced
+commands: threat-for-die, narrative purchase with label,
+scene-boundary decay.
+
+**Priority: High** (third table, same friction).
+
+## 54. Determination adds two automatic successes
+
+**Evidence.** Diff 3 cargo-bag roll, 1 success rolled,
+Determination spent for +2 automatic successes (0:49:41).
+
+**Current state.** App Determination is automatic-1 die
+only; same dice fail Diff 3.
+
+**Proposed change.** Determination effect menu incl.
++2 successes, priced/recorded (gap 42 family).
+
+**Priority: Medium-High.**
+
+## 55. Traits are created, opposed, and priced — no trait state
+
+**Evidence.** Create trait needs 2 successes (0:56:03);
+asset creation Diff 2 (1:08:53); complication creates
+opposite trait Rough Takeoff raising Difficulty to 3
+(1:13:41); advantageous traits lower later Difficulty.
+
+**Current state.** No scene-trait state; modifiers are
+per-roll labels, creation roll unlinked to asset.
+
+**Proposed change.** Scene traits list with polarity,
+created by roll/spend/complication, applied as named
+difficulty provenance.
+
+**Priority: High** — this table's conflict substitute.
+
+## What this episode does not evidence
+
+Conflict/zones/initiative/defeat/extended/advancement.
+Escape set-piece ran entirely on skill tests + traits +
+pools.

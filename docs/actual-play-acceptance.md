@@ -151,6 +151,26 @@ gaps 47–52.
 | Power 8/Justice 7/Truth 6, conflicting statements (1:30–1:35) | `ap/its-ep0-drive-statements-conflicting-loyalties` | Yes; loyalty conflict unrecorded |
 | Ambition deferred, GM secretary, emailed details (2:03–end) | `ap/its-ep0-ambition-deferred-secretary-handoff` | Partial: ambition field yes; no drive link/hand-off (gap 52) |
 
+## Inherit the Sand Episode 9 (Escape from Dune)
+
+Conflict candidate 1: 1h49m escape from Atreides forces.
+**No conflict machinery exercised** — no zones, initiative,
+defeat tracks, resist, Keep Initiative. Set-piece ran on
+skill tests, trait/asset creation, pool spends. Gaps 53–55.
+
+| Moment (episode time) | Scenario | Representable? |
+|---|---|---|
+| Maker hooks asset granted party-wide (0:22:53) | `ap/its-ep9-maker-hooks-asset-grant` | Partial: active only |
+| Worm leap Diff 2, 3 Momentum = 2 dice, 4 successes (0:33:28) | `ap/its-ep9-worm-leap-three-momentum-two-dice` | Yes |
+| 2 Threat given instead of Momentum for dice (0:38:35) | `ap/its-ep9-threat-for-extra-dice` | Partial: manual adjust (gap 53) |
+| GM spends 4 Threat, sky fills with ornithopters (0:46:19) | `ap/its-ep9-threat-four-narrative-purchase-gap` | **Gap**: unrecorded |
+| Determination +2 automatic successes, Diff 3 (0:49:41) | `ap/its-ep9-determination-two-auto-successes-gap` | **Gap**: auto-1 only (gap 54) |
+| Create asset Diff 2, weapons online (1:08:53) | `ap/its-ep9-create-asset-weapons-online` | Partial: roll/asset unlinked |
+| Complication = opposite trait Rough Takeoff (1:13:41) | `ap/its-ep9-complication-opposite-trait-gap` | **Gap**: no trait state (gap 55) |
+| New scene Momentum decay 2→1, Threat 8 (1:26:29) | `ap/its-ep9-scene-momentum-decay-gap` | Partial: manual (gap 53) |
+| Talent −2 Difficulty, success + complication (1:35:51) | `ap/its-ep9-talent-minus-two-complication` | Partial: generic modifiers |
+
+
 ## Coverage expectation
 
 As more episodes are transcribed, each adds `ap/epN-*` / `ap/its-epN-*` scenarios;
