@@ -1083,3 +1083,188 @@ activities complexity deletes — and let the acceptance
 suite keep stating the ceiling plainly.
 
 **Priority: —.** A coverage fact, not a defect.
+
+# Inherit the Sand Episode 0 (Begin the Houdin, 2h07m)
+
+Second series, second session zero: Glass Cannon, two GMs
+splitting the series, house creation then characters.
+Downloaded from the show's public Acast feed, transcribed
+locally (faster-whisper base.en, 15-minute chunks); transcript
+kept local, not redistributed. No skill tests are rolled;
+mechanics are taught prospectively. Acceptance scenarios:
+`ap/its-ep0-*`. Gaps continue at 47; where this episode
+reconfirms an Apostates gap, that is stated rather than
+renumbered away.
+
+## 47. House creation, second table: domains are granular, traits named, half deferred
+
+**Evidence.** GM fixes House Minor (0:16:30): one primary +
+one secondary domain. Domains are chosen broad-then-granular
+— artistic/machinery → set design (primary), espionage →
+information and secrets (secondary, 0:17:40–0:31:30) — and
+the secondary is explicitly the contested one that guarantees
+enemies. House traits Meticulous (domain) + Elusive
+(reputation), each usable to lower Difficulty (0:24:14,
+0:36–0:40:50). Name House Houdin and banner (stylized
+H/butterfly) chosen late (0:41–0:43:30); homeworld skipped
+("don't stress too much… you won't be there"), motto,
+ruler/consort/heir left to develop during character creation.
+No enemy-house generation at all — contrast Apostates ep0.
+
+**Current state.** Gap 37 stands unchanged: no house entity,
+domains, traits, banner, or homeworld in party/campaign
+state. This table also shows the deferred half is normal:
+a house record must tolerate named-but-unfinished fields.
+
+**Proposed change.** As gap 37, with domain recorded as
+broad field + granular specialty, and every house field
+independently deferrable (homeworld/banner/motto/heir as
+owed items, gap 52).
+
+**Priority: High** (gap 37 reconfirmed by an independent
+table; house-first is the game's shape, not one GM's habit).
+
+## 48. Archetype/faction content, with mandatory-talent choice lists
+
+**Evidence.** Four archetypes by name with primary/secondary
+skills: Commander Communicate/Battle, Warrior Battle/
+Discipline, Spy Understand/Move, Envoy Communicate/Move
+(1:02–1:15); archetype categories (Warmaster/Socialite/
+Disciple/Adept/Academic), recommended-not-mandatory faction
+archetypes, faction optional. Mandatory talents: Bene
+Gesserit Prana-Bindu Conditioning fixed; Fremen mandatory
+*chosen from a list of six* (Dedication, Driven, Master at
+Arms, Rapid Recovery, Resilience, Subtle Step, The Reason I
+Fight — table reads seven names, 1:00–1:38); Tleilaxu has no
+player talent at all, so the GM grants the NPC talent Face
+Dance by fiat (0:52–0:54, 1:38). Skill spend legality checked
+against the book when Understand overtakes primary
+Communicate (1:15:20) — legal.
+
+**Current state.** Gap 38 stands: 20 numbered placeholder
+archetypes (Commander/Envoy pairings absent), 5 placeholder
+factions, mandatory talent fixed per faction, no choice list,
+no GM-granted/custom talent path. Skill baseline rule does
+permit primary-overtaken spends, as narrated.
+
+**Proposed change.** Real archetype/faction tables; faction
+mandatory as fixed-or-choice-list; a GM-grant talent action
+for NPC/custom talents, recorded as granted (provenance,
+gap 51).
+
+**Priority: High** (gap 38 reconfirmed; the choice-list and
+GM-grant are new shape, not just missing rows).
+
+## 49. Talent effects are the creation payload, and none are representable
+
+**Evidence.** Talents are chosen by their effects, read aloud
+(1:33–1:45): Voice (add 1–3 Threat, that many automatic
+Communicate successes), Always Watching (−2 Difficulty to
+detect danger, possibly to 0, where successes still build
+Momentum), Mind Palace (Difficulty 0 Understand recall,
+Momentum buys facts), Binding Promise (spend Momentum;
+NPC must spend Threat to break it), Mask of Power
+(once/scene create blackmail asset; exposure complication
+if defeated), Master at Arms (spend Momentum to raise asset
+Quality at conflict start), Hidden Motives (opponent fails
+Understand/Communicate against you → create mistaken-belief
+trait), Advisor (ally rerolls a die), To Fight Someone Is
+to Know Them (+2 Momentum on conflict win, spendable on
+information/trait), Prana-Bindu (reroll Discipline/Move
+body tests).
+
+**Current state.** Dataset has 12 talents, most narrated ones
+absent (scenarios assert rejection); no talent has an effect
+in resolution — automatic successes (gap 42), difficulty
+reduction (only as generic modifiers), rerolls, trait/asset
+creation, and once-per-scene limits are all unmodelled.
+
+**Proposed change.** Talent definitions carry an effect
+descriptor (auto-successes-for-Threat, difficulty delta with
+scope, reroll grant, create trait/asset, pool grant on
+trigger) executed by the roller/conflict step, with
+once-per-scene state in the banked-items list (gap 11).
+
+**Priority: High.** Creation's third slot is currently a
+label; at this table it was the most mechanical choice made.
+
+## 50. Trait stack: house, archetype, faction, reputation — as enablers
+
+**Evidence.** Traits taught as possibility gates plus
+Difficulty shifters (1:08:40: "allows something to be
+possible or impossible… aid or take away from your roll"),
+then stacked per character: archetype trait (Commander/
+Swordmaster/Spy/Envoy of House Houdin), faction trait (Bene
+Gesserit/Fremen/Mentat/Face Dancer), one reputation trait
+(Master of Innuendo, Obsequious, Underhanded, Passionate,
+1:57–2:03), on top of the two house traits (gap 47).
+
+**Current state.** Character stack shape exists — role trait
++ faction bonus trait + reputation trait + declared traits,
+derived in `effective-traits` — but role/faction labels are
+placeholders, house traits absent, and trait application in
+a test is only the generic `:enable`/`:reduce-diff` modifier
+with a free-text label, unlinked to the trait that justified
+it.
+
+**Proposed change.** Real trait labels from archetype/faction
+tables; roller trait picker listing house + character traits,
+applying enable/reduce/increase with the trait named in the
+test record (difficulty provenance, gap 30).
+
+**Priority: Medium-High.**
+
+## 51. Assets: people, quality, and provenance
+
+**Evidence.** Three starting assets, any mix (1:45–1:57):
+equipment (gom jabbar, crysknife, personal shield, Ixian
+damper, ornithopter, coded dots), people (hostage/lover from
+a rival house, political spy, courtesan), intangibles
+(blackmail, old friendship, favors). Assets lower Difficulty
+and make actions possible; start Quality 0, Momentum boosts
+Quality; some are faction-gated in fiction (only a Fremen
+crysknife/stillsuit, and the stillsuit's Fremen make beats
+copies mechanically).
+
+**Current state.** Asset is label + tangible flag; no kind
+(equipment/person/intangible), no Quality at creation, no
+provenance or gating. Conflict assets have Quality, creation
+assets do not connect to it.
+
+**Proposed change.** Asset kind + Quality + provenance
+(faction/archetype/granted/created) on the creation record,
+carried into conflict seeding.
+
+**Priority: Medium.**
+
+## 52. Creation as performance and hand-off: secretary GM, owed items, two GMs
+
+**Evidence.** Lists (focuses, talents, assets, drive
+statements) sent to players beforehand; choices deferred
+between sessions ("if you hate how it works… change it
+later", talents/assets/ambition finished later, ambition may
+wait until ep1/ep4, 1:33, 2:03–end); personal details emailed
+for character art; GM "played secretary", recorded traits,
+missed statements, asks players to check their own sheets.
+Two GMs split the series front/back half, exquisite-corpse
+style (0:01:48).
+
+**Current state.** Gap 40 stands: checklist shows missing
+slots, no per-player owed-items/hand-off state, no GM-notes
+capture, no co-GM/session-boundary record. Ambition is a
+free-text field unlinked to the highest drive it must come
+from.
+
+**Proposed change.** Owed-items grouped by owner (including
+house fields, gap 47), ambition linked to top drive,
+campaign record carrying GM hand-off notes.
+
+**Priority: Medium** (gap 40 reconfirmed, plus co-GM shape).
+
+## What this episode does not evidence
+
+Skill tests, pools in play, conflict, extended tests,
+advancement, enemy houses, homeworld generation — by design
+or deferral. What it does evidence, independently of
+Apostates: creation is house-first, trait-stacked,
+talent-effect-driven, and unfinished at session's end.

@@ -128,9 +128,32 @@ extended tests, or advancement in the finale either. Last
 | Parallel code rolls, complication bought (1:45:50) | `ap/ep16-parallel-code-rolls-complication` | Partial: sequential; no activation |
 | Evacuation graded Diff 2, dice 1/1/6, 5 successes (1:48:26) | `ap/ep16-evacuation-graded-five` | Yes |
 
+
+## Inherit the Sand Episode 0 (Begin the Houdin)
+
+Glass Cannon session zero, 2h07m: House Minor created first,
+then four characters (Commander/Bene Gesserit, Warrior/
+Fremen, Spy/Tleilaxu face dancer, Envoy/Mentat). No rolls;
+mechanics taught prospectively. Scenarios `ap/its-ep0-*`;
+gaps 47–52.
+
+| Moment (episode time) | Scenario | Representable? |
+|---|---|---|
+| House Minor, set design + secrets, Meticulous/Elusive, Houdin banner; homeworld deferred (0:16–0:43) | `ap/its-ep0-house-minor-set-design-secrets-gap` | **Gap**: no house entity (gap 37/47) |
+| Commander skills to 28, Inspiration + Tactics focuses (1:02–1:22) | `ap/its-ep0-commander-skills-focuses` | Partial: numbers/focus labels yes; no Commander archetype |
+| Envoy Understand 8 overtakes primary Communicate 6, ruled legal (1:10–1:16) | `ap/its-ep0-envoy-understand-overtakes-primary` | Yes |
+| Face Dance (GM-granted NPC talent), Hidden Motives, Always Watching (0:52–1:43) | `ap/its-ep0-spy-face-dancer-gm-talent-gap` | **Gap**: talents absent, rejected (gap 48/49) |
+| Warrior To Fight Someone… + Fremen Master at Arms from choice list (1:33–1:38) | `ap/its-ep0-warrior-fremen-mandatory-choice-gap` | Partial: first talent exists as label; choice-list talent absent |
+| Voice: +Threat for automatic Communicate successes (1:43) | `ap/its-ep0-voice-automatic-successes-gap` | **Gap**: no automatic successes (gap 42/49) |
+| Always Watching −2 Difficulty to 0, successes build Momentum (1:40–1:42) | `ap/its-ep0-always-watching-difficulty-zero` | Partial: two generic −1 modifiers |
+| Three assets incl. hostage (intangible) + coded dots (1:45–1:57) | `ap/its-ep0-assets-hostage-and-coded-dots` | Partial: label + tangible only (gap 51) |
+| Trait stack archetype + faction + reputation (1:57–2:03) | `ap/its-ep0-trait-stack-placeholder-labels` | Partial: shape yes, labels placeholder (gap 50) |
+| Power 8/Justice 7/Truth 6, conflicting statements (1:30–1:35) | `ap/its-ep0-drive-statements-conflicting-loyalties` | Yes; loyalty conflict unrecorded |
+| Ambition deferred, GM secretary, emailed details (2:03–end) | `ap/its-ep0-ambition-deferred-secretary-handoff` | Partial: ambition field yes; no drive link/hand-off (gap 52) |
+
 ## Coverage expectation
 
-As more episodes are transcribed, each adds `ap/epN-*` scenarios;
+As more episodes are transcribed, each adds `ap/epN-*` / `ap/its-epN-*` scenarios;
 mechanics not yet exercised by play (delve generation, macro travel,
 advancement, defeat-track conflict, resist/keep-initiative in anger)
 remain covered only by rules-text scenarios until an episode reaches

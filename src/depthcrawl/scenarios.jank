@@ -1629,6 +1629,234 @@
                            (= 3 (:excess-successes r))
                            (= 4 (get-in p [:pools :momentum])))))}
 
+   ;; ---- Actual play Inherit the Sand ep0 (Begin the Houdin) ----
+   {:name "ap/its-ep0-house-minor-set-design-secrets-gap"
+    :context :character
+    :init (fn [_] (character/new-party))
+    :cmds [{:type :party/new :mode :planned}]
+    ;; narrated (0:16-0:43): GM fixes House Minor (primary +
+    ;; secondary domain); primary artistic/machinery set
+    ;; design, secondary espionage information/secrets;
+    ;; house traits Meticulous + Elusive; name House Houdin,
+    ;; banner stylized H/butterfly; homeworld, motto, ruler/
+    ;; consort/heir deferred. GAP: no house entity at all
+    :expect (fn [p] (and (nil? (:house p))
+                         (nil? (:house-domains p))
+                         (nil? (:house-traits p))
+                         (nil? (:homeworld p))
+                         (nil? (:banner p))))}
+   {:name "ap/its-ep0-commander-skills-focuses"
+    :context :character
+    :init (fn [_] (character/new-party))
+    :cmds [{:type :party/new :mode :planned}
+           {:type :char/set-skill :skill :communicate :rating 8}
+           {:type :char/set-skill :skill :discipline :rating 7}
+           {:type :char/set-skill :skill :battle :rating 5}
+           {:type :char/set-skill :skill :move :rating 4}
+           {:type :char/set-skill :skill :understand :rating 4}
+           {:type :char/add-focus
+            :focus {:skill :communicate :label "Inspiration"}}
+           {:type :char/add-focus
+            :focus {:skill :battle :label "Tactics"}}]
+    ;; narrated (1:02-1:22): Commander (Communicate primary,
+    ;; Battle secondary), +2 Communicate to 8, +3 Discipline
+    ;; to 7; archetype focuses Inspiration (chosen over
+    ;; Leadership) + Tactics. Partial: no Commander archetype
+    ;; in dataset (placeholders), free focuses unnamed on mic
+    :expect (fn [p] (let [ch (get-in p [:characters
+                                        (:active-id p)])]
+                      (and (= 28 (reduce + 0 (vals (:skills ch))))
+                           (= 8 (get-in ch [:skills :communicate]))
+                           (= #{"Inspiration" "Tactics"}
+                              (set (map :label (:focuses ch)))))))}
+   {:name "ap/its-ep0-envoy-understand-overtakes-primary"
+    :context :character
+    :init (fn [_] (character/new-party))
+    :cmds [{:type :party/new :mode :planned}
+           {:type :char/set-skill :skill :understand :rating 8}
+           {:type :char/set-skill :skill :communicate :rating 6}
+           {:type :char/set-skill :skill :move :rating 5}
+           {:type :char/set-skill :skill :discipline :rating 5}
+           {:type :char/set-skill :skill :battle :rating 4}]
+    ;; narrated (1:10-1:16): Envoy/Mentat keeps Move 5, +1
+    ;; Discipline to 5, rest into Understand (8), overtaking
+    ;; primary Communicate 6; GM checks the book, spend is
+    ;; legal ("increase any skills you wish"). App baseline
+    ;; rule (primary >= 6) permits it; no top-skill lock
+    :expect (fn [p] (let [skills (get-in p [:characters
+                                            (:active-id p)
+                                            :skills])]
+                      (and (= 28 (reduce + 0 (vals skills)))
+                           (> (:understand skills)
+                              (:communicate skills)))))}
+   {:name "ap/its-ep0-spy-face-dancer-gm-talent-gap"
+    :context :character
+    :init (fn [_] (character/new-party))
+    :cmds [{:type :party/new :mode :planned}
+           {:cmd {:type :char/add-talent
+                  :talent {:id :face-dance :param nil}}
+            :expect-invalid? true
+            :expect-code :entry-invalid}
+           {:cmd {:type :char/add-talent
+                  :talent {:id :hidden-motives :param nil}}
+            :expect-invalid? true
+            :expect-code :entry-invalid}
+           {:cmd {:type :char/add-talent
+                  :talent {:id :always-watching :param nil}}
+            :expect-invalid? true
+            :expect-code :entry-invalid}]
+    ;; narrated (0:52-1:43): Tleilaxu face dancer built by GM
+    ;; fiat -- Face Dance is an NPC talent, granted as
+    ;; mandatory; Spy talent Hidden Motives; third Always
+    ;; Watching (-2 Difficulty to detect danger). GAP: none
+    ;; of the three exists in the dataset talent list
+    :expect (fn [p] (= 0 (count (get-in p [:characters
+                                           (:active-id p)
+                                           :talents]))))}
+   {:name "ap/its-ep0-warrior-fremen-mandatory-choice-gap"
+    :context :character
+    :init (fn [_] (character/new-party))
+    :cmds [{:type :party/new :mode :planned}
+           {:type :char/add-talent
+            :talent {:id :to-fight-someone-is-to-know-them
+                     :param :battle}}
+           {:cmd {:type :char/add-talent
+                  :talent {:id :master-at-arms :param nil}}
+            :expect-invalid? true
+            :expect-code :entry-invalid}]
+    ;; narrated (1:33-1:38): Warrior/Fremen swordmaster;
+    ;; archetype talent To Fight Someone Is to Know Them
+    ;; (choose skill; win conflict, +2 Momentum for info/
+    ;; trait); Fremen mandatory chosen from a list of six
+    ;; (Master at Arms). GAP: that talent and the faction
+    ;; choice-list are absent; app mandatory is fixed
+    :expect (fn [p] (= 1 (count (get-in p [:characters
+                                           (:active-id p)
+                                           :talents]))))}
+   {:name "ap/its-ep0-voice-automatic-successes-gap"
+    :context :character
+    :init (fn [_] (ap-party {:pools {:momentum 0 :threat 0}}))
+    :cmds [{:type :char/skill-test :skill :communicate
+            :drive :power :difficulty 2 :dice [18 19]}
+           {:type :pool/adjust :pool :threat :delta 2}]
+    ;; narrated (1:43): Bene Gesserit Voice -- add 1-3 Threat,
+    ;; score that many automatic successes on a Communicate
+    ;; test. Same dice fail here; Threat adjust is manual
+    ;; and buys no successes. GAP: gap 42 reconfirmed at
+    ;; creation, priced in Threat
+    :expect (fn [p] (and (= 0 (:successes (:last-skill-test p)))
+                         (not (:passed? (:last-skill-test p)))
+                         (= 2 (get-in p [:pools :threat]))))}
+   {:name "ap/its-ep0-always-watching-difficulty-zero"
+    :context :character
+    :init (fn [_] (assoc (ap-party) :active-id :pyrrha))
+    :cmds [{:type :char/skill-test :skill :understand
+            :drive :truth :difficulty 2
+            :modifiers [{:label "Always Watching"
+                         :effect :reduce-diff}
+                        {:label "Always Watching"
+                         :effect :reduce-diff}]
+            :dice [4 9]}]
+    ;; narrated (1:40-1:42): Always Watching reduces detect-
+    ;; danger Difficulty by 2, possibly to 0; GM notes Diff 0
+    ;; successes still build Momentum. Representable only as
+    ;; two generic -1 modifiers; talent itself absent
+    :expect (fn [p] (and (= 0 (:difficulty (:last-skill-test p)))
+                         (= 2 (:successes (:last-skill-test p)))
+                         (= 2 (get-in p [:pools :momentum]))))}
+   {:name "ap/its-ep0-assets-hostage-and-coded-dots"
+    :context :character
+    :init (fn [_] (character/new-party))
+    :cmds [{:type :party/new :mode :planned}
+           {:type :char/add-asset
+            :asset {:label "Gom Jabbar" :tangible? true}}
+           {:type :char/add-asset
+            :asset {:label "Hostage from a rival house"
+                    :tangible? false}}
+           {:type :char/add-asset
+            :asset {:label "Bene Gesserit coded dots"
+                    :tangible? true}}]
+    ;; narrated (1:45-1:52): three starting assets, any mix;
+    ;; equipment, people (hostage/lover/spy/courtesan),
+    ;; blackmail, favors; assets lower Difficulty, Quality 0
+    ;; start, Momentum boosts Quality. Partial: app records
+    ;; label + tangible only, no kind/quality/provenance
+    :expect (fn [p] (let [assets (get-in p [:characters
+                                            (:active-id p)
+                                            :assets])]
+                      (and (= 3 (count assets))
+                           (= 1 (count (filter
+                                        #(false? (:tangible? %))
+                                        assets))))))}
+   {:name "ap/its-ep0-trait-stack-placeholder-labels"
+    :context :character
+    :init (fn [_] (character/new-party))
+    :cmds [{:type :party/new :mode :planned}
+           {:type :char/select-faction :faction-id :faction-01}
+           {:type :char/apply-archetype
+            :archetype-id :archetype-02}
+           {:type :char/set-field :field :name
+            :value "Delessa Houdin"}
+           {:type :char/set-field :field :reputation-trait
+            :value "Master of innuendo"}]
+    ;; narrated (1:57-2:03): trait stack -- archetype trait
+    ;; (Commander of House Houdin), faction trait (Bene
+    ;; Gesserit), one reputation/personality trait; traits
+    ;; make actions possible/impossible and shift rolls.
+    ;; Partial: stack shape exists (role + faction bonus +
+    ;; reputation), labels are dataset placeholders
+    :expect (fn [p] (let [ch (get-in p [:characters
+                                        (:active-id p)])]
+                      (and (= "Role trait (placeholder)"
+                              (:role-trait ch))
+                           (= :faction-01 (:faction-id ch))
+                           (= "Master of innuendo"
+                              (:reputation-trait ch))
+                           (= 2 (count (:talents ch))))))}
+   {:name "ap/its-ep0-drive-statements-conflicting-loyalties"
+    :context :character
+    :init (fn [_] (character/new-party))
+    :cmds [{:type :party/new :mode :planned}
+           {:type :char/swap-drives :a :duty :b :power}
+           {:type :char/swap-drives :a :faith :b :justice}
+           {:type :char/swap-drives :a :faith :b :truth}
+           {:type :char/set-drive-statement :drive :power
+            :statement "Bene Gesserit will control the Imperium"}
+           {:type :char/set-drive-statement :drive :justice
+            :statement "I must shield those in my care"}
+           {:type :char/set-drive-statement :drive :truth
+            :statement "The purpose of argument is to change the nature of truth"}]
+    ;; narrated (1:30-1:35): Power 8 / Justice 7 / Truth 6,
+    ;; statements deliberately in conflict (faction vs house);
+    ;; GM: at least one statement should pose a problem.
+    ;; App permutation + statements represent it; loyalty
+    ;; conflict itself is unrecorded (gap 39)
+    :expect (fn [p] (let [drives (get-in p [:characters
+                                            (:active-id p)
+                                            :drives])]
+                      (and (= 8 (get-in drives [:power :rating]))
+                           (= 7 (get-in drives [:justice :rating]))
+                           (= 6 (get-in drives [:truth :rating])))))}
+   {:name "ap/its-ep0-ambition-deferred-secretary-handoff"
+    :context :character
+    :init (fn [_] (character/new-party))
+    :cmds [{:type :party/new :mode :planned}
+           {:type :char/set-field :field :ambition
+            :value "Glory through victorious battle"}]
+    ;; narrated (2:03-end): ambition from highest drive, but
+    ;; may wait until ep1/ep4; personal details emailed for
+    ;; character art; GM played secretary, missed statements.
+    ;; GAP: ambition unlinked to drive, no per-player
+    ;; hand-off/owed-items state (gap 40 reconfirmed)
+    :expect (fn [p] (let [ch (get-in p [:characters
+                                        (:active-id p)])
+                          sheet (projections/character-sheet p)]
+                      (and (= "Glory through victorious battle"
+                              (:ambition ch))
+                           (nil? (:ambition-drive ch))
+                           (seq (get-in sheet [:creation
+                                               :missing-items])))))}
+
 ])
 
 (def contexts
