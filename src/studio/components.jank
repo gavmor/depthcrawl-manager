@@ -36,6 +36,7 @@
                           ui.end_tab_item end-tab-item
                           ui.tab_item_button tab-item-button
                           ui.text_strikethrough text-strikethrough
+                          ui.note_nil_label note-nil-label
                           ui.elapsed_seconds elapsed-seconds
                           ui.text_scaled_wrapped text-scaled-wrapped
                           ui.push_color_slot push-color-slot
@@ -106,6 +107,7 @@
 
 ;; ---------- token-named text ----------
 (defn colored! [col s]
+  (when (nil? s) (note-nil-label "text_colored"))
   (text-colored (nth col 0) (nth col 1) (nth col 2) (or s "")))
 (defn ink! [s] (colored! (c :ink) s))
 (defn teal! [s] (colored! (c :teal) s))

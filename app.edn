@@ -1,5 +1,5 @@
 {:app/name "depthcrawl-manager"
- :kit/version "0.3.15"
+ :kit/version "0.3.16"
  :binaries
  [{:name "depthcrawl-gm" :kind :gui :entry studio.core
    :capabilities #{:ui/core}}

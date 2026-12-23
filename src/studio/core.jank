@@ -19,12 +19,24 @@
                           ui.viewport_height viewport-h
                           ui.begin_root begin-root
                           ui.end_root end-root
-                          fs.list_dir list-dir}))
+                          fs.list_dir list-dir
+                          ui.note_nil_label note-nil-label}))
 
-(defn debug? [] (boolean (or (getenv "DEPTHCRAWL_DEBUG")
-                               (getenv "KIT_DEBUG"))))
+(defonce debug-level
+  ;; Cached once: max of DEPTHCRAWL_DEBUG / KIT_DEBUG.
+  ;; 1 = milestones, warnings, projection notices.
+  ;; 2 = per-frame echo.
+  (let [parse (fn [v] (cond (nil? v) 0
+                            (= "2" (cpp/std.string v)) 2
+                            :else 1))]
+    (max (parse (getenv "DEPTHCRAWL_DEBUG"))
+         (parse (getenv "KIT_DEBUG")))))
+(defn debug? [] (>= debug-level 1))
 (defn debug! [& xs]
   (when (debug?) (apply println "[depthcrawl-debug]" xs) (flush)))
+(defn debug2! [& xs]
+  (when (>= debug-level 2)
+    (apply println "[depthcrawl-debug]" xs) (flush)))
 (defn- datasets-dir []
   (if (getenv "DEPTHCRAWL_DATASETS")
     (cpp/std.string (getenv "DEPTHCRAWL_DATASETS")) "datasets"))
@@ -100,6 +112,15 @@
                     (keyword (cpp/std.string
                               (getenv "DEPTHCRAWL_HOUSE"))))
            :seed 42 :seed-text "42" :frames 0})))
+(when (debug?)
+  (add-watch app-state :debug-projections
+             (fn [_ _ old new]
+               (when (not= (:view old) (:view new))
+                 (debug! "projection notice: view" (:view old) "->" (:view new)))
+               (when (and (nil? (:dataset old)) (:dataset new))
+                 (debug! "projection notice: dataset loaded" (:dataset-file new)))
+               (when (and (nil? (:projections old)) (:projections new))
+                 (debug! "projection notice: first projections computed")))))
 (defn- refresh-projections [app]
   (assoc app :projections
          (projections/project-all
@@ -511,6 +532,7 @@
     (when (and (getenv "DEPTHCRAWL_VIEW")
                (empty? (:order (:party @app-state))))
       (emit! {:cmd :char :event {:type :party/randomize-agent}})))
+  (debug2! "frame" (inc (:frames @app-state)) "view" (:view @app-state) "dataset" (boolean (:dataset @app-state)))
   (swap! app-state update :frames inc)
   (when (nil? (:projections @app-state))
     (swap! app-state refresh-projections))
