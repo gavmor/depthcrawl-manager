@@ -62,11 +62,10 @@
           (if ds {:dataset ds :file (first cs)}
               (recur (rest cs))))))))
 (defonce app-state
-  (let [{ds :dataset file :file}
-        (try (initial-dataset)
-             (catch cpp/std.exception _ nil)
-             (catch cpp/jank.runtime.object_ref _ nil))]
-    (debug! "initial dataset" (if ds file "NONE - launchpad will explain"))
+  (let [ds nil file nil]
+    ;; Dataset loads on first frame, NOT top-level: AOT
+    ;; compile-module executes this namespace in the JIT, where
+    ;; fs.list_dir has no symbol (uncatchable panic).
     (atom {:dataset ds :dataset-file (or file "dune.edn") :dataset-files []
            :session (when ds (engine/initial-state ds))
            :pivot-skill :understand
