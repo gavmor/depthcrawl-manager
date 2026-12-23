@@ -1393,3 +1393,53 @@ Session do not restore Determination.
 Advancement, delve/macro travel, house warfare at architect
 scale (kanly resolved as personal skirmishes), extended
 tests. Conflict itself: validated.
+
+---
+
+## Bookkeeping counters — standing scoreboard
+
+Adopted 2026-12-23. Legacy bookkeeping cost is a core concept:
+state and prices living in heads and hash marks instead of in the
+tool. Every newly mined episode is scored on five counters, each
+observable in a transcript with timestamps, so episodes score the
+concept instead of illustrating it:
+
+1. **Verbal audits** — pool/state totals recited aloud to
+   re-establish them.
+2. **Retro-reconstructions** — forgotten gains, unknown counts,
+   numbers re-derived from memory.
+3. **Price/menu recitations** — spend options or prices stated
+   aloud before a decision.
+4. **Rule lookups / teach pauses** — book consulted or rule
+   re-taught mid-resolution.
+5. **Owed items carried** — banked complications, questions,
+   deferred creation slots still open at episode end.
+
+Counting rules: one count per distinct timestamped instance;
+recurring recitation of the same price in one decision counts
+once. Scores below for already-mined episodes are **lower
+bounds (≥)** reconstructed from the timestamped evidence recorded
+in gaps 1–58, not a recount of the transcripts; future episodes
+are scored during extraction. "—" means no instance recorded in
+the evidence, not proven absence.
+
+| Episode | Audits | Retro | Prices | Teach | Owed | Note |
+|---|---:|---:|---:|---:|---:|---|
+| Apostates ep0 (creation) | — | — | ≥1 | ≥3 | ≥3 | House-trait price; talents/assets/ambition deferred off-camera (gaps 37–41) |
+| Apostates ep1 | — | — | — | ≥4 | ≥2 | Pools deferred all episode; two complications banked (gaps 1–8) |
+| Apostates ep2 | ≥1 | ≥1 | ≥2 | ≥3 | ≥1 | Forgotten +2 Momentum; spend menu taught mid-roll; banked question (gaps 9–16) |
+| Apostates ep3 | ≥1 | ≥1 | ≥1 | ≥2 | ≥1 | Pool retro-audited to Momentum 5; crit self-corrected (gaps 17–23) |
+| Apostates ep4 | ≥1 | — | ≥2 | ≥1 | ≥1 | Verbal pool audit; statement mispriced in Momentum (gaps 24–30) |
+| Apostates ep5 | — | — | ≥1 | ≥1 | ≥1 | Complication activation needed chat reminder (gaps 31–36) |
+| Apostates ep16 (finale) | — | — | ≥2 | ≥1 | — | Pool spends as narrative purchases at climax (gaps 42–46) |
+| Inherit the Sand ep0 | — | — | ≥1 | ≥3 | ≥2 | Mandatory-talent choices; ambition/hand-off deferred (gaps 47–52) |
+| Inherit the Sand ep9 | ≥3 | — | ≥3 | ≥1 | ≥1 | Verbal audit before nearly every roll; prices negotiated aloud (gaps 53–55) |
+| Garblag Kanly ep7 (finale) | — | — | ≥2 | ≥1 | ≥1 | Conflict machinery present and working; costs are price divergence, wound state, refresh lifecycle (gaps 56–58) |
+
+Falsification shape: a conflict- or delve-heavy episode with low
+counters weakens the thesis that bookkeeping, not missing
+machinery, is the legacy cost; high counters in an episode whose
+machinery is fully present strengthen it. Kanly ep7 is the first
+such data point. The counters also give the pool-ledger build a
+before/after measure: same counters, app-assisted table, per
+`docs/gm-usability-test.md`.

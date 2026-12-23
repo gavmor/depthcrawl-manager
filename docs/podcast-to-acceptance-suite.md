@@ -102,6 +102,17 @@ current app state verified against code, a proposed change, and a
 priority. Numbering is sequential across episodes; renumber on
 rebase if episodes land out of order.
 
+Score the episode on the five **bookkeeping counters** while
+extracting — verbal audits, retro-reconstructions, price/menu
+recitations, rule lookups/teach pauses, owed items carried at
+episode end — one count per distinct timestamped instance, same
+price recited within one decision counting once. Record the row
+in the scoreboard in
+[actual-play-gaps.md](actual-play-gaps.md#bookkeeping-counters--standing-scoreboard).
+The counters test the legacy-bookkeeping-cost thesis: low counters
+in a machinery-heavy episode weaken it, high counters where the
+machinery is fully present strengthen it.
+
 ## 5. Translate moments into scenarios
 
 Each mechanical moment becomes one scenario in a single-sourced
@@ -188,7 +199,8 @@ ceiling is a finding, not a failure:
 4. Log mechanical moments with timestamps, including no-rolls
    and mechanic-free stretches.
 5. Write numbered gaps: evidence, current state, proposal,
-   priority.
+   priority. Score the five bookkeeping counters; add the
+   episode's row to the gaps-doc scoreboard.
 6. One scenario per moment; explicit dice, reconstructed dice
    labelled; fixtures, not cast sheets.
 7. Gaps as assertions of current behavior; mapping table per
