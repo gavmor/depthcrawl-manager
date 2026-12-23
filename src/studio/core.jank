@@ -42,12 +42,12 @@
                            (not= "campaign.edn" %)
                            (not= "party.edn" %))
                      (split-lines names))))))
-(defn- dedupe [xs]
+(defn- dedupe-names [xs]
   (reduce (fn [acc x] (if (some #(= x %) acc) acc (conj acc x))) [] xs))
 (defn- scan-datasets []
   ;; Release layout ships dune.edn BESIDE the binary; repo layout
   ;; has datasets/dune.edn. Scan both, datasets/ first.
-  (let [found (vec (dedupe (concat (edn-names (datasets-dir))
+  (let [found (vec (dedupe-names (concat (edn-names (datasets-dir))
                                      (edn-names "."))))]
     (debug! "dataset scan" (datasets-dir) "and . ->" found)
     found))
@@ -55,7 +55,7 @@
   (let [in-dir (str (datasets-dir) "/" file)]
     (if (loader/try-load-dataset in-dir) in-dir file)))
 (defn- initial-dataset []
-  (let [candidates (dedupe (concat ["dune.edn"] (scan-datasets)))]
+  (let [candidates (dedupe-names (concat ["dune.edn"] (scan-datasets)))]
     (loop [cs candidates]
       (when (seq cs)
         (let [path (dataset-path (first cs))
