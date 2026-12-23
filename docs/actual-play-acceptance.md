@@ -1,9 +1,9 @@
-# Actual-Play Acceptance Suites — Apostates of Dune ep1+ep2
+# Actual-Play Acceptance Suites — Apostates of Dune ep1+ep2+ep4
 
 Each mechanical moment from `docs/actual-play-gaps.md` is translated
 into a scenario in `src/depthcrawl/scenarios.jank` (single-sourced
 catalog, run by tests and CLI checks via the generic
-`kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/ep1-*` / `ap/ep2-*`.
+`kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/ep1-*` / `ap/ep2-*` / `ap/ep4-*`.
 Dice are explicit; where the transcript does not state a die value,
 dice are reconstructed to reproduce the narrated outcome
 (successes / complications / pool movement), not claimed as the
@@ -41,6 +41,22 @@ the cast's actual sheets.
 | Determination taught/looked up (0:27:38) | covered by ep1 determination scenario | Count is state; teach copy is UI gap |
 | Forgotten +2 Momentum (2:18:18) | — | **Gap**: no pool ledger / auto-proposed gains |
 | Difficulty negotiated / talent lowers to 0 (2:02) | modifier path in threat scenario | Partial: no difficulty provenance ledger |
+
+
+## Episode 4 (DUNE04)
+
+| Moment (episode time) | Scenario | Representable? |
+|---|---|---|
+| Explosion read, assist focus crit, Threat 8 start (0:13–0:15) | `ap/ep4-explosion-assist-focus` | Yes; Threat spend/focus reduction as modifiers |
+| Plan roll, statement priced in Momentum by mistake (0:21–0:26) | `ap/ep4-plan-statement-momentum-confusion` | Partial: outcome yes; no statement toggle/cost label |
+| Group Move, per-character Difficulty, Pyrrha lost (0:38–0:43) | `ap/ep4-group-move-per-character-difficulty` | Partial: sequential tests; **gap**: no group-test command |
+| Discipline+Composure, one success (0:47:20) | `ap/ep4-discipline-composure-one-success` | Yes |
+| Momentum awarded for roleplay (0:19:52, 1:18:39) | `ap/ep4-momentum-roleplay-award` | Partial: manual adjust; no award reason |
+| Bolster talent reroll, 2 Momentum (1:30–1:33) | `ap/ep4-bolster-talent-reroll` | Partial: manual spend + fresh test; **gap**: no talent/reroll command, failed roll overwritten |
+| Communicate contact, pool audit aloud (1:35–1:37) | `ap/ep4-communicate-contact-momentum-back` | Yes; ledger gap noted |
+| Contested Understand, NPC 3 vs PC 2 (1:49:03) | `ap/ep4-contested-understand-npc-wins` | Partial: NPC successes faked as Difficulty; **gap**: no opposed test |
+| Self-roll natural 20, last Threat buys complication (1:53) | `ap/ep4-self-roll-complication-threat-activation` | Partial: complication counted; **gap**: no Threat activation/bank |
+| Mechanic-free stretches (0:52–1:30, 1:55–end) | — | Gap 7/16 stands |
 
 ## Coverage expectation
 

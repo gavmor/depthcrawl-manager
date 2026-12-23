@@ -456,3 +456,141 @@ conflict (the duel is a single contested roll plus asset-zone
 teaching, resolved narratively) remain unexercised. The
 extended test, not conflict, is this system's observed
 set-piece engine.
+
+---
+
+# Episode 4 (DUNE04, 2h16m)
+
+Mechanics cluster early (0:13–0:47), one Communicate set-piece
+(1:30–1:37), contested + self-roll (1:49–1:54); roughly
+0:52–1:30 and 1:55–end are mechanic-free. No conflict, zones,
+extended test, delve, or advancement. Acceptance scenarios:
+`ap/ep4-*` in `src/depthcrawl/scenarios.jank`; table in
+`docs/actual-play-acceptance.md`.
+
+## 17. Complications must be bought with Threat to manifest
+
+**Evidence.** Self-roll Discipline+Duty, natural 20 (1:53:14–
+1:53:28); GM spends his *last* Threat to "buy that complication"
+(1:53:36) and admits forgetting the rule last time a 20 was
+rolled: Threat must be spent to engage/manifest a complication
+(1:53:43–1:53:53). Earlier banked complications (ep1/ep2) are
+the same object from the other side.
+
+**Current state.** Complications are counted automatically in
+`:last-skill-test`; no pending/banked/activated state, no Threat
+activation command (scenario asserts `(:banked-items p)` nil).
+
+**Proposed change.** Banked-items list (gap 11) with complication
+entries in *pending* state; GM activates by spending Threat,
+or lets it lapse. Prompt at roll time so the rule is never
+forgotten again.
+
+**Priority: High.** Third episode evidencing the bank; now with
+the activation price attached.
+
+## 18. Talent rerolls (Bolster) have no command
+
+**Evidence.** Failed Communicate test at the press conference
+(1:30:38–1:32:46): ally spends 2 Momentum on Bolster, failed
+pool rerolls, may substitute bolsterer's Discipline 6 for the
+skill (declined, Communicate 8 kept), reroll scores 2 vs Diff 2.
+
+**Current state.** Manual pool adjust + fresh skill test; the
+failed roll is overwritten, no reroll/talent provenance.
+
+**Proposed change.** Talent-aware reroll command: spend, optional
+skill substitution, both rolls retained in the ledger.
+
+**Priority: Medium-High.** First talent with a mechanical trigger
+in anger; talents otherwise read aloud (gap 15).
+
+## 19. Group tests with per-character Difficulty
+
+**Evidence.** Everyone rolls Move to slip through the hotel
+(0:38:22): Diff 2 for all except Pyrrha, Diff 3 via Threat
+spend; cross-skill focus applicability negotiated (danger sense
+on a Move roll, 0:40:43); drive changed after rolling, target
+11 vs 9, GM keeps the rolled-against number (0:41:58–0:42:13);
+Pyrrha separated, surplus Momentum pooled (0:43:26).
+
+**Current state.** Sequential single tests with manual character
+selects; no group roster, per-character Difficulty, or shared
+outcome.
+
+**Proposed change.** Group-test card: roster, per-character
+Difficulty/focus, one pooled Momentum accounting, separation/
+failure consequences recorded per character.
+
+**Priority: Medium-High.** Group rolls recur (ep1 1:49, ep4
+0:38); the negotiation is the friction, not the dice.
+
+## 20. Contested tests outside conflict
+
+**Evidence.** Understand vs NPC (1:49:03): GM spends Threat for
+NPC extra die, player spends Momentum for own extra die, NPC 3
+successes vs PC 2 (Justice) — PC fails to read him.
+
+**Current state.** No opposed-test command; scenario fakes NPC
+successes as Difficulty 3. Conflict attack is the only contest.
+
+**Proposed change.** Opposed test: both pools, both spends,
+margin recorded; reusable for sparring (ep1) and social reads.
+
+**Priority: Medium-High.**
+
+## 21. Pool ledger, again — starting Threat and verbal audits
+
+**Evidence.** GM announces starting Threat 8 (0:13:48), spends it
+down across the episode to "this last threat" (1:53:36); players
+audit Momentum aloud before spending ("do we have two?", 1:37:13).
+Statement activation again mistakenly priced in Momentum instead
+of Determination (0:24:58–0:25:12); determination-vs-focus
+confusion recurs (0:40:12).
+
+**Current state.** Pools are bare numbers; spends are manual
+adjusts with no reason (gap 9).
+
+**Proposed change.** Gap 9 ledger, with session-start Threat
+seeding and spend reasons; statement button labelled with its
+Determination cost (gap 6).
+
+**Priority: High** (gap 9, reconfirmed).
+
+## 22. Momentum awarded for roleplay
+
+**Evidence.** GM awards 1 Momentum for a sibling connection
+moment (0:19:52) and again for Pyrrha choosing to stay in the
+room (1:18:39) — no roll involved either time.
+
+**Current state.** Manual pool adjust, indistinguishable from
+corrections.
+
+**Proposed change.** Award action with reason, in the ledger;
+one tap from the scene card (gap 7).
+
+**Priority: Medium.** Cheap; makes the economy's social half
+visible.
+
+## 23. Difficulty provenance, reconfirmed
+
+**Evidence.** Diff 3 raised to 4 by Threat, lowered back by
+composure focus (0:13:57–0:15:00); Diff 1 raised to 3 by three
+Threat (0:23:35–0:23:44) with stakes stated aloud (success =
+plan works, failure = plan proceeds badly); targeted Diff raise
+for one character (0:38:51).
+
+**Current state.** Modifiers exist (`:increase-diff`/
+`:reduce-diff`) but carry no Threat cost or stakes text.
+
+**Proposed change.** Gap 14 difficulty ledger: base, Threat
+spends attached, stakes line recorded before rolling.
+
+**Priority: Medium-High** (gap 14, reconfirmed).
+
+## What episode 4 does not evidence
+
+Conflict/zones/defeat tracks, extended tests, delve generation,
+macro travel, advancement, and asset use in anger remain
+unexercised. The observed set-pieces are still social: a press
+conference, a contested read, a self-roll against conscience.

@@ -947,6 +947,146 @@
                       (and (some? (:creation sheet))
                            (boolean (seq missing)))))}
 
+   ;; ---- Actual play ep4 (DUNE04) ----
+   {:name "ap/ep4-explosion-assist-focus"
+    :context :character
+    :init (fn [_] (assoc (ap-party {:pools {:momentum 0 :threat 8}})
+                         :active-id :helenus))
+    :cmds [{:type :pool/adjust :pool :threat :delta -1}
+           {:type :char/skill-test :skill :understand :drive :duty
+            :difficulty 3
+            :modifiers [{:label "Threat spend" :effect :increase-diff}
+                        {:label "Composure focus" :effect :reduce-diff}]
+            :dice [1 18]
+            :allies [{:id :pyrrha :die 2 :target 14
+                      :skill-rating 7 :focus? true}]}]
+    ;; narrated: Threat 8 start, Diff 3->4 by Threat, composure
+    ;; focus back down; assist die 2 with deductive focus = 2
+    ;; successes, one extra success overall
+    :expect (fn [p] (let [r (:last-skill-test p)]
+                      (and (= 3 (:difficulty r))
+                           (= 2 (:ally-successes r))
+                           (= 4 (:successes r)) (:passed? r)
+                           (= 7 (get-in p [:pools :threat]))
+                           (= 1 (get-in p [:pools :momentum])))))}
+   {:name "ap/ep4-plan-statement-momentum-confusion"
+    :context :character
+    :init (fn [_] (ap-party {:pools {:momentum 1 :threat 7}}))
+    :cmds [{:type :pool/adjust :pool :threat :delta -3}
+           {:type :pool/buy-bonus-die :payment :momentum}
+           {:type :char/skill-test :skill :understand :drive :truth
+            :difficulty 1 :focus? true :focus-label "Etiquette"
+            :modifiers [{:label "Threat spend" :effect :increase-diff}
+                        {:label "Threat spend" :effect :increase-diff}]
+            :dice [6 5 9]}]
+    ;; narrated: statement activation mistakenly priced in
+    ;; Momentum (it costs Determination); extra die instead;
+    ;; dice 6+5 under Understand 6 with focus, 5 successes vs
+    ;; Diff 3 (Threat raised 1->3), 2 Momentum back
+    :expect (fn [p] (let [r (:last-skill-test p)]
+                      (and (= 3 (:difficulty r))
+                           (= 5 (:successes r)) (:passed? r)
+                           (= 4 (get-in p [:pools :threat]))
+                           (= 2 (get-in p [:pools :momentum]))
+                           (= 1 (get-in p [:characters :cassandra
+                                           :determination])))))}
+   {:name "ap/ep4-group-move-per-character-difficulty"
+    :context :character
+    :init (fn [_] (assoc (ap-party {:pools {:momentum 2 :threat 4}})
+                         :active-id :helenus))
+    :cmds [{:type :pool/adjust :pool :threat :delta -1}
+           {:type :char/skill-test :skill :move :drive :duty
+            :difficulty 2 :focus? true :dice [1 10]}
+           {:type :party/select :id :pyrrha}
+           {:type :char/skill-test :skill :move :drive :truth
+            :difficulty 3 :focus? true :dice [2 18]}
+           {:type :party/select :id :cassandra}
+           {:type :char/skill-test :skill :move :drive :duty
+            :difficulty 2 :dice [4 18]}]
+    ;; narrated: everyone Move Diff 2 except Pyrrha Diff 3 via
+    ;; Threat; cross-skill focus applicability negotiated;
+    ;; Pyrrha separated, surplus Momentum pooled. GAP: no
+    ;; group-test command; sequential selects only
+    :expect (fn [p] (and (= 3 (get-in p [:pools :threat]))
+                         ;; helenus surplus 1 pooled; pyrrha
+                         ;; 2 successes vs Diff 3 fails
+                         (= 3 (get-in p [:pools :momentum]))
+                         (not (:passed? (:last-skill-test p)))))}
+   {:name "ap/ep4-discipline-composure-one-success"
+    :context :character
+    :init (fn [_] (assoc (ap-party) :active-id :helenus))
+    :cmds [{:type :char/skill-test :skill :discipline :drive :duty
+            :difficulty 1 :focus? true :focus-label "Composure"
+            :dice [12 18]}]
+    ;; narrated: terrible roll, one success, "all you needed"
+    :expect (fn [p] (let [r (:last-skill-test p)]
+                      (and (= 1 (:successes r)) (:passed? r))))}
+   {:name "ap/ep4-momentum-roleplay-award"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :pool/adjust :pool :momentum :delta 1}]
+    ;; narrated twice (0:19, 1:18): GM awards Momentum for
+    ;; roleplay moments. GAP: manual adjust, no award reason
+    :expect (fn [p] (= 1 (get-in p [:pools :momentum])))}
+   {:name "ap/ep4-bolster-talent-reroll"
+    :context :character
+    :init (fn [_] (ap-party {:pools {:momentum 4 :threat 3}}))
+    :cmds [{:type :pool/adjust :pool :threat :delta -1}
+           {:type :pool/buy-bonus-die :payment :momentum}
+           {:type :char/skill-test :skill :communicate :drive :truth
+            :difficulty 1
+            :modifiers [{:label "Threat spend" :effect :increase-diff}]
+            :dice [15 16 17]}
+           ;; Bolster talent: ally spends 2 Momentum, failed pool
+           ;; rerolls (may use bolsterer's Discipline instead)
+           {:type :pool/adjust :pool :momentum :delta -2}
+           {:type :char/skill-test :skill :communicate :drive :truth
+            :difficulty 2 :dice [5 9]}]
+    ;; GAP: no talent/reroll command; manual spend + fresh test,
+    ;; failed roll overwritten in :last-skill-test
+    :expect (fn [p] (and (= 1 (get-in p [:pools :momentum]))
+                         (= 2 (:successes (:last-skill-test p)))
+                         (:passed? (:last-skill-test p))))}
+   {:name "ap/ep4-communicate-contact-momentum-back"
+    :context :character
+    :init (fn [_] (assoc (ap-party {:pools {:momentum 2 :threat 2}})
+                         :active-id :helenus))
+    :cmds [{:type :pool/buy-bonus-die :payment :momentum}
+           {:type :char/skill-test :skill :communicate :drive :duty
+            :difficulty 1 :dice [4 12 19]}]
+    ;; narrated: "do we have two?" pool check aloud; spend 1,
+    ;; 2 successes vs Diff 1, point back. GAP: no pool ledger
+    :expect (fn [p] (and (= 2 (get-in p [:pools :momentum]))
+                         (:passed? (:last-skill-test p))))}
+   {:name "ap/ep4-contested-understand-npc-wins"
+    :context :character
+    :init (fn [_] (assoc (ap-party {:pools {:momentum 2 :threat 2}})
+                         :active-id :helenus))
+    :cmds [{:type :pool/adjust :pool :threat :delta -1}
+           {:type :pool/buy-bonus-die :payment :momentum}
+           {:type :char/skill-test :skill :understand :drive :justice
+            :difficulty 3 :dice [1 18 19]}]
+    ;; narrated: NPC extra die via Threat, PC extra die via
+    ;; Momentum, NPC 3 successes vs PC 2. GAP: no opposed-test
+    ;; command outside conflict; NPC successes faked as Diff 3
+    :expect (fn [p] (and (= 2 (:successes (:last-skill-test p)))
+                         (not (:passed? (:last-skill-test p)))
+                         (= 1 (get-in p [:pools :threat]))))}
+   {:name "ap/ep4-self-roll-complication-threat-activation"
+    :context :character
+    :init (fn [_] (assoc (ap-party {:pools {:momentum 1 :threat 1}})
+                         :active-id :helenus))
+    :cmds [{:type :char/skill-test :skill :discipline :drive :duty
+            :difficulty 1 :dice [20 18]}
+           {:type :pool/adjust :pool :threat :delta -1}]
+    ;; narrated: self-roll, natural 20, GM spends last Threat
+    ;; to buy/manifest complication, admits forgetting the
+    ;; Threat-activation rule last time. GAP: app counts
+    ;; complications automatically; no activation/bank state
+    :expect (fn [p] (and (not (:passed? (:last-skill-test p)))
+                         (= 1 (:complications (:last-skill-test p)))
+                         (= 0 (get-in p [:pools :threat]))
+                         (nil? (:banked-items p))))}
+
 ])
 
 (def contexts
