@@ -20,7 +20,7 @@ jobs:
     with:
       artifact-name: depthcrawl-ape
       test-command: |
-        "$JANK_BIN" --module-path src:test run-main depthcrawl.core-test
+        "$JANK_BIN" --module-path src:test:$KIT_DIR/lib run-main depthcrawl.core-test
 
   smoke-linux:
     needs: build

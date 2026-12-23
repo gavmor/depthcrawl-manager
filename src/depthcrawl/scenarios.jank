@@ -1,10 +1,12 @@
 (ns depthcrawl.scenarios
   "ADR-006 single-source scenario catalog: pure data records
    {:name :context :init (fn [dataset] state) :cmds [cmd ...]
-    :expect (fn [state] bool)} executed by one runner over the
-   unified step contract. Both core_test and cli checks invoke
-   run-all, so the suites cannot drift."
-  (:require [depthcrawl.core :as router]
+    :expect (fn [state] bool)} executed by the generic
+   kit.scenarios runner (kit 0.3.14) over the unified step
+   contract. Both core_test and cli checks invoke run-all, so
+   the suites cannot drift."
+  (:require [kit.scenarios :as kit-scenarios]
+            [depthcrawl.core :as router]
             [depthcrawl.engine :as engine]
             [depthcrawl.character :as character]
             [depthcrawl.conflict :as conflict]
@@ -947,44 +949,17 @@
 
 ])
 
-(defn- step-for [context]
-  (case context
-    :depthcrawl router/step
-    :campaign router/campaign-step
-    :character character/step
-    :conflict conflict/step))
+(def contexts
+  "Context keyword -> step fn, for kit.scenarios. Every step
+   follows (step dataset state cmd) -> [:valid state] |
+   [:invalid {:code ...}]."
+  {:depthcrawl router/step
+   :campaign router/campaign-step
+   :character character/step
+   :conflict conflict/step})
 
-(defn run-scenario
-  "Fold cmds through the context step; returns [name pass?].
-   A cmd entry may be {:cmd {...} :expect-invalid? true
-   :expect-code :kw}: the step must return :invalid (with that
-   code when given) and folding continues on the unchanged
-   state. Any other :invalid stops the fold and :expect
-   receives the result (legacy unknown-command scenario)."
-  [dataset {:keys [name context init cmds expect]}]
-  (let [step (step-for context)
-        result (reduce
-                (fn [acc entry]
-                  (let [wrapped? (contains? entry :cmd)
-                        cmd (if wrapped? (:cmd entry) entry)
-                        r (step dataset (:state acc) cmd)]
-                    (cond
-                      (and wrapped? (:expect-invalid? entry))
-                      (assoc acc :ok?
-                             (and (:ok? acc)
-                                  (= :invalid (first r))
-                                  (or (nil? (:expect-code entry))
-                                      (= (:expect-code entry)
-                                         (:code (second r))))))
-                      (= :valid (first r))
-                      (assoc acc :state (second r))
-                      :else
-                      (reduced (assoc acc :result r)))))
-                {:state (init dataset) :ok? true}
-                cmds)]
-    [name (boolean (and (:ok? result)
-                        (expect (or (:result result)
-                                    (:state result)))))]))
+(defn run-scenario [dataset scenario]
+  (kit-scenarios/run-scenario dataset contexts scenario))
 
 (defn run-all [dataset]
-  (mapv #(run-scenario dataset %) catalog))
+  (kit-scenarios/run-all dataset contexts catalog))

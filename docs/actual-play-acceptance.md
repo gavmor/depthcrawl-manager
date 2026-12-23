@@ -2,7 +2,8 @@
 
 Each mechanical moment from `docs/actual-play-gaps.md` is translated
 into a scenario in `src/depthcrawl/scenarios.jank` (single-sourced
-catalog, run by tests and CLI checks), named `ap/ep1-*` / `ap/ep2-*`.
+catalog, run by tests and CLI checks via the generic
+`kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/ep1-*` / `ap/ep2-*`.
 Dice are explicit; where the transcript does not state a die value,
 dice are reconstructed to reproduce the narrated outcome
 (successes / complications / pool movement), not claimed as the
