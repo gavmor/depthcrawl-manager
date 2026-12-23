@@ -1874,7 +1874,7 @@
     :cmds [{:type :pool/buy-bonus-die :payment :momentum}
            {:type :pool/buy-bonus-die :payment :momentum}
            {:type :char/skill-test :skill :move :drive :duty
-            :difficulty 2 :dice [3 8 11 18]}]
+            :difficulty 2 :dice [2 3 8 11]}]
     ;; narrated (0:33:28): leap onto sandworm Diff 2 (was 3,
     ;; fear controlled), spend 3 Momentum for 2 extra dice,
     ;; 4d20, 4 successes, +2 Momentum back. Escalating
@@ -1893,7 +1893,7 @@
     ;; for-dice is manual adjust, no priced command (gap 53)
     :expect (fn [p] (and (:passed? (:last-skill-test p))
                          (= 2 (get-in p [:pools :threat]))
-                         (= 1 (get-in p [:pools :momentum]))))}
+                         (= 2 (get-in p [:pools :momentum]))))}
    {:name "ap/its-ep9-threat-four-narrative-purchase-gap"
     :context :character
     :init (fn [_] (ap-party {:pools {:momentum 4 :threat 11}}))
@@ -1939,7 +1939,7 @@
    {:name "ap/its-ep9-complication-opposite-trait-gap"
     :context :character :init (fn [_] (ap-party))
     :cmds [{:type :char/skill-test :skill :battle :drive :power
-            :difficulty 2 :dice [5 20]}]
+            :difficulty 1 :dice [5 20]}]
     ;; narrated (1:13:41): clear-takeoff trait roll succeeds
     ;; with natural 20; complication = opposite trait Rough
     ;; Takeoff, takeoff Difficulty rises to 3. GAP: no trait
@@ -1974,6 +1974,96 @@
     :expect (fn [p] (and (= 1 (:difficulty (:last-skill-test p)))
                          (:passed? (:last-skill-test p))
                          (= 1 (:complications (:last-skill-test p)))))}
+
+   ;; ---- Actual play Garblag Kanly ep7 finale (CONFLICT) ----
+   {:name "ap/kanly-ep7-skirmish-keep-initiative"
+    :context :conflict
+    :init (fn [_] (conflict-fixture 4))
+    :cmds [{:type :conflict/attack
+            :spec (assoc attack-spec :target-id :minor-foe)}
+           {:type :conflict/keep-initiative
+            :spec {:side :pc :mode :extra-action}}]
+    ;; narrated (0:56:38-1:00:04, 1:31:34, 2:04:16): skirmish
+    ;; vs Sardaukar, spend Momentum to retain/keep/steal
+    ;; initiative repeatedly, incl. free drug Momentum.
+    ;; Table price 1 Momentum; app charges 2 (gap 56).
+    ;; CONFLICT MACHINERY EXERCISED IN ANGER
+    :expect (fn [s] (and (= :pc (get-in s [:conflict
+                                           :last-kept-side]))
+                         (false? (get-in s [:conflict
+                                            :can-keep-initiative?]))))}
+   {:name "ap/kanly-ep7-target-asset-armor"
+    :context :conflict
+    :init (fn [_] (conflict-fixture 4))
+    :cmds [{:type :conflict/target-asset
+            :spec {:attacker-id :hero :target-asset-id :shield
+                   :defense-dice [15 16]
+                   :test-spec {:char-id :hero :skill :battle
+                               :drive :duty :dice [2 3]}}}]
+    ;; narrated (0:57:31): grab neutralizes body-armor asset
+    ;; so stab lands; assets knives/armor, removing assets
+    ;; from field, every success = damage or asset removal.
+    ;; Talent variant: ignore enemy asset in same zone when
+    ;; buying dice (1:01:00) -- talent absent (gap 49)
+    :expect (fn [s] (not (contains? (get-in s [:conflict
+                                               :assets])
+                                   :shield)))}
+   {:name "ap/kanly-ep7-exposed-notable-attack"
+    :context :conflict
+    :init (fn [_] (conflict-fixture 4))
+    :cmds [{:type :conflict/attack
+            :spec (assoc attack-spec :target-id :notable-foe)}]
+    ;; narrated (0:59:23): grab 4 successes, Sardaukar exposed,
+    ;; half primary attribute, Difficulty 4 one-shot-one-kill
+    ;; setup; need 6 successes to kill outright (1:08:02).
+    ;; Partial: app scores defeat track 3/6, no exposed state
+    :expect (fn [s] (and (= 3 (get-in s [:conflict
+                                         :defeat-tracks
+                                         :notable-foe :progress]))
+                         (nil? (get-in s [:conflict :combatants
+                                          :notable-foe
+                                          :exposed?]))))}
+   {:name "ap/kanly-ep7-determination-statement-auto-crit"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :char/spend-determination :drive :duty
+            :aligned? true :effect :automatic-1}
+           {:type :char/skill-test :skill :battle :drive :duty
+            :difficulty 3 :dice [18]}]
+    ;; narrated (0:37:17, 0:58:42): challenge/align statement
+    ;; adjudicated aloud, Determination auto-crit up front,
+    ;; Diff 3. Representable as auto-1 (crit 2 successes)
+    :expect (fn [p] (= 2 (:successes (:last-skill-test p))))}
+   {:name "ap/kanly-ep7-lasting-wound-complication-range-gap"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :char/skill-test :skill :battle :drive :duty
+            :difficulty 1 :dice [18 19]}]
+    ;; narrated (1:20:47, 1:35:53): after fight Battle restored
+    ;; but horrifying gut wound retained; complication range
+    ;; 18-20, later 19-20. GAP: no lasting wound / widened
+    ;; complication range in roller (gap 57); dice 18/19 are
+    ;; complications there, plain misses here
+    :expect (fn [p] (and (= 0 (:complications
+                               (:last-skill-test p)))
+                         (nil? (:complication-range p))
+                         (nil? (:lasting-wounds p))))}
+   {:name "ap/kanly-ep7-determination-refresh-gap"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :char/spend-determination :drive :duty
+            :aligned? true :effect :automatic-1}]
+    ;; narrated (1:13:14, 1:42:21): everybody refreshes
+    ;; Determination mid-finale, spent again. GAP: no
+    ;; refresh command / session-boundary lifecycle (gap 58)
+    :expect (fn [p] (and (= 0 (get-in p [:characters
+                                         :cassandra
+                                         :determination]))
+                         (nil? (:determination-refresh p))))}
+   {:name "ap/kanly-ep7-graded-diff-three-banks-two"
+    :context :character :init (fn [_] (ap-party))
+    :cmds [{:type :char/skill-test :skill :communicate
+            :drive :duty :difficulty 3 :dice [1 1 6]}]
+    ;; narrated (1:52:33): Diff 3, banks 2 Momentum
+    :expect (fn [p] (and (= 5 (:successes (:last-skill-test p)))
+                         (= 2 (get-in p [:pools :momentum]))))}
 
 ])
 

@@ -171,6 +171,26 @@ skill tests, trait/asset creation, pool spends. Gaps 53–55.
 | Talent −2 Difficulty, success + complication (1:35:51) | `ap/its-ep9-talent-minus-two-complication` | Partial: generic modifiers |
 
 
+## Garblag Kanly Episode 7 Finale — CONFLICT EXERCISED
+
+Conflict candidate 2, 2h26m: **first conflict machinery in
+anger in the corpus.** Skirmish vs Sardaukar, zones,
+retain/keep/steal initiative, target-asset armor grab,
+exposed, 6 successes to kill, lasting wound, Determination
+refresh. Gaps 56–58. Mining stops here; Shifting Sands E16
+not needed.
+
+| Moment (episode time) | Scenario | Representable? |
+|---|---|---|
+| Retain initiative for 1 Momentum, repeatedly (0:56:38+) | `ap/kanly-ep7-skirmish-keep-initiative` | Partial: app charges 2 (gap 56) |
+| Grab neutralizes body-armor asset (0:57:31) | `ap/kanly-ep7-target-asset-armor` | Yes; ignore-asset talent absent |
+| Exposed, half attribute, 6 to kill (0:59:23, 1:08:02) | `ap/kanly-ep7-exposed-notable-attack` | Partial: track 3/6, no exposed |
+| Statement align/challenge, Determination auto-crit Diff 3 (0:37:17) | `ap/kanly-ep7-determination-statement-auto-crit` | Yes |
+| Gut wound, complication range 18–20 (1:20:47) | `ap/kanly-ep7-lasting-wound-complication-range-gap` | **Gap** (gap 57) |
+| Determination refresh for everybody (1:13:14) | `ap/kanly-ep7-determination-refresh-gap` | **Gap** (gap 58) |
+| Diff 3 banks 2 Momentum (1:52:33) | `ap/kanly-ep7-graded-diff-three-banks-two` | Yes |
+
+
 ## Coverage expectation
 
 As more episodes are transcribed, each adds `ap/epN-*` / `ap/its-epN-*` scenarios;

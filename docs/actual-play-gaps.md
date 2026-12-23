@@ -1330,3 +1330,66 @@ difficulty provenance.
 Conflict/zones/initiative/defeat/extended/advancement.
 Escape set-piece ran entirely on skill tests + traits +
 pools.
+
+## Garblag Kanly ep7 finale — conflict candidate 2: EXERCISED
+
+2h26m. **Conflict machinery exercised in anger**, first in
+the corpus: skirmish vs Sardaukar (0:56–1:14), second
+skirmish/duel (1:27–2:15). Zones named (asset in same zone,
+1:01:00), retain/keep/steal initiative for Momentum
+repeatedly, target-asset (grab neutralizes body armor),
+exposed state, 6 successes to kill outright, lasting gut
+wound widening complication range, Determination refresh.
+Scenarios `ap/kanly-ep7-*`. Search stops here per plan;
+Shifting Sands E16 not mined.
+
+## 56. Keep Initiative price: table pays 1, app charges 2
+
+**Evidence.** "Spend a point of momentum to retain the
+initiative" (0:56:38), "cost you one to hold the
+initiative" (0:57:02), free drug Momentum spent to steal
+initiative (2:04:16).
+
+**Current state.** App keep-initiative charges 2 Momentum
+(0 after subtly). Either house rule or rules-reading
+divergence; recorded, not silently matched.
+
+**Proposed change.** Price as dataset/config value with
+provenance, default per rules text; scenario flips when
+configured to 1.
+
+**Priority: Medium.**
+
+## 57. Lasting wounds widen complication range
+
+**Evidence.** Battle restored after fight, horrifying gut
+wound retained, complication range 18–20 (1:20:47),
+later 19–20 (1:52:53); GM reminds player mid-roll
+(1:35:53).
+
+**Current state.** Lasting defeat trait exists in conflict;
+roller complication is natural-20 only, no wound state.
+
+**Proposed change.** Lasting wound record with complication
+range applied in roller and displayed before rolling.
+
+**Priority: Medium-High.**
+
+## 58. Determination refresh mid-session
+
+**Evidence.** Everybody refreshes Determination (1:13:14),
+spent again in second fight (1:42:21).
+
+**Current state.** No refresh command; End Scene/New
+Session do not restore Determination.
+
+**Proposed change.** Refresh command + lifecycle policy
+(scene/session/act) in pool ledger (gap 17).
+
+**Priority: Medium.**
+
+## What this episode does not evidence
+
+Advancement, delve/macro travel, house warfare at architect
+scale (kanly resolved as personal skirmishes), extended
+tests. Conflict itself: validated.
