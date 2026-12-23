@@ -65,7 +65,7 @@
       [:invalid {:code :reroll/no-test
                  :msg "No rolled skill test to re-roll."}]
       (or (empty? indices)
-          (not= (count indices) (count (distinct indices)))
+          (not= (count indices) (count (set indices)))
           (not (every? (fn [i] (and (integer? i)
                                     (<= 0 i) (< i (count dice))))
                        indices)))

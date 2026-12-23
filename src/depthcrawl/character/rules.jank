@@ -90,7 +90,7 @@
                        talents)]
     (and (every? #(talent-param-valid? dataset ch %) talents)
          (= (count strict)
-            (count (distinct (map talent-key strict)))))))
+            (count (set (map talent-key strict)))))))
 
 (defn focus-entry-valid? [dataset f]
   (and (contains? (set (skill-ids dataset)) (:skill f))

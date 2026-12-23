@@ -49,7 +49,7 @@
                                     (:domains dataset))
                             ":domains need :id, :label, :band [lo hi]")
                      (check (= (count (:domains dataset))
-                               (count (distinct (map :id (:domains dataset)))))
+                               (count (set (map :id (:domains dataset)))))
                             ":domains ids must be distinct"))
                  errors)
         errors (if (:macro dataset)
@@ -121,7 +121,7 @@
                                       (:talents c))
                               "category talents need :categories")
                        (check (= (count (:archetypes c))
-                                 (count (distinct
+                                 (count (set
                                          (map :id (:archetypes c)))))
                               "archetype ids must be distinct")))
                  errors)

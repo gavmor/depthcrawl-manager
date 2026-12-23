@@ -338,8 +338,14 @@
       :else
       (let [mandatory (get-in (faction-def dataset (:faction-id ch))
                               [:mandatory-talent])
-            talents (vec (distinct (filter some?
-                                           [mandatory (:talent arch)])))]
+            ;; distinct is unimplemented in pinned jank AOT
+            ;; (TODO port flesh); dedupe the 2-vector manually
+            talents (vec (reduce (fn [acc t]
+                                   (if (some #(= t %) acc)
+                                     acc (conj acc t)))
+                                 []
+                                 (filter some?
+                                         [mandatory (:talent arch)])))]
         (finish dataset
                 (assoc ch
                        :archetype-id archetype-id
