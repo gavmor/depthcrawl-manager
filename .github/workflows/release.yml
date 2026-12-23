@@ -52,9 +52,9 @@ jobs:
           for layout in bare beside; do
             d=$(mktemp -d); cp target/depthcrawl-gm.com "$d/"
             [ "$layout" = beside ] && cp datasets/dune.edn "$d/"
-            (cd "$d" && DEPTHCRAWL_DEBUG=1 JANK_GUI_FRAMES=30 timeout 60 xvfb-run -a ./depthcrawl-gm.com) | tee /tmp/fresh-$layout.out
+            (cd "$d" && DEPTHCRAWL_DEBUG=1 JANK_GUI_FRAMES=30 timeout 60 xvfb-run -a ./depthcrawl-gm.com) 2>&1 | tee /tmp/fresh-$layout.out
             grep -qE "gui: [0-9]+ frames" /tmp/fresh-$layout.out
-            grep -q "depthcrawl-debug" /tmp/fresh-$layout.out
+            grep -qE "kit-diag|kit-debug" /tmp/fresh-$layout.out
             ! grep -q "persistent_string" /tmp/fresh-$layout.out
           done
           head -c 6 target/depthcrawl-cli.com | grep -q MZqFpD
