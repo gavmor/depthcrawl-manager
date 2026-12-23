@@ -1603,7 +1603,7 @@
            {:type :party/select :id :cassandra}
            {:type :char/skill-test :skill :understand :drive :truth
             :difficulty 1 :focus? true
-            :focus-label "Hyperawareness" :dice [4 9]}
+            :focus-label "Hyperawareness" :dice [8 9]}
            {:type :pool/adjust :pool :threat :delta -1}]
     ;; narrated (1:45:50): parallel Diff 1 code rolls,
     ;; Communicate / Understand+Duty / Understand+Truth
