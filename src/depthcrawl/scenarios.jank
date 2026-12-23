@@ -1040,7 +1040,7 @@
            ;; rerolls (may use bolsterer's Discipline instead)
            {:type :pool/adjust :pool :momentum :delta -2}
            {:type :char/skill-test :skill :communicate :drive :truth
-            :difficulty 2 :dice [5 9]}]
+            :difficulty 2 :dice [5 9 18]}]
     ;; GAP: no talent/reroll command; manual spend + fresh test,
     ;; failed roll overwritten in :last-skill-test
     :expect (fn [p] (and (= 1 (get-in p [:pools :momentum]))
