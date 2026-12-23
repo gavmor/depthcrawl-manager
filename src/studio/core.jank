@@ -36,7 +36,7 @@
           :else (recur (inc i) start acc))))
 (defn- edn-names [dir]
   (let [names (list-dir dir)]
-    (if (empty? names) []
+    (if (= "" names) [] ;; empty?/seq on "" is TODO: port flesh in pinned jank
         (vec (filter #(and (> (count %) 4)
                            (= ".edn" (subs % (- (count %) 4)))
                            (not= "campaign.edn" %)

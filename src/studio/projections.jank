@@ -390,7 +390,7 @@
       (vec (keep (fn [id]
                    (when (not= id (:active-id party))
                      (let [n (:name (get (:characters party) id))]
-                       {:id id :label (if (empty? n) (name id) n)})))
+                       {:id id :label (if (or (nil? n) (= "" n)) (name id) n)})))
                  (:order party)))
       :auto-ones (or (:auto-ones setup) 0)
       :must-change-drive? (boolean (:must-change-drive? setup))
@@ -585,7 +585,7 @@
   {:roster (mapv (fn [id]
                    (let [c (get (:characters party) id)]
                      {:id id
-                      :label (if (empty? (:name c))
+                      :label (if (or (nil? (:name c)) (= "" (:name c)))
                                "(unnamed)" (:name c))
                       :status (:status c)
                       :active? (= id (:active-id party))}))
@@ -1189,7 +1189,7 @@
             :options (or (:character dataset) {})
             :active-name (let [ch (active-char party)]
                            (when ch
-                             (if (empty? (:name ch))
+                             (if (or (nil? (:name ch)) (= "" (:name ch)))
                                "(unnamed)" (:name ch))))
             :ui ui}
            :setup (setup-pane dataset session party ui)})))
