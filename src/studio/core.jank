@@ -105,10 +105,6 @@
                     (keyword (cpp/std.string
                               (getenv "DEPTHCRAWL_HOUSE"))))
            :seed 42 :seed-text "42" :frames 0})))
-(diag/watch-state! app-state
-                   (fn [app] {:view (:view app)
-                              :dataset (boolean (:dataset app))
-                              :projections (boolean (:projections app))}))
 (defn- refresh-projections [app]
   (assoc app :projections
          (projections/project-all
@@ -489,6 +485,10 @@
     nil))
 
 (defn draw-frame! []
+  (diag/ensure-init! "DEPTHCRAWL_DEBUG" app-state
+                     (fn [app] {:view (:view app)
+                                :dataset (boolean (:dataset app))
+                                :projections (boolean (:projections app))}))
   (when (= 0 (:frames @app-state)) (debug! "draw-frame! first frame, view" (:view @app-state) "dataset" (boolean (:dataset @app-state))))
   ;; ADR-011 thin frame renderer: resolved semantic tokens
   ;; only -- no color math, no raw Push/Pop in this namespace.
