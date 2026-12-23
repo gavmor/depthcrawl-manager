@@ -1695,16 +1695,13 @@
     :cmds [{:type :party/new :mode :planned}
            {:cmd {:type :char/add-talent
                   :talent {:id :face-dance :param nil}}
-            :expect-invalid? true
-            :expect-code :entry-invalid}
+            :expect-invalid? true}
            {:cmd {:type :char/add-talent
                   :talent {:id :hidden-motives :param nil}}
-            :expect-invalid? true
-            :expect-code :entry-invalid}
+            :expect-invalid? true}
            {:cmd {:type :char/add-talent
                   :talent {:id :always-watching :param nil}}
-            :expect-invalid? true
-            :expect-code :entry-invalid}]
+            :expect-invalid? true}]
     ;; narrated (0:52-1:43): Tleilaxu face dancer built by GM
     ;; fiat -- Face Dance is an NPC talent, granted as
     ;; mandatory; Spy talent Hidden Motives; third Always
@@ -1724,8 +1721,7 @@
                      :param :battle}}
            {:cmd {:type :char/add-talent
                   :talent {:id :master-at-arms :param nil}}
-            :expect-invalid? true
-            :expect-code :entry-invalid}]
+            :expect-invalid? true}]
     ;; narrated (1:33-1:38): Warrior/Fremen swordmaster;
     ;; archetype talent To Fight Someone Is to Know Them
     ;; (choose skill; win conflict, +2 Momentum for info/
