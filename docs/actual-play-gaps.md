@@ -844,3 +844,242 @@ The observed game is social information-gathering with pool
 accounting; the machinery built for set-pieces remains
 unvalidated by play and justified, if at all, by the
 activities complexity currently deletes.
+
+# Episode 0 (DUNE00 Character Creation, 2h52m)
+
+Session zero. House creation first (~1h), then archetypes/
+skills/focuses/drives/talents, then relationship cards and
+secret loyalties. No skill tests; the only dice are random
+generation tables. Fourth player absent all session;
+talents, assets, and ambition deferred off-camera; nobody
+finalizes a character on mic. Acceptance scenarios:
+`ap/ep0-*`; table in `docs/actual-play-acceptance.md`.
+
+## 37. House creation is absent entirely
+
+**Evidence.** House type chosen first (Nascent/Minor/Major/
+Great; table picks newly-elevated Major, 0:15–0:25), one
+primary + two secondary domains with a shipbuilding
+must-have imposed by the GM's story hook (0:25–0:40), house
+traits Industrial (domain) + Hospitable (reputation), each
+applicable to a character for 1 Momentum for an extra d20
+for the scene (0:52:30). Homeworld, name, banner, moons
+follow. Enemy houses generated last (gap 41).
+
+**Current state.** No house entity in party or campaign
+state; characters have a reputation trait and faction, but
+nothing records the house they belong to, its domains, or
+its traits. House-trait application is indistinguishable
+from a generic bonus-die purchase.
+
+**Proposed change.** House record in campaign state: type,
+primary/secondary domains, domain + reputation traits,
+homeworld, enemy houses; apply-house-trait action spending
+Momentum with the trait named in the ledger (gap 17).
+
+**Priority: High.** Session zero's first hour, and the
+fiction's central object for sixteen episodes, has nowhere
+to live in the app.
+
+## 38. Archetype/faction/talent content is placeholder
+
+**Evidence.** Warrior (Battle/Discipline), Spy
+(Understand/Move), courtier archetypes discussed by name
+(1:48–2:00); focus count negotiated from the book —
+archetype two, skill-over-6, two more — with visible
+confusion (2:02–2:08); 54 talents, faction mandatory talent
+counts in the three, faction-restricted talents, Bold
+parameterized per skill (2:08–2:13). Drive-statement
+threshold (6+) confused with focus threshold (5+).
+
+**Current state.** Creation mechanics work (skill total 28,
+four focuses, three talents, mandatory talent, duplicate
+id+parameter rejected), but dataset archetypes are 20
+numbered placeholders with wrong secondary skills, factions
+5 placeholders, talents 12 of 54. A Warrior cannot be
+built as narrated.
+
+**Proposed change.** Real archetype/faction/talent tables
+in the dataset (or a dataset-authoring path for them);
+creation checklist stating focus/statement thresholds at
+the slot, not in a book lookup.
+
+**Priority: High.** Creation is the one subsystem session
+zero exercises end to end, and it is running on scaffolding.
+
+## 39. Relationships, loyalties, and house roles absent
+
+**Evidence.** Each character picks family relationship +
+house role (employee vs family, spymaster/warmaster/
+treasurer) + faction (1:04–1:18). Decuma-style relationship
+cards, one interparty + one NPC each, answered aloud
+(2:20–2:38). Secret top-three loyalties — house, faction,
+ideal/person — written for the GM, explicitly expected to
+change over the campaign (2:38–2:45).
+
+**Current state.** No relationship, loyalty, role, or
+family state on characters or party; concept/background
+free text only.
+
+**Proposed change.** Relationship entries (who, card/
+prompt, answer), ranked loyalties with history, house role
+field; GM-only visibility for secret loyalties.
+
+**Priority: Medium-High.** This is the material the
+mechanic-free stretches run on (gap 7); the finale's
+decisions are loyalty decisions.
+
+## 40. Creation does not finish in the session
+
+**Evidence.** Talents/assets/ambition deferred off-camera
+(2:13), drives to be finished later, fourth player absent
+and folded in afterwards, loyalties handed in at the end
+(2:42–end). The table's creation is asynchronous and
+partial by design.
+
+**Current state.** Draft checklist shows missing slots and
+advancement stays locked — the right shape — but there is
+no per-player hand-off state (who owes what), and no
+absent-player slot in the roster flow.
+
+**Proposed change.** Creation checklist grouped by owner
+with deferred items marked; roster slot for an absent
+player's unfinished character (Creation in Play already
+covers the mechanics, gap 8).
+
+**Priority: Medium.**
+
+## 41. Random generation tables: enemy houses and homeworld
+
+**Evidence.** Enemy-house attitude rolled on d20 — dislike/
+rival/loathe/kanly equally likely — roll 6 = Rival, with
+read-aloud consequences (1:24–1:33). Homeworld system
+randomized with d4/d6/d10/d20/d100: moons, 16 celestial
+bodies, habitable planets, day/year length, continents,
+landmass (1:33–1:48). Table explicitly prefers fate over
+choosing: "things we wouldn't have thought of."
+
+**Current state.** Engine tables exist for delves, but no
+house/enemy/world generation tables or recorded results.
+
+**Proposed change.** Dataset-driven generation tables with
+explicit dice, results recorded into the house record
+(gap 37); same table mechanism as delve generation.
+
+**Priority: Medium.** Cheap, and session zero reaches for
+it twice.
+
+## What episode 0 does not evidence
+
+Skill tests, pools in play, conflict, extended tests, and
+advancement — by design. What it does evidence is that
+creation is house-first, social, asynchronous, and
+unfinished at session's end.
+
+# Episode 16 (DUNE16 Finale, 2h22m)
+
+Eight roll events, every one Communicate or Understand;
+Determination spent twice, Momentum and Threat spent
+throughout, complications bought with Threat twice. No
+conflict, zones, initiative, defeat tracks, extended
+tests, Battle/Move/Discipline rolls, or advancement. Last
+~35 minutes are epilogue. Acceptance scenarios:
+`ap/ep16-*`.
+
+## 42. Automatic-success talents have no representation
+
+**Evidence.** Other Memory: "whenever you attempt a test
+to recall past events… you score three automatic
+successes" (0:31:46). Understand 6 + Faith 5, dice 20 + 9,
+Determination rerolls the 20, total 4 successes against
+Difficulty 3, +1 Momentum. Applicability negotiated
+narratively before rolling.
+
+**Current state.** Resolution has auto-ones (Determination)
+but no automatic successes; the same dice fail Difficulty 3
+in the scenario. Talents are creation entries with no
+mechanical triggers (gap 25).
+
+**Proposed change.** Talent-trigger layer in resolution:
+automatic successes with provenance, applicability prompt
+at roll time (gap 21), counted separately from dice
+successes so surplus/Momentum accounting stays honest.
+
+**Priority: High.** A finale-defining talent is currently
+unrepresentable, not merely unprompted.
+
+## 43. Opposed and group-assist margin accounting, finale edition
+
+**Evidence.** Opposed Communicate+Power: NPC 1 success,
+Determination auto-1, 4 successes, +3 Momentum (1:01:40).
+Group opposed Communicate: lead Charm, allies
+Discipline+Composure and Communicate+Charm, Momentum
+spends, Threat extra NPC die, 7 vs 4 (1:17:15). Parallel
+Diff 1 code rolls across three characters (1:45:50).
+
+**Current state.** No opposed/group/parallel command
+(gaps 22/26/27); scenarios fake margins as Difficulty and
+assert ally skill/focus from the caller.
+
+**Proposed change.** Opposed test (both pools, spends,
+margin-to-Momentum) with assist and parallel modes; ally
+rolls drawn from ally sheets, not caller-asserted numbers.
+
+**Priority: High** (gaps 22/26/27 reconfirmed at the
+campaign's climax; this is the observed set-piece form).
+
+## 44. Pool spends as narrative purchases
+
+**Evidence.** GM spends 1 Threat "to create a very big
+problem" — Sardaukar broadcast (1:41:20). Player spends
+Momentum to make the transmission a video message
+(1:44:00). Complications bought with Threat at 0:53:20
+and 1:47:30, promptly this time.
+
+**Current state.** Pool adjusts carry no reason, command,
+or ledger entry (gaps 9/17); complication activation still
+has no state (gap 24).
+
+**Proposed change.** Spend actions with reasons in the
+ledger: create-problem (Threat), narrative purchase
+(Momentum), activate-complication (Threat) — one spend
+menu at the pools (gap 36).
+
+**Priority: Medium-High.** The finale's economy is mostly
+this.
+
+## 45. Graded Difficulty and focus negotiation persist
+
+**Evidence.** Evacuation Communicate+Duty, Charm ruled
+out, Diff 2 graded — more successes, more complete loading
+— dice 1/1/6 for 5 successes (1:48:26). Secret languages
+focus negotiated for a password roll (0:53:20);
+Deductive reasoning ruled out (0:18:58); Difficulty
+unstated or revised aloud twice.
+
+**Current state.** Graded surplus banks as Momentum;
+focus applicability and Difficulty provenance unrecorded
+(gaps 14/30/35).
+
+**Proposed change.** Difficulty ledger with stakes line
+and focus ruling recorded before rolling (gap 30).
+
+**Priority: Medium** (reconfirmed).
+
+## 46. The finale exercises no set-piece machinery
+
+**Evidence.** Sixteen episodes in, the climax is social
+rolls, pool spends, and epilogue. Conflict/zones/defeat/
+initiative/extended tests/advancement remain unexercised
+in every transcribed episode (0, 1–5, 16); the one duel
+(ep2) was a single contested roll.
+
+**Current state.** That machinery is covered only by
+rules-text scenarios.
+
+**Proposed change.** None to the machinery on this
+evidence; keep it, labelled unvalidated, justified by the
+activities complexity deletes — and let the acceptance
+suite keep stating the ceiling plainly.
+
+**Priority: —.** A coverage fact, not a defect.

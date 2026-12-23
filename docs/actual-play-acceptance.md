@@ -1,9 +1,10 @@
-# Actual-Play Acceptance Suites — Apostates of Dune ep1+ep2+ep3+ep4+ep5
+# Actual-Play Acceptance Suites — Apostates of Dune ep0+ep1+ep2+ep3+ep4+ep5+ep16
 
 Each mechanical moment from `docs/actual-play-gaps.md` is translated
 into a scenario in `src/depthcrawl/scenarios.jank` (single-sourced
 catalog, run by tests and CLI checks via the generic
-`kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/ep1-*` / `ap/ep2-*` / `ap/ep3-*` / `ap/ep4-*` / `ap/ep5-*`.
+`kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/ep0-*` / `ap/ep1-*` / `ap/ep2-*` / `ap/ep3-*` /
+`ap/ep4-*` / `ap/ep5-*` / `ap/ep16-*`.
 Dice are explicit; where the transcript does not state a die value,
 dice are reconstructed to reproduce the narrated outcome
 (successes / complications / pool movement), not claimed as the
@@ -87,6 +88,45 @@ the cast's actual sheets.
 | Two Diff 2 Understand pitch rolls, foci ruled out (2:12:53) | `ap/ep5-pitch-two-understand-difficulty-two` | Yes |
 | Damper asset declined as conspicuous (2:16:28) | — | **Gap**: no conspicuousness state |
 | Mechanic-free stretches (1:24–1:55, 2:17–end) | — | Gap 7/36 stands |
+
+## Episode 0 (DUNE00 Character Creation)
+
+Session zero, 2h52m: house creation, then characters, then
+relationship cards and loyalties. No skill tests at all; the
+only dice are random generation tables. Fourth player absent;
+talents/assets/ambition deferred off-camera; nobody finalizes
+on mic.
+
+| Moment (episode time) | Scenario | Representable? |
+|---|---|---|
+| House Major, 1 primary + 2 secondary domains, traits Industrial/Hospitable (0:15–0:52) | `ap/ep0-house-major-domains-traits-gap` | **Gap**: no house entity/domains/traits |
+| Enemy houses, d20 roll 6 = Rival (1:18–1:33) | `ap/ep0-enemy-house-rival-roll-gap` | **Gap**: no enemy-house state/tables |
+| Warrior archetype, four focuses (1:48–1:53) | `ap/ep0-warrior-archetype-focuses` | Partial: placeholder archetype, free focus labels |
+| Spy archetype, +5 points to skill total 28 (1:53–2:00) | `ap/ep0-spy-skill-points-to-28` | Yes, via placeholder archetype |
+| Drive statements for ratings 6–8 (2:00–2:15) | `ap/ep0-drive-statements-top-three` | Yes |
+| Faction mandatory talent counts in three (2:08–2:13) | `ap/ep0-faction-mandatory-talent` | Partial: placeholder factions/talents |
+| Bold parameterized per skill, duplicate rejected (2:08–2:13) | `ap/ep0-bold-talent-parameterized` | Yes |
+| Relationship cards + secret top-three loyalties (2:20–2:42) | `ap/ep0-relationship-cards-loyalties-gap` | **Gap**: no relationship/loyalty state |
+| Talents/assets/ambition deferred off-camera (2:13–end) | `ap/ep0-creation-deferred-off-camera` | Partial: checklist shows missing slots |
+
+## Episode 16 (DUNE16 Finale)
+
+2h22m. Eight roll events, all Communicate/Understand social
+rolls; no conflict, zones, initiative, defeat tracks,
+extended tests, or advancement in the finale either. Last
+~35 minutes are epilogue with no mechanics.
+
+| Moment (episode time) | Scenario | Representable? |
+|---|---|---|
+| Understand+Truth read, 2 successes (0:18:58) | `ap/ep16-understand-truth-two-successes` | Yes; difficulty unstated |
+| Communicate+Charm, Threat Diff 3, exactly 3 (0:28:15) | `ap/ep16-communicate-charm-threat-three` | Partial: modifier + manual adjust |
+| Other Memory 3 automatic successes, Determination reroll (0:31:46) | `ap/ep16-other-memory-auto-successes-gap` | **Gap**: no automatic successes |
+| Password, Secret languages, complication bought (0:53:20) | `ap/ep16-password-secret-languages-complication` | Partial: counted; no activation/bank |
+| Opposed Communicate+Power, Determination auto-1, +3 Momentum (1:01:40) | `ap/ep16-opposed-communicate-power-determination` | Partial: margin faked as Diff 1 |
+| Group assist, 7 vs 4 (1:17:15) | `ap/ep16-group-assist-seven-vs-four` | Partial: no opposed/group command |
+| Threat creates problem, Momentum buys video (1:41–1:44) | `ap/ep16-threat-problem-momentum-video-gap` | **Gap**: narrative purchases unrecorded |
+| Parallel code rolls, complication bought (1:45:50) | `ap/ep16-parallel-code-rolls-complication` | Partial: sequential; no activation |
+| Evacuation graded Diff 2, dice 1/1/6, 5 successes (1:48:26) | `ap/ep16-evacuation-graded-five` | Yes |
 
 ## Coverage expectation
 
