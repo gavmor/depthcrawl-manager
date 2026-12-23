@@ -15,6 +15,10 @@ macro pointcrawl, Abstract Pivot, characters, conflict,
 advancement, CLI, dataset authoring, troubleshooting.
 **[GM usability test](docs/gm-usability-test.md)** — lean
 20-minute silent script, Setup → Delve → Pin → Run Conflict.
+**[Podcast → acceptance suite](docs/podcast-to-acceptance-suite.md)**
+— how actual-play episodes become `ap/*` scenarios and numbered
+gaps ([acceptance](docs/actual-play-acceptance.md),
+[gaps](docs/actual-play-gaps.md)).
 
 ## Architecture
 
