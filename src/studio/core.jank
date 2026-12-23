@@ -35,9 +35,7 @@
           (= \newline (nth s i)) (recur (inc i) (inc i) (conj acc (subs s start i)))
           :else (recur (inc i) start acc))))
 (defn- edn-names [dir]
-  (debug! "edn-names" dir)
   (let [names (list-dir dir)]
-    (debug! "list-dir" dir "->" (pr-str names))
     (if (= "" names) [] ;; empty?/seq on "" is TODO: port flesh in pinned jank
         (vec (filter #(and (> (count %) 4)
                            (= ".edn" (subs % (- (count %) 4)))
@@ -57,7 +55,6 @@
   (let [in-dir (str (datasets-dir) "/" file)]
     (if (loader/try-load-dataset in-dir) in-dir file)))
 (defn- initial-dataset []
-  (debug! "initial-dataset")
   (let [candidates (dedupe-names (concat ["dune.edn"] (scan-datasets)))]
     (loop [cs candidates]
       (when (seq cs)
