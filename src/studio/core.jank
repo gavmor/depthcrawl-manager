@@ -9,7 +9,8 @@
             [depthcrawl.conflict :as conflict]
             [studio.components :as components]
             [studio.panes :as panes]
-            [studio.projections :as projections])
+            [studio.projections :as projections]
+            [kit.diag :as diag])
   (:include "plot_bridge.hpp")
   (:include "fs_bridge.hpp")
   (:include "cstdlib")
@@ -22,21 +23,9 @@
                           fs.list_dir list-dir
                           ui.note_nil_label note-nil-label}))
 
-(defonce debug-level
-  ;; Cached once: max of DEPTHCRAWL_DEBUG / KIT_DEBUG.
-  ;; 1 = milestones, warnings, projection notices.
-  ;; 2 = per-frame echo.
-  (let [parse (fn [v] (cond (nil? v) 0
-                            (= "2" (cpp/std.string v)) 2
-                            :else 1))]
-    (max (parse (getenv "DEPTHCRAWL_DEBUG"))
-         (parse (getenv "KIT_DEBUG")))))
-(defn debug? [] (>= debug-level 1))
-(defn debug! [& xs]
-  (when (debug?) (apply println "[depthcrawl-debug]" xs) (flush)))
-(defn debug2! [& xs]
-  (when (>= debug-level 2)
-    (apply println "[depthcrawl-debug]" xs) (flush)))
+(defn debug? [] (>= (diag/level) 1))
+(defn debug! [& xs] (apply diag/milestone! xs))
+(defn debug2! [& xs] (apply diag/echo! xs))
 (defn- datasets-dir []
   (if (getenv "DEPTHCRAWL_DATASETS")
     (cpp/std.string (getenv "DEPTHCRAWL_DATASETS")) "datasets"))
@@ -73,7 +62,10 @@
           (if ds {:dataset ds :file (first cs)}
               (recur (rest cs))))))))
 (defonce app-state
-  (let [{ds :dataset file :file} (initial-dataset)]
+  (let [{ds :dataset file :file}
+        (try (initial-dataset)
+             (catch cpp/std.exception _ nil)
+             (catch cpp/jank.runtime.object_ref _ nil))]
     (debug! "initial dataset" (if ds file "NONE - launchpad will explain"))
     (atom {:dataset ds :dataset-file (or file "dune.edn") :dataset-files []
            :session (when ds (engine/initial-state ds))
@@ -112,15 +104,10 @@
                     (keyword (cpp/std.string
                               (getenv "DEPTHCRAWL_HOUSE"))))
            :seed 42 :seed-text "42" :frames 0})))
-(when (debug?)
-  (add-watch app-state :debug-projections
-             (fn [_ _ old new]
-               (when (not= (:view old) (:view new))
-                 (debug! "projection notice: view" (:view old) "->" (:view new)))
-               (when (and (nil? (:dataset old)) (:dataset new))
-                 (debug! "projection notice: dataset loaded" (:dataset-file new)))
-               (when (and (nil? (:projections old)) (:projections new))
-                 (debug! "projection notice: first projections computed")))))
+(diag/watch-state! app-state
+                   (fn [app] {:view (:view app)
+                              :dataset (boolean (:dataset app))
+                              :projections (boolean (:projections app))}))
 (defn- refresh-projections [app]
   (assoc app :projections
          (projections/project-all
@@ -517,6 +504,11 @@
                   (nth ac 0) (nth ac 1) (nth ac 2)
                   (nth tx 0) (nth tx 1) (nth tx 2)))
   (when (= 0 (:frames @app-state))
+    (when (nil? (:dataset @app-state))
+      (when-let [found (initial-dataset)]
+        (swap! app-state assoc :dataset (:dataset found)
+               :dataset-file (:file found)
+               :session (engine/initial-state (:dataset found)))))
     (swap! app-state
            (fn [app]
              (refresh-projections
