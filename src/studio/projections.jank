@@ -606,7 +606,9 @@
 ;; ---------- depthcrawl side ----------
 
 (defn- world-label [dataset world]
-  (get-in dataset [:worlds world :label]))
+  (or (get-in dataset [:worlds world :label])
+      (when world (name world)) ""))
+(def default-labels {:world "World" :depth "Depth" :progress "Progress"})
 
 (def houses
   ;; ADR-011: projections emit semantic :tone only -- house
@@ -620,14 +622,14 @@
 (def house-cycle [nil :atreides :harkonnen :corrino])
 
 (defn header-pane [dataset session view & [ui]]
-  (let [labels (:ui/labels dataset)
+  (let [labels (merge default-labels (:ui/labels dataset))
         ;; observation law 3: launchpad (no active campaign)
         ;; projects no live-play tabs/utilities -- no dead ends
         active? (if (contains? ui :campaign-active?)
                   (boolean (:campaign-active? ui))
                   (boolean session))
         target (get-in session [:seeking :target])]
-    {:title (:setting/title dataset)
+    {:title (or (:setting/title dataset) "No dataset loaded")
      :world-label (world-label dataset (:world session))
      :world-label-name (:world labels)
      :depth-label (:depth labels)
@@ -918,7 +920,7 @@
 (defn depthcrawl-pane
   ([dataset session] (depthcrawl-pane dataset session {}))
   ([dataset session ui]
-   (let [labels (:ui/labels dataset)
+   (let [labels (merge default-labels (:ui/labels dataset))
          target (get-in session [:seeking :target])]
      {:world (:world session)
       :world-label (world-label dataset (:world session))
@@ -1049,6 +1051,9 @@
      :return-view (or (:return-view ui) :delve)
      :depthcrawl dc
      :character ch
+     :dataset-missing? (nil? dataset)
+     :dataset-error (when (nil? dataset)
+                      "No dataset found. Put dune.edn beside depthcrawl-gm.com (or in datasets/), then Rescan.")
      :new-campaign {:dataset-file (:dataset-file ui)
                     :dataset-files (or (:dataset-files ui) [])
                     :world (:world dc)

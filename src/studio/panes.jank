@@ -887,7 +887,7 @@
                    (:successes lr) " successes "
                    (if (:passed? lr) "PASSED" "failed"))))))))))
 
-(defn- draw-setup-controls! [slice emit! view-state]
+(defn- draw-setup-controls! [slice emit! view-state & [setup]]
   (let [{:keys [btn inp combo]} (controls emit!)
         lbls (:labels slice) target (:target slice)
         hub? (= :hub view-state)]
@@ -899,8 +899,13 @@
            (mapv (fn [f] {:id f :label f}) (:dataset-files slice))
            260.0 (fn [v] {:cmd :dataset/load :file v}))
     (btn (labels/label :rescan) {:cmd :datasets/rescan})
-    (separator)
-    (text (:world lbls))
+    (when (:dataset-missing? setup)
+      (separator)
+      (components/amber! (:dataset-error setup))
+      (components/muted! "Looked for datasets/dune.edn and dune.edn beside the binary."))
+    (when-not (:dataset-missing? setup)
+      (separator)
+      (text (:world lbls))
     ;; Hub world switching is a return delve (macro quarantine);
     ;; launchpad world choice is plain pre-campaign selection.
     (combo "##world" (:world slice) (:worlds slice) 260.0
@@ -931,7 +936,7 @@
          (ui-set :house (:next-house slice)))
     (when-not hub?
       (components/primary-btn! "START CAMPAIGN" 300.0 emit!
-                               {:cmd :campaign/start}))))
+                               {:cmd :campaign/start})))))
 
 (defn- draw-transit-lounge!
   "ADR-010 quarantine: rendered ONLY inside Setup & Party hub.
@@ -1088,7 +1093,7 @@
                             (components/amber! (str err)))
                           (separator))
                         (draw-setup-controls! dc emit!
-                                              (:view-state slice))
+                                              (:view-state slice) slice)
                         (separator)
                         (draw-roster! ch emit!)))
     (components/pane!

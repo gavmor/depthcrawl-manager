@@ -48,15 +48,18 @@ Each `.com` is a Cosmopolitan APE: the same file runs on Linux,
 macOS, and Windows (x86_64 and aarch64). No installer, no runtime
 dependencies.
 
-**Keep the dataset beside the binary.** The app loads
-`datasets/dune.edn` relative to the working directory, so arrange:
+**Keep the dataset beside the binary.** The app looks for
+`datasets/dune.edn` first, then `dune.edn` beside the binary
+(the release layout), relative to the working directory:
 
 ```
 depthcrawl-gm.com
 depthcrawl-cli.com
-datasets/
-  dune.edn
+dune.edn
 ```
+
+With no dataset at all it still launches and explains where to
+put one; drop `dune.edn` in and click Rescan.
 
 Run from that directory:
 
@@ -466,8 +469,14 @@ Party files are plain EDN too (`party.edn`); validate with the
 
 ## Troubleshooting
 
-- **Dataset not found / empty world list**: run from the directory
-  containing `datasets/dune.edn`, or set `DEPTHCRAWL_DATASETS`.
+- **Dataset not found / empty world list**: put `dune.edn` beside
+  the binary (or in `datasets/`), click Rescan, or set
+  `DEPTHCRAWL_DATASETS`.
+- **Crash / blank stack trace**: release APEs are stripped (`-s`),
+  so stack frames print empty. Run `DEPTHCRAWL_DEBUG=1
+  ./depthcrawl-gm.com` (or `KIT_DEBUG=1`) and report the
+  `[depthcrawl-debug]`/`[kit-debug]` milestones plus the last
+  ui call line.
 - **macOS won't launch / dlopen errors**: update the APE loader —
   current Cosmopolitan (5.1.0) needs a recent loader for its
   `cosmo_dlopen`. Re-download the latest release asset.

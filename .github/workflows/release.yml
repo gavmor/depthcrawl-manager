@@ -46,6 +46,17 @@ jobs:
             -s "-screen 0 1280x800x24" ./target/depthcrawl-gm.com \
             | tee /tmp/gui.out
           grep -qE "gui: [0-9]+ frames" /tmp/gui.out
+          # Fresh-dir regression: binary alone (no datasets/, no
+          # dune.edn) must reach launchpad, not crash on nil label;
+          # and release layout (dune.edn beside binary) must load.
+          for layout in bare beside; do
+            d=$(mktemp -d); cp target/depthcrawl-gm.com "$d/"
+            [ "$layout" = beside ] && cp datasets/dune.edn "$d/"
+            (cd "$d" && DEPTHCRAWL_DEBUG=1 JANK_GUI_FRAMES=30 timeout 60 xvfb-run -a ./depthcrawl-gm.com) | tee /tmp/fresh-$layout.out
+            grep -qE "gui: [0-9]+ frames" /tmp/fresh-$layout.out
+            grep -q "depthcrawl-debug" /tmp/fresh-$layout.out
+            ! grep -q "persistent_string" /tmp/fresh-$layout.out
+          done
           head -c 6 target/depthcrawl-cli.com | grep -q MZqFpD
           head -c 6 target/depthcrawl-gm.com | grep -q MZqFpD
 

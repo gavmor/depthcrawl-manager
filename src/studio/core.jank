@@ -21,6 +21,10 @@
                           ui.end_root end-root
                           fs.list_dir list-dir}))
 
+(defn debug? [] (boolean (or (getenv "DEPTHCRAWL_DEBUG")
+                               (getenv "KIT_DEBUG"))))
+(defn debug! [& xs]
+  (when (debug?) (apply println "[depthcrawl-debug]" xs) (flush)))
 (defn- datasets-dir []
   (if (getenv "DEPTHCRAWL_DATASETS")
     (cpp/std.string (getenv "DEPTHCRAWL_DATASETS")) "datasets"))
@@ -29,14 +33,37 @@
     (cond (>= i (count s)) (conj acc (subs s start))
           (= \newline (nth s i)) (recur (inc i) (inc i) (conj acc (subs s start i)))
           :else (recur (inc i) start acc))))
-(defn- scan-datasets []
-  (let [names (list-dir (datasets-dir))]
+(defn- edn-names [dir]
+  (let [names (list-dir dir)]
     (if (empty? names) []
-        (vec (filter #(and (> (count %) 4) (= ".edn" (subs % (- (count %) 4))))
+        (vec (filter #(and (> (count %) 4)
+                           (= ".edn" (subs % (- (count %) 4)))
+                           (not= "campaign.edn" %)
+                           (not= "party.edn" %))
                      (split-lines names))))))
+(defn- scan-datasets []
+  ;; Release layout ships dune.edn BESIDE the binary; repo layout
+  ;; has datasets/dune.edn. Scan both, datasets/ first.
+  (let [found (vec (distinct (concat (edn-names (datasets-dir))
+                                     (edn-names "."))))]
+    (debug! "dataset scan" (datasets-dir) "and . ->" found)
+    found))
+(defn- dataset-path [file]
+  (let [in-dir (str (datasets-dir) "/" file)]
+    (if (loader/try-load-dataset in-dir) in-dir file)))
+(defn- initial-dataset []
+  (let [candidates (distinct (concat ["dune.edn"] (scan-datasets)))]
+    (loop [cs candidates]
+      (when (seq cs)
+        (let [path (dataset-path (first cs))
+              ds (loader/try-load-dataset path)]
+          (debug! "dataset candidate" path (if ds "loaded" "missing/invalid"))
+          (if ds {:dataset ds :file (first cs)}
+              (recur (rest cs))))))))
 (defonce app-state
-  (let [ds (loader/try-load-dataset (str (datasets-dir) "/dune.edn"))]
-    (atom {:dataset ds :dataset-file "dune.edn" :dataset-files []
+  (let [{ds :dataset file :file} (initial-dataset)]
+    (debug! "initial dataset" (if ds file "NONE - launchpad will explain"))
+    (atom {:dataset ds :dataset-file (or file "dune.edn") :dataset-files []
            :session (when ds (engine/initial-state ds))
            :pivot-skill :understand
            :view (let [v (when (getenv "DEPTHCRAWL_VIEW")
@@ -93,7 +120,7 @@
                             :campaign-error :return-view :theme :house]))))
 
 (defn- load-dataset-file! [file]
-  (when-let [ds (loader/try-load-dataset (str (datasets-dir) "/" file))]
+  (when-let [ds (loader/try-load-dataset (dataset-path file))]
     (swap! app-state
            (fn [app]
              (refresh-projections
@@ -437,16 +464,23 @@
     :campaign/save (save-campaign!)
     :campaign/load (load-campaign!)
     :dataset/load (load-dataset-file! (:file cmd))
-    :datasets/rescan (swap! app-state
-                            (fn [app]
-                              (refresh-projections
-                               (assoc app :dataset-files
-                                      (scan-datasets)))))
+    :datasets/rescan (let [files (scan-datasets)
+                           found (when (nil? (:dataset @app-state))
+                                   (initial-dataset))]
+                       (swap! app-state
+                              (fn [app]
+                                (refresh-projections
+                                 (cond-> (assoc app :dataset-files files)
+                                   found (assoc :dataset (:dataset found)
+                                                :dataset-file (:file found)
+                                                :session (engine/initial-state
+                                                          (:dataset found))))))))
     :party/save (save-party!)
     :party/load (load-party!)
     nil))
 
 (defn draw-frame! []
+  (when (= 0 (:frames @app-state)) (debug! "draw-frame! first frame, view" (:view @app-state) "dataset" (boolean (:dataset @app-state))))
   ;; ADR-011 thin frame renderer: resolved semantic tokens
   ;; only -- no color math, no raw Push/Pop in this namespace.
   ;; Apply folio palette every frame (toggle takes effect
@@ -484,11 +518,13 @@
         vw (viewport-w) vh (viewport-h)
         inner-w (- vw 16.0) inner-h (- vh 16.0)]
     (when (begin-root "Depthcrawl Manager")
+      (when (= 1 (:frames @app-state)) (debug! "draw header"))
       (panes/draw-header! (:header view) emit! inner-w)
       (panes/draw-pinned-strip! (:pinned-scene view) emit!
                                 inner-w)
       (panes/draw-utilities-bar! (:utilities-bar view) emit!
                                  inner-w)
+      (when (= 1 (:frames @app-state)) (debug! "draw pane" (:view @app-state)))
       (case (:view @app-state)
         :setup (panes/draw-setup! (:setup view) emit!
                                   inner-w inner-h)

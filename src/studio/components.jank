@@ -106,7 +106,7 @@
 
 ;; ---------- token-named text ----------
 (defn colored! [col s]
-  (text-colored (nth col 0) (nth col 1) (nth col 2) s))
+  (text-colored (nth col 0) (nth col 1) (nth col 2) (or s "")))
 (defn ink! [s] (colored! (c :ink) s))
 (defn teal! [s] (colored! (c :teal) s))
 (defn amber! [s] (colored! (c :amber) s))
@@ -335,7 +335,7 @@
                                                           options))))
           chosen-id (:id (first (filter #(= chosen (:label %))
                                         options)))]
-      (when (not= chosen-id current)
+      (when (and (some? chosen-id) (not= chosen-id current))
         (emit! (on-change chosen-id))))))
 
 (defn slider-fn

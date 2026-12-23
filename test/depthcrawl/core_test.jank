@@ -2193,6 +2193,16 @@
             (boolean (and (string? (:header-line (:header view)))
                           (> (count (:header-line (:header view)))
                              20))))
+     (check "no-dataset launchpad projects nil-safe labels"
+            [true "World" "No dataset loaded" true]
+            (let [v (projections/project-all
+                     nil nil (character/new-party)
+                     {:view :setup :campaign-active? false
+                      :dataset-file "dune.edn" :dataset-files []})]
+              [(boolean (get-in v [:setup :dataset-missing?]))
+               (get-in v [:depthcrawl :labels :world])
+               (get-in v [:header :title])
+               (boolean (get-in v [:setup :dataset-error]))]))
      (check "projection resource/status lines"
             [true true]
             [(string? (:resource-line (:resource-bar view)))
