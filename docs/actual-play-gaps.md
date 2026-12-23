@@ -459,6 +459,142 @@ set-piece engine.
 
 ---
 
+---
+# Episode 3 (DUNE03, 2h48m)
+
+Mechanics sparser than ep2: first roll 0:30:42, roughly eight
+test events, no conflict/zones/initiative/defeat/extended test/
+complications — third episode with conflict machinery
+unexercised. Long stretches are politics and exposition.
+Acceptance scenarios: `ap/ep3-*` in
+`src/depthcrawl/scenarios.jank`; table in
+`docs/actual-play-acceptance.md`.
+
+## 17. Pool ledger and session lifecycle
+
+**Evidence.** Momentum retro-reconstructed aloud from three
+earlier rolls, 3+1+1, to a total of 5 (0:49:28); whether it
+expires at session end asked on the spot (0:49:51).
+Determination refill negotiated the same way: two carried in,
+one per session, spends confused (1:10:38–1:11:12).
+
+**Current state.** Pools are bare numbers (gap 9); no ledger,
+no session-boundary expiry/carryover rule in state, no refill.
+
+**Proposed change.** Gap 9 ledger plus explicit lifecycle:
+session start/end transitions for Momentum, Threat, and
+Determination, with the audit the table performed by hand
+available as a view.
+
+**Priority: High** (gap 9 upgraded).
+
+## 18. Statement adjudication and its price
+
+**Evidence.** Drive choice argued in character terms before
+nearly every roll (Duty as *not* going beyond the job,
+0:32:28; Truth torn against Duty, 1:29:10). Statement
+activation priced as "burn one of those momentum" (1:09:22),
+then reroll cost — Momentum or Determination — negotiated
+(1:10:26).
+
+**Current state.** `:aligned?` asserted by caller; no statement
+toggle or cost label in the roller (gap 2).
+
+**Proposed change.** Gap 2 statement toggle with statement
+text and Determination cost on the control itself.
+
+**Priority: High** (gap 2 upgraded).
+
+## 19. Crit threshold: self-corrected, boundary still bites
+
+**Evidence.** Table corrects itself: focus crit is under the
+skill number, not under target (0:31:41), and recounts a roll
+from 6 successes to 4 under the corrected rule (0:33:51).
+Boundary language stays "under", and natural-1 stacking is
+queried again at 1:21:13 (5 corrected to 4).
+
+**Current state.** Core computes crit ≤ Skill; projection does
+not expose it (gap 3).
+
+**Proposed change.** Display "Crit ≤ Skill N; natural 1 always
+2, never 4" in the roller (gap 3).
+
+**Priority: High** (gap 3 reconfirmed).
+
+## 20. Surplus successes converted to a granted trait
+
+**Evidence.** Difficulty 0 research roll (1:28:37) with surplus
+converted by the GM into a granted trait, "General science
+literate", easing later scientist interactions (1:30:26).
+Earlier, 4 successes converted into answered questions
+(0:34:17).
+
+**Current state.** Surplus banks as Momentum only (capped 6,
+so surplus at cap is lost); trait declaration exists but costs
+Determination; no question bank (gap 11).
+
+**Proposed change.** Surplus spend menu at roll time: bank
+Momentum, grant temporary trait, or bank questions — recorded
+in the banked-items list.
+
+**Priority: Medium-High.** New flow, observed twice in one
+episode in two currencies.
+
+## 21. Assets and talents as enablers, improvised
+
+**Evidence.** Asset allowed to add a d20, GM unsure that is
+how it works (0:33:00). Hyperawareness questioned, then ruled
+to enable participation in secret-language communication
+rather than modify the roll (1:20:41).
+
+**Current state.** Assets are sheet entries; no applicability
+prompt in the roller, no enabler state (gap 12).
+
+**Proposed change.** Asset/talent applicability prompt in the
+roller: enables / extra die / reduces Difficulty, recorded
+with the roll.
+
+**Priority: Medium-High.**
+
+## 22. Parallel rolls, different skills per character
+
+**Evidence.** Discipline and Understand rolled in parallel for
+one scene (0:33:19); children scene split Discipline+Power
+(double 18) against Communicate+Power (3 successes) after
+per-character skill negotiation (2:06:11).
+
+**Current state.** Sequential single tests with manual selects;
+no parallel/group test command, no shared outcome.
+
+**Proposed change.** Group/parallel test card: roster,
+per-character skill/drive/Difficulty, pooled Momentum
+accounting, per-character outcome.
+
+**Priority: Medium-High.**
+
+## 23. Difficulty 0 and mechanic-free stretches, again
+
+**Evidence.** Zero-Difficulty research roll as Momentum primer
+and trait source (1:28:37); GM wishes he had spent Threat to
+make a casual test harder (1:21:32). Most of the episode —
+roughly 0:00–0:30, 0:52–1:09, 1:37–2:06, 2:08–end — is
+mechanic-free politics and exposition.
+
+**Current state.** Difficulty 0 supported, framed as trivial
+pass (gap 4); scene notes surface absent (gap 7).
+
+**Proposed change.** Gaps 4 and 7 stand; Difficulty 0 framed
+as graded/surplus-generating, notes primary.
+
+**Priority: Medium**, unchanged.
+
+## What episode 3 does not evidence
+
+Conflict, zones, initiative, defeat tracks, extended tests,
+complications, delve generation, macro travel, and advancement
+remain unexercised. Pool accounting and statement adjudication
+are now the two best-evidenced frictions in the corpus.
+
 # Episode 4 (DUNE04, 2h16m)
 
 Mechanics cluster early (0:13–0:47), one Communicate set-piece
@@ -468,7 +604,7 @@ extended test, delve, or advancement. Acceptance scenarios:
 `ap/ep4-*` in `src/depthcrawl/scenarios.jank`; table in
 `docs/actual-play-acceptance.md`.
 
-## 17. Complications must be bought with Threat to manifest
+## 24. Complications must be bought with Threat to manifest
 
 **Evidence.** Self-roll Discipline+Duty, natural 20 (1:53:14–
 1:53:28); GM spends his *last* Threat to "buy that complication"
@@ -489,7 +625,7 @@ forgotten again.
 **Priority: High.** Third episode evidencing the bank; now with
 the activation price attached.
 
-## 18. Talent rerolls (Bolster) have no command
+## 25. Talent rerolls (Bolster) have no command
 
 **Evidence.** Failed Communicate test at the press conference
 (1:30:38–1:32:46): ally spends 2 Momentum on Bolster, failed
@@ -505,7 +641,7 @@ skill substitution, both rolls retained in the ledger.
 **Priority: Medium-High.** First talent with a mechanical trigger
 in anger; talents otherwise read aloud (gap 15).
 
-## 19. Group tests with per-character Difficulty
+## 26. Group tests with per-character Difficulty
 
 **Evidence.** Everyone rolls Move to slip through the hotel
 (0:38:22): Diff 2 for all except Pyrrha, Diff 3 via Threat
@@ -525,7 +661,7 @@ failure consequences recorded per character.
 **Priority: Medium-High.** Group rolls recur (ep1 1:49, ep4
 0:38); the negotiation is the friction, not the dice.
 
-## 20. Contested tests outside conflict
+## 27. Contested tests outside conflict
 
 **Evidence.** Understand vs NPC (1:49:03): GM spends Threat for
 NPC extra die, player spends Momentum for own extra die, NPC 3
@@ -539,7 +675,7 @@ margin recorded; reusable for sparring (ep1) and social reads.
 
 **Priority: Medium-High.**
 
-## 21. Pool ledger, again — starting Threat and verbal audits
+## 28. Pool ledger, again — starting Threat and verbal audits
 
 **Evidence.** GM announces starting Threat 8 (0:13:48), spends it
 down across the episode to "this last threat" (1:53:36); players
@@ -557,7 +693,7 @@ Determination cost (gap 6).
 
 **Priority: High** (gap 9, reconfirmed).
 
-## 22. Momentum awarded for roleplay
+## 29. Momentum awarded for roleplay
 
 **Evidence.** GM awards 1 Momentum for a sibling connection
 moment (0:19:52) and again for Pyrrha choosing to stay in the
@@ -572,7 +708,7 @@ one tap from the scene card (gap 7).
 **Priority: Medium.** Cheap; makes the economy's social half
 visible.
 
-## 23. Difficulty provenance, reconfirmed
+## 30. Difficulty provenance, reconfirmed
 
 **Evidence.** Diff 3 raised to 4 by Threat, lowered back by
 composure focus (0:13:57–0:15:00); Diff 1 raised to 3 by three

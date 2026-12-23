@@ -1,9 +1,9 @@
-# Actual-Play Acceptance Suites — Apostates of Dune ep1+ep2+ep4
+# Actual-Play Acceptance Suites — Apostates of Dune ep1+ep2+ep3+ep4
 
 Each mechanical moment from `docs/actual-play-gaps.md` is translated
 into a scenario in `src/depthcrawl/scenarios.jank` (single-sourced
 catalog, run by tests and CLI checks via the generic
-`kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/ep1-*` / `ap/ep2-*` / `ap/ep4-*`.
+`kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/ep1-*` / `ap/ep2-*` / `ap/ep3-*` / `ap/ep4-*`.
 Dice are explicit; where the transcript does not state a die value,
 dice are reconstructed to reproduce the narrated outcome
 (successes / complications / pool movement), not claimed as the
@@ -42,6 +42,20 @@ the cast's actual sheets.
 | Forgotten +2 Momentum (2:18:18) | — | **Gap**: no pool ledger / auto-proposed gains |
 | Difficulty negotiated / talent lowers to 0 (2:02) | modifier path in threat scenario | Partial: no difficulty provenance ledger |
 
+
+## Episode 3 (DUNE03)
+
+| Moment (episode time) | Scenario | Representable? |
+|---|---|---|
+| Parallel Discipline/Understand, asset extra die, crit corrected, 4 successes → questions (0:31–0:34) | `ap/ep3-parallel-discipline-understand-questions` | Partial: sequential tests; **gap**: no parallel command, question bank, asset prompt |
+| Communicate+Power Charm focus, missed both (0:40:11) | `ap/ep3-communicate-charm-miss` | Yes; kind-of success is GM fiat |
+| Discipline espionage, Threat misnamed Momentum, assist offered (0:44–0:45) | `ap/ep3-discipline-threat-misnamed-momentum` | Partial: modifier + manual adjust; no threat-spend command |
+| Momentum retro-audit 3+1+1=5, session expiry asked (0:49:28) | `ap/ep3-momentum-retro-audit-to-five` | Partial: pool total yes; **gap**: no ledger/lifecycle |
+| Battle+Justice statement, 2 Threat to Diff 3, Determination reroll (1:09–1:11) | `ap/ep3-battle-justice-statement-reroll` | Partial: auto-1 + reroll yes; **gap**: no statement toggle/cost label, refill rule |
+| Hyperawareness enables secret language, 5→4 crit correction (1:20–1:21) | `ap/ep3-hyperawareness-secret-language-crit` | Partial: outcome yes; **gap**: talent-as-enabler state |
+| Diff 0 research surplus → granted trait (1:28–1:30) | `ap/ep3-difficulty-zero-research-surplus-trait-gap` | **Gap**: surplus banks Momentum (capped) only; trait declaration costs Determination |
+| Parallel children scene, Discipline vs Communicate, double 18 (2:06:11) | `ap/ep3-parallel-children-discipline-communicate` | Partial: sequential; **gap**: no parallel/group command |
+| Mechanic-free stretches (most of episode) | — | Gap 7/16/23 stands |
 
 ## Episode 4 (DUNE04)
 
