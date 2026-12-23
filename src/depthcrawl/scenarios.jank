@@ -1654,9 +1654,9 @@
            {:type :char/set-skill :skill :battle :rating 5}
            {:type :char/set-skill :skill :move :rating 4}
            {:type :char/set-skill :skill :understand :rating 4}
-           {:type :char/add-focus
+           {:type :char/set-focus :idx 0
             :focus {:skill :communicate :label "Inspiration"}}
-           {:type :char/add-focus
+           {:type :char/set-focus :idx 1
             :focus {:skill :battle :label "Tactics"}}]
     ;; narrated (1:02-1:22): Commander (Communicate primary,
     ;; Battle secondary), +2 Communicate to 8, +3 Discipline
@@ -1710,7 +1710,9 @@
     ;; mandatory; Spy talent Hidden Motives; third Always
     ;; Watching (-2 Difficulty to detect danger). GAP: none
     ;; of the three exists in the dataset talent list
-    :expect (fn [p] (= 0 (count (get-in p [:characters
+    ;; (the 1 talent present is party/new's auto-applied
+    ;; placeholder archetype talent, Bold Battle)
+    :expect (fn [p] (= 1 (count (get-in p [:characters
                                            (:active-id p)
                                            :talents]))))}
    {:name "ap/its-ep0-warrior-fremen-mandatory-choice-gap"
@@ -1730,7 +1732,8 @@
     ;; trait); Fremen mandatory chosen from a list of six
     ;; (Master at Arms). GAP: that talent and the faction
     ;; choice-list are absent; app mandatory is fixed
-    :expect (fn [p] (= 1 (count (get-in p [:characters
+    ;; (2 = auto-applied placeholder Bold + To Fight Someone)
+    :expect (fn [p] (= 2 (count (get-in p [:characters
                                            (:active-id p)
                                            :talents]))))}
    {:name "ap/its-ep0-voice-automatic-successes-gap"
