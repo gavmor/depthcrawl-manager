@@ -34,7 +34,6 @@
                           ui.end_tab_bar end-tab-bar
                           ui.begin_tab_item begin-tab-item
                           ui.end_tab_item end-tab-item
-                          ui.tab_item_button tab-item-button
                           ui.text_strikethrough text-strikethrough
                           ui.note_nil_label note-nil-label
                           ui.elapsed_seconds elapsed-seconds
@@ -231,23 +230,30 @@
 (defn kv! [label value] (text (str label ": " value)))
 
 (defn tab-bar!
-  "Real ImGui tab bar: mode tabs left (ImGui-owned equal
-   height/baseline, selected connects below, accent overline,
-   TabSelected/TabDimmed palette slots), utilities as trailing
-   TabItemButtons on the right -- separate from modes, never
-   selectable. No >> markers: label widths never change.
-   Emits a view switch only on transition (selected and not
-   already active); active tabs pass SetSelected so external
-   mode jumps (Run Conflict, Start Delve) resync the bar.
-   tabs: [{:id :label :active?}]; utilities: [[label cmd]...]."
-  [tabs utilities emit!]
+  "Real ImGui tab bar for MODES ONLY (Setup/Delve/Conflict):
+   tabs navigate, they never act. Actions (Save, End Scene,
+   New Session, New Adventure, Theme) live in utility-cluster!
+   as plain buttons -- a destructive action must not wear a
+   tab's clothes. Emits a view switch only on transition;
+   active tabs pass SetSelected so external mode jumps
+   (Run Conflict, Start Delve) resync the bar.
+   tabs: [{:id :label :active?}]."
+  [tabs emit!]
   (theme/with-tab-bar "mode-tabs"
     (doseq [tab tabs]
       (theme/with-tab-item [selected? (:label tab) (:active? tab)]
         (when (and selected? (not (:active? tab)))
-          (emit! {:cmd :view :view (:id tab)}))))
-    (doseq [[label cmd] utilities]
-      (when (tab-item-button label) (emit! cmd)))))
+          (emit! {:cmd :view :view (:id tab)}))))))
+
+(defn utility-cluster!
+  "Header actions as plain buttons in a row, visually and
+   semantically distinct from the mode tabs above them.
+   utilities: [[label cmd]...]."
+  [utilities emit!]
+  (apply row!
+         (map (fn [[label cmd]]
+                (fn [] (when (button label) (emit! cmd))))
+              utilities)))
 
 (defn primary-btn!
   "Oversized sole-primary affordance: spice-amber colored

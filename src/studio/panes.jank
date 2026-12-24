@@ -547,13 +547,7 @@
                    (when (pos? (:overflowed pool))
                      (str " overflowed " (:overflowed pool))))))
       (doseq [e (take 3 (:recent ledger))]
-        (components/muted! (:movement-line e)))
-      (components/muted! "New Session: advancement only; Momentum/Threat/Determination carry over.")
-      (components/muted! "New Adventure: Threat = 2 x player count; Determination resets to 1.")
-      (btn "New Adventure (Threat reset, Determination refresh)"
-           (char-cmd {:type :pool/new-adventure
-                      :player-count (max 1 (count (filter #(= :determination (:pool %))
-                                                          (:pools ledger))))})))))
+        (components/muted! (:movement-line e)))))
 
 (defn- draw-roller! [slice emit!]
   (let [{:keys [btn combo check tog]} (controls emit!)
@@ -1239,23 +1233,28 @@
            (draw-extended! slice emit!))))))
 
 (defn draw-header! [slice emit! inner-w]
-  ;; Sections as a real ImGui tab bar + trailing utilities
-  ;; (Save, End Scene, New Session, Theme). Setup & Party
+  ;; Mode tabs (Setup/Delve/Conflict) in a real ImGui tab bar;
+  ;; actions (Save, End Scene, New Session, New Adventure,
+  ;; Theme) as plain buttons below -- tabs navigate, buttons
+  ;; act. Setup & Party
   ;; (tab 1) is Home. World/dataset/seed/house live in Setup.
   ;; The mode pane renders decoupled below this bar.
   (let [house (:house slice)
         bg (components/header-bg (:tone house))]
     (components/pane!
-     "header" nil nil inner-w 40.0 false bg
+     "header" nil nil inner-w 76.0 false bg
      (fn []
        (when (:tabs-visible? slice)
-         (components/tab-bar!
-          (:tabs slice)
+         (components/tab-bar! (:tabs slice) emit!)
+         (components/utility-cluster!
           [["Save" {:cmd :campaign/save}]
            ["End Scene (-1 Momentum, min 0)"
             (char-cmd {:type :pool/end-scene})]
            ["New Session (advancement only; pools carry)"
             (char-cmd {:type :advancement/new-session})]
+           ["New Adventure (Threat reset, Determination refresh)"
+            (char-cmd {:type :pool/new-adventure
+                       :player-count (max 1 (:player-count slice 1))})]
            [(if (= :ibad (:theme slice)) "Parchment" "Ibad Night")
             (ui-set :theme
                     (if (= :ibad (:theme slice))

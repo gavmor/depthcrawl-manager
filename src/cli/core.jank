@@ -629,8 +629,8 @@
               ds (engine/initial-state ds)
               (character/new-party)
               {:view :delve :campaign-active? true})]
-    (assert-eq! "header utilities six"
-                [:setup :save :end-scene :new-session :new-adventure :theme]
+    (assert-eq! "header utilities five"
+                [:save :end-scene :new-session :new-adventure :theme]
                 (mapv :id (get-in view [:header :utilities :items])))
     (assert-eq! "roll math hidden default" false
                 (get-in view [:depthcrawl :show-roll-math?]))

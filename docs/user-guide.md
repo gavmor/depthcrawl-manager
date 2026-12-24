@@ -95,8 +95,7 @@ primary button follows the state: **Entrance** alone before the
 delve, **Go deeper / Go around** mid-delve (Entrance demoted to a
 quiet reset), **Pin scene card / Run Conflict** on escalation.
 
-Header utilities: **Save**, **End Scene** (−1 Momentum, min 0),
-**New Session** (resets Impressing the Group), theme toggle.
+The header tabs are modes only — **1 Setup & Party**, **2 Delve**, **3 Conflict** — because tabs navigate and should never act. Below them, plain action buttons: **Save**, **End Scene** (−1 Momentum, min 0), **New Session** (advancement only; pools carry), **New Adventure** (Threat reset, Determination refresh), and the theme toggle.
 Pinned scene strip shows faction names, **Run Conflict** and
 **Unpin**; squad/traits/notes hide behind **Details**.
 

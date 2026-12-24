@@ -781,15 +781,13 @@
              :active? (= :conflict view)
              :current? (= :conflict view)
              :tone :state/current}]
-     ;; presumed-guilty: header = sections + 5 quiet utilities
+     ;; presumed-guilty: header = mode tabs + 5 action buttons
      ;; (Setup home is tab 1); world/dataset/seed live in Setup
      :utilities {:quiet? true
                  ;; launchpad: theme only; Save/End Scene/New
                  ;; Session are live-play utilities (law 3)
                  :items (into (if active?
-                                [{:id :setup
-                                  :label "Setup & Party"}
-                                 {:id :save :label "Save"}
+                                [{:id :save :label "Save"}
                                  {:id :end-scene
                                   :label "End Scene (-1 Momentum, min 0)"}
                                  {:id :new-session
@@ -1205,6 +1203,7 @@
   ([dataset session party ui]
    (merge initial-view
           {:header (assoc (header-pane dataset session (:view ui) ui)
+                          :player-count (max 1 (count (:characters party)))
                           :tabs-visible?
                           (if (contains? ui :campaign-active?)
                             (boolean (:campaign-active? ui))
