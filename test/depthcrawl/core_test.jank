@@ -12,7 +12,7 @@
             [depthcrawl.naive-ledger :as naive-ledger]
             [studio.labels :as labels]
             [studio.projections :as projections]
-            [studio.facade :as facade]
+            [kit.ui-facade :as facade]
             [ui.theme :as theme]))
 
 (defn- step! [ds s cmd] (second (router/step ds s cmd)))

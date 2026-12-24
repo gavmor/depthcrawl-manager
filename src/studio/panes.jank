@@ -4,7 +4,7 @@
    studio.components once, and calls ui.* directly. The shell
    (studio.core) owns state, dice, and command dispatch."
   (:require [studio.components :as components]
-            [studio.facade :as facade]
+            [kit.ui-facade :as facade]
             [studio.labels :as labels]
             [ui.theme :as theme])
   (:include "plot_bridge.hpp")

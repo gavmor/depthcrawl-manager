@@ -23,8 +23,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: UI facade grep gate (design-language.md)
-        run: ./scripts/check-ui-facade.sh
+      - uses: actions/checkout@v4
+        with:
+          repository: gavmor/cljn-cosmo
+          ref: v0.3.22
+          path: kit
+      - name: UI facade grep gate (kit-owned, design-language.md)
+        run: kit/scripts/check-ui-facade.sh src
 
   build:
     needs: design-gate

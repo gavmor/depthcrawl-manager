@@ -11,7 +11,7 @@
             [depthcrawl.kernel :as kernel]
             [depthcrawl.macro :as macro]
             [depthcrawl.character.test :as ptest]
-            [studio.facade :as facade]))
+            [kit.ui-facade :as facade]))
 
 ;; ---------- defaults (placeholder shapes owned by read side) ----------
 

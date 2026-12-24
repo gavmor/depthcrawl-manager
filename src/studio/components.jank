@@ -6,7 +6,7 @@
    ui.draw, stack hygiene in theme's try/finally macros.
    Closure factories (action-btn, input-fn, ...) bind emit!
    once per pane so each control is one line: label + command."
-  (:require [studio.facade :as facade]
+  (:require [kit.ui-facade :as facade]
             [studio.labels :as labels]
             [ui.theme :as theme]
             [ui.draw :as draw])
@@ -251,12 +251,13 @@
   (theme/with-tab-bar "mode-tabs"
     (doseq [tab (filter (fn [t] (= :mode (:kind t)))
                         (facade/valid-descriptors tabs))]
-      ;; descriptor :id on the ImGui ID stack: identical
-      ;; labels can never collide / steal clicks
-      (theme/with-id (:id tab)
-        (theme/with-tab-item [selected? (:label tab) (:active? tab)]
-          (when (and selected? (not (:active? tab)))
-            (emit! {:cmd :view :view (:id tab)})))))))
+      ;; label##id binds descriptor :id into ImGui's ID
+      ;; seed: identical labels cannot collide/steal clicks;
+      ;; bridge passes NoPushId, pane renders decoupled below
+      (theme/with-tab-item [selected? (facade/imgui-label tab)
+                            (:active? tab)]
+        (when (and selected? (not (:active? tab)))
+          (emit! {:cmd :view :view (:id tab)}))))))
 
 (defn- now-ms [] (* 1000.0 (elapsed-seconds)))
 
@@ -266,8 +267,8 @@
    passed in as data; clicks emit :ui/set to update it.
    Gravity: :arm-relabel (default) relabels Confirm: ...;
    :modal renders an explicit Confirm/Cancel pair -- higher
-   friction for campaign-wiping blast radius until a kit
-   modal bridge exists. now-ms explicit via frame clock."
+   friction for campaign-wiping blast radius; kit 0.3.22
+   bridge exposes root-level popup primitives. now-ms explicit via frame clock."
   ([label emit! cmd confirm-armed]
    (danger-btn! label emit! cmd confirm-armed :arm-relabel
                 :unspecified-surface))
@@ -314,10 +315,9 @@
   [utilities emit! confirm-armed]
   (invalid-badge! (facade/check-surface utilities))
   (apply row!
-         (map (fn [{:keys [id label cmd consequence confirm
-                           disabled-reason]}]
-                (fn [] (theme/with-id id
-                         (cond disabled-reason
+         (map (fn [{:keys [label cmd consequence confirm
+                           disabled-reason] :as desc}]
+                (fn [] (cond disabled-reason
                                (muted! (str label " ("
                                             disabled-reason ")"))
                                (= :destructive consequence)
@@ -327,8 +327,8 @@
                                                 :arm-relabel)
                                             :header)
                                :else
-                               (when (button label)
-                                 (emit! cmd))))))
+                               (when (button (facade/imgui-label desc))
+                                 (emit! cmd)))))
               (filter (fn [u] (= :action (:kind u)))
                       (facade/valid-descriptors utilities)))))
 
