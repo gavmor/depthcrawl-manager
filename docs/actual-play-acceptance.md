@@ -1,15 +1,6 @@
 # Actual-Play Acceptance Suites — Apostates of Dune ep0+ep1+ep2+ep3+ep4+ep5+ep16
 
-Each mechanical moment from `docs/actual-play-gaps.md` is translated
-into a scenario in `src/depthcrawl/scenarios.jank` (single-sourced
-catalog, run by tests and CLI checks via the generic
-`kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/ep0-*` / `ap/ep1-*` / `ap/ep2-*` / `ap/ep3-*` /
-`ap/ep4-*` / `ap/ep5-*` / `ap/ep16-*`.
-Dice are explicit; where the transcript does not state a die value,
-dice are reconstructed to reproduce the narrated outcome
-(successes / complications / pool movement), not claimed as the
-table's literal rolls. Character ratings are plausible fixtures, not
-the cast's actual sheets.
+Each mechanical moment from `docs/actual-play-gaps.md` is translated into a scenario in `src/depthcrawl/scenarios.jank` (single-sourced catalog, run by tests and CLI checks via the generic `kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/ep0-*` / `ap/ep1-*` / `ap/ep2-*` / `ap/ep3-*` / `ap/ep4-*` / `ap/ep5-*` / `ap/ep16-*`. Dice are explicit; where the transcript does not state a die value, dice are reconstructed to reproduce the narrated outcome (successes / complications / pool movement), not claimed as the table's literal rolls. Character ratings are plausible fixtures, not the cast's actual sheets.
 
 ## Episode 1 (DUNE01)
 
@@ -91,11 +82,7 @@ the cast's actual sheets.
 
 ## Episode 0 (DUNE00 Character Creation)
 
-Session zero, 2h52m: house creation, then characters, then
-relationship cards and loyalties. No skill tests at all; the
-only dice are random generation tables. Fourth player absent;
-talents/assets/ambition deferred off-camera; nobody finalizes
-on mic.
+Session zero, 2h52m: house creation, then characters, then relationship cards and loyalties. No skill tests at all; the only dice are random generation tables. Fourth player absent; talents/assets/ambition deferred off-camera; nobody finalizes on mic.
 
 | Moment (episode time) | Scenario | Representable? |
 |---|---|---|
@@ -111,10 +98,7 @@ on mic.
 
 ## Episode 16 (DUNE16 Finale)
 
-2h22m. Eight roll events, all Communicate/Understand social
-rolls; no conflict, zones, initiative, defeat tracks,
-extended tests, or advancement in the finale either. Last
-~35 minutes are epilogue with no mechanics.
+2h22m. Eight roll events, all Communicate/Understand social rolls; no conflict, zones, initiative, defeat tracks, extended tests, or advancement in the finale either. Last ~35 minutes are epilogue with no mechanics.
 
 | Moment (episode time) | Scenario | Representable? |
 |---|---|---|
@@ -131,11 +115,7 @@ extended tests, or advancement in the finale either. Last
 
 ## Inherit the Sand Episode 0 (Begin the Houdin)
 
-Glass Cannon session zero, 2h07m: House Minor created first,
-then four characters (Commander/Bene Gesserit, Warrior/
-Fremen, Spy/Tleilaxu face dancer, Envoy/Mentat). No rolls;
-mechanics taught prospectively. Scenarios `ap/its-ep0-*`;
-gaps 47–52.
+Glass Cannon session zero, 2h07m: House Minor created first, then four characters (Commander/Bene Gesserit, Warrior/ Fremen, Spy/Tleilaxu face dancer, Envoy/Mentat). No rolls; mechanics taught prospectively. Scenarios `ap/its-ep0-*`; gaps 47–52.
 
 | Moment (episode time) | Scenario | Representable? |
 |---|---|---|
@@ -153,10 +133,7 @@ gaps 47–52.
 
 ## Inherit the Sand Episode 9 (Escape from Dune)
 
-Conflict candidate 1: 1h49m escape from Atreides forces.
-**No conflict machinery exercised** — no zones, initiative,
-defeat tracks, resist, Keep Initiative. Set-piece ran on
-skill tests, trait/asset creation, pool spends. Gaps 53–55.
+Conflict candidate 1: 1h49m escape from Atreides forces. **No conflict machinery exercised** — no zones, initiative, defeat tracks, resist, Keep Initiative. Set-piece ran on skill tests, trait/asset creation, pool spends. Gaps 53–55.
 
 | Moment (episode time) | Scenario | Representable? |
 |---|---|---|
@@ -173,12 +150,7 @@ skill tests, trait/asset creation, pool spends. Gaps 53–55.
 
 ## Garblag Kanly Episode 7 Finale — CONFLICT EXERCISED
 
-Conflict candidate 2, 2h26m: **first conflict machinery in
-anger in the corpus.** Skirmish vs Sardaukar, zones,
-retain/keep/steal initiative, target-asset armor grab,
-exposed, 6 successes to kill, lasting wound, Determination
-refresh. Gaps 56–58. Mining stops here; Shifting Sands E16
-not needed.
+Conflict candidate 2, 2h26m: **first conflict machinery in anger in the corpus.** Skirmish vs Sardaukar, zones, retain/keep/steal initiative, target-asset armor grab, exposed, 6 successes to kill, lasting wound, Determination refresh. Gaps 56–58. Mining stops here; Shifting Sands E16 not needed.
 
 | Moment (episode time) | Scenario | Representable? |
 |---|---|---|
@@ -193,9 +165,4 @@ not needed.
 
 ## Coverage expectation
 
-As more episodes are transcribed, each adds `ap/epN-*` / `ap/its-epN-*` scenarios;
-mechanics not yet exercised by play (delve generation, macro travel,
-advancement, defeat-track conflict, resist/keep-initiative in anger)
-remain covered only by rules-text scenarios until an episode reaches
-them. Gaps above are acceptance failures recorded as assertions of
-current behavior, so closing a gap flips a scenario deliberately.
+As more episodes are transcribed, each adds `ap/epN-*` / `ap/its-epN-*` scenarios; mechanics not yet exercised by play (delve generation, macro travel, advancement, defeat-track conflict, resist/keep-initiative in anger) remain covered only by rules-text scenarios until an episode reaches them. Gaps above are acceptance failures recorded as assertions of current behavior, so closing a gap flips a scenario deliberately.

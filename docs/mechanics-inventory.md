@@ -1,13 +1,10 @@
 # Mechanics Inventory — Full Actual-Play Corpus
 
-Inventory of mechanics **used** across the transcribed corpus, against
-app coverage. Companion to `actual-play-gaps.md` (gaps 1–58, deep-mined
-episodes) and `actual-play-acceptance.md` (86 `ap/*` scenarios).
+Inventory of mechanics **used** across the transcribed corpus, against app coverage. Companion to `actual-play-gaps.md` (gaps 1–58, deep-mined episodes) and `actual-play-acceptance.md` (86 `ap/*` scenarios).
 
 ## Corpus and evidence grades
 
-67 episodes, four series, all transcribed locally (transcripts not
-redistributed; this doc records counts and timestamps only):
+67 episodes, four series, all transcribed locally (transcripts not redistributed; this doc records counts and timestamps only):
 
 | Series | Episodes | Deep-mined (scenarios/gaps) | Cheap triage (keyword grep) |
 |---|---|---|---|
@@ -16,38 +13,16 @@ redistributed; this doc records counts and timestamps only):
 | Shifting Sands (Role To Cast) | 23 (E00–E18, post, live I–III) | E00–E05 (notes only) | E06–E18, post, live |
 | Garblag (Books 1–2, Kanly) | 16 | Kanly ep7 | other 15 |
 
-**Frequency** below is keyword mentions / episodes with ≥1 hit in the
-triage indexes, plus deep-mined evidence. Keyword counts are a floor,
-not a use count: "voice"/"house"/"zone" fire on fiction, edited audio
-(Shifting Sands) suppresses table talk, and a mechanic taught once and
-used silently thereafter undercounts. Read frequency as *relative
-density*, and episode-presence as the stronger signal.
+**Frequency** below is keyword mentions / episodes with ≥1 hit in the triage indexes, plus deep-mined evidence. Keyword counts are a floor, not a use count: "voice"/"house"/"zone" fire on fiction, edited audio (Shifting Sands) suppresses table talk, and a mechanic taught once and used silently thereafter undercounts. Read frequency as *relative density*, and episode-presence as the stronger signal.
 
-Coverage grades: **Representable** (app state + command + scenario or
-test), **Partial / gap** (core exists, named piece missing — gap #),
-**Absent** (no state or command).
+Coverage grades: **Representable** (app state + command + scenario or test), **Partial / gap** (core exists, named piece missing — gap #), **Absent** (no state or command).
 
 ## Headline shape
 
-1. **Pools are the game.** Momentum appears in every triaged episode of
-   every series (Apostates 6–15: 231 mentions/10 eps; Inherit 1–8,10:
-   459/9; Shifting: 647/23; Garblag: 304/16). Threat nearly as
-   universal. Determination is table-dependent: central at Garblag
-   (78/15 eps) and Apostates (48/9 in ep6–15), near-absent at Shifting
-   Sands (15 mentions, 6/23 eps, mostly E18) — "determination that we
-   never use" (ss-post 0:11:22).
-2. **Conflict is real but concentrated.** Zones/initiative are dense in
-   Inherit (zone 62, keep-initiative 58, move subtly/boldly 61 across
-   9 eps; eps 2/4/5/10 carry it), Shifting E02–E05 and E15–E18
-   (zone 97/13 eps, initiative 57/8), and Kanly. Apostates barely
-   touches it (zone 9 mentions/3 eps in ep6–15, defeat 0 in all 17).
-3. **Advancement is the rarest exercised system.** Keyword hits:
-   Inherit ep5–6 only (10 AP granted ep6), Shifting E08/E12 (1 AP
-   each) + E00 XP-trigger teach, Garblag b2-s0 mention. No table
-   spends AP on mic in the deep-mined set.
-4. **Creation is house-first everywhere it is recorded** (Apostates
-   ep0, Inherit ep0, Garblag b2-s0, Shifting E00–E01) — and house
-   creation is absent in-app (gaps 37/47).
+1. **Pools are the game.** Momentum appears in every triaged episode of every series (Apostates 6–15: 231 mentions/10 eps; Inherit 1–8,10: 459/9; Shifting: 647/23; Garblag: 304/16). Threat nearly as universal. Determination is table-dependent: central at Garblag (78/15 eps) and Apostates (48/9 in ep6–15), near-absent at Shifting Sands (15 mentions, 6/23 eps, mostly E18) — "determination that we never use" (ss-post 0:11:22).
+2. **Conflict is real but concentrated.** Zones/initiative are dense in Inherit (zone 62, keep-initiative 58, move subtly/boldly 61 across 9 eps; eps 2/4/5/10 carry it), Shifting E02–E05 and E15–E18 (zone 97/13 eps, initiative 57/8), and Kanly. Apostates barely touches it (zone 9 mentions/3 eps in ep6–15, defeat 0 in all 17).
+3. **Advancement is the rarest exercised system.** Keyword hits: Inherit ep5–6 only (10 AP granted ep6), Shifting E08/E12 (1 AP each) + E00 XP-trigger teach, Garblag b2-s0 mention. No table spends AP on mic in the deep-mined set.
+4. **Creation is house-first everywhere it is recorded** (Apostates ep0, Inherit ep0, Garblag b2-s0, Shifting E00–E01) — and house creation is absent in-app (gaps 37/47).
 
 ## Inventory
 
@@ -130,25 +105,10 @@ test), **Partial / gap** (core exists, named piece missing — gap #),
 
 ### Present in app, absent from corpus
 
-Depthcrawl loop (Entrance/deeper/around, Getting Lost, Seeking,
-generated tables, swimlane map), Encounter Builder + Run Conflict
-hand-off, macro pointcrawl/transit lounge/return delves/Ever-Shifting,
-Abstract Imperium pivots, procedural character generation, dataset
-authoring. No episode in any series generated a delve or travelled a
-pointcrawl. Per the legacy-bookkeeping-cost thesis, absence here is
-ambiguous evidence: these may be activities deleted by bookkeeping
-cost rather than unwanted ones.
+Depthcrawl loop (Entrance/deeper/around, Getting Lost, Seeking, generated tables, swimlane map), Encounter Builder + Run Conflict hand-off, macro pointcrawl/transit lounge/return delves/Ever-Shifting, Abstract Imperium pivots, procedural character generation, dataset authoring. No episode in any series generated a delve or travelled a pointcrawl. Per the legacy-bookkeeping-cost thesis, absence here is ambiguous evidence: these may be activities deleted by bookkeeping cost rather than unwanted ones.
 
 ## Reading the inventory
 
-- **Build pressure, by frequency × absence:** pool ledger/banked items
-  and roller adjudication (statement toggle, crit display, difficulty
-  provenance) tax every roll in every series; trait/talent effects and
-  supporting characters are Shifting/Inherit staples with no app state;
-  house creation is universal at session zero and absent.
-- **Validated as built:** core test, bonus dice, assist, conflict
-  zones/initiative/defeat/resist/target-asset — exercised in anger at
-  three tables (Inherit, Shifting, Kanly), with price divergences
-  (Keep Initiative, complication buy-off) as the open config question.
-- **Unvalidated:** advancement spends, and everything in the
-  app-only list above.
+- **Build pressure, by frequency × absence:** pool ledger/banked items and roller adjudication (statement toggle, crit display, difficulty provenance) tax every roll in every series; trait/talent effects and supporting characters are Shifting/Inherit staples with no app state; house creation is universal at session zero and absent.
+- **Validated as built:** core test, bonus dice, assist, conflict zones/initiative/defeat/resist/target-asset — exercised in anger at three tables (Inherit, Shifting, Kanly), with price divergences (Keep Initiative, complication buy-off) as the open config question.
+- **Unvalidated:** advancement spends, and everything in the app-only list above.

@@ -1,220 +1,94 @@
 # Actual-Play Gaps — Apostates of Dune, Episode 1
 
-Evidence base: Happy Jacks RPG, **“DUNE01 | Apostates of Dune”**
-(2h43m), downloaded from the show's public feed and transcribed
-locally. Timestamps below are episode time. The transcript is kept
-local and is not redistributed; this doc records observations, not
-transcript text.
+Evidence base: Happy Jacks RPG, **“DUNE01 | Apostates of Dune”** (2h43m), downloaded from the show's public feed and transcribed locally. Timestamps below are episode time. The transcript is kept local and is not redistributed; this doc records observations, not transcript text.
 
 ## The headline finding
 
-In 2h43m of real play there was **no conflict, no zones, no
-initiative, no defeat tracks, no assets in play, and not one
-Momentum or Threat spend**. The GM explicitly deferred Momentum and
-Threat at 1:26:42 (“we'll get into that later”) and never returned
-to them. Forty-minute stretches (roughly 1:00–1:40) ran with zero
-mechanics: relationship scenes, house politics, travel.
+In 2h43m of real play there was **no conflict, no zones, no initiative, no defeat tracks, no assets in play, and not one Momentum or Threat spend**. The GM explicitly deferred Momentum and Threat at 1:26:42 (“we'll get into that later”) and never returned to them. Forty-minute stretches (roughly 1:00–1:40) ran with zero mechanics: relationship scenes, house politics, travel.
 
-What the session *did* consist of, mechanically, was a handful of
-skill tests, each one taught at its first appearance and negotiated
-conversationally — which skill, which drive and why, whether a
-drive statement applies, whether a focus crits. The gaps below are
-ordered by how directly they would have helped *this* table.
+What the session *did* consist of, mechanically, was a handful of skill tests, each one taught at its first appearance and negotiated conversationally — which skill, which drive and why, whether a drive statement applies, whether a focus crits. The gaps below are ordered by how directly they would have helped *this* table.
 
-Each gap: **evidence** (timestamped), **current app state**,
-**proposed change**, **priority**.
+Each gap: **evidence** (timestamped), **current app state**, **proposed change**, **priority**.
 
 ---
 
 ## 1. Teach-as-you-go roller
 
-**Evidence.** First roll at 0:31:30 is explicitly a teaching roll:
-GM names the skill (Communicate), the player chooses the drive
-(Duty), GM explains target number, Difficulty 1, and success
-counting, framing it as easing into the system. Every later
-mechanic gets the same treatment at first appearance — Determination
-at 1:50:39, ally assistance at 2:16:00 (explained from scratch:
-one die, own target number, successes add).
+**Evidence.** First roll at 0:31:30 is explicitly a teaching roll: GM names the skill (Communicate), the player chooses the drive (Duty), GM explains target number, Difficulty 1, and success counting, framing it as easing into the system. Every later mechanic gets the same treatment at first appearance — Determination at 1:50:39, ally assistance at 2:16:00 (explained from scratch: one die, own target number, successes add).
 
-**Current state.** The roller (`skill-roller` in
-`src/studio/projections.jank`) presents skill, drive, difficulty,
-modifiers, assist, and bonus dice as a flat control cluster. It
-assumes the GM already knows the sequence and the vocabulary. There
-is no first-use explanation anywhere; the user guide explains, but
-nobody reads a guide mid-scene.
+**Current state.** The roller (`skill-roller` in `src/studio/projections.jank`) presents skill, drive, difficulty, modifiers, assist, and bonus dice as a flat control cluster. It assumes the GM already knows the sequence and the vocabulary. There is no first-use explanation anywhere; the user guide explains, but nobody reads a guide mid-scene.
 
-**Proposed change.** Sequence the roller as a prompt chain —
-skill → drive → statement applies? → focus? → difficulty — with a
-one-line explanation attached to each step the first time it is
-used in a campaign, dismissible and thereafter silent. This is
-just-in-time cueing, the same principle as the creation checklist,
-applied to resolution. Track “seen” flags in campaign state so the
-teaching happens once per table, not once per session.
+**Proposed change.** Sequence the roller as a prompt chain — skill → drive → statement applies? → focus? → difficulty — with a one-line explanation attached to each step the first time it is used in a campaign, dismissible and thereafter silent. This is just-in-time cueing, the same principle as the creation checklist, applied to resolution. Track “seen” flags in campaign state so the teaching happens once per table, not once per session.
 
-**Priority: High.** This is how the game is actually taught at the
-table; the tool should carry that load instead of the GM's memory.
+**Priority: High.** This is how the game is actually taught at the table; the tool should carry that load instead of the GM's memory.
 
 ## 2. Statement-applicability adjudication
 
-**Evidence.** Drive choice was never a silent list pick. At 0:41:23
-the sparring contest's drive is negotiated through motivation
-(“duty to my mentor, not the house”). At 1:49:32, the group
-Understand roll, each player argues drive + statement applicability
-— “does ‘those who have true power seldom need use it’ apply?” —
-the table negotiates and the GM rules. This was the longest
-negotiation in every roll that had one. At 1:50:39 a statement
-ruling positive is what unlocks the Determination spend.
+**Evidence.** Drive choice was never a silent list pick. At 0:41:23 the sparring contest's drive is negotiated through motivation (“duty to my mentor, not the house”). At 1:49:32, the group Understand roll, each player argues drive + statement applicability — “does ‘those who have true power seldom need use it’ apply?” — the table negotiates and the GM rules. This was the longest negotiation in every roll that had one. At 1:50:39 a statement ruling positive is what unlocks the Determination spend.
 
-**Current state.** The roller takes a drive keyword; the character's
-statement text for that drive is not shown in the roller slice, and
-there is no applies / contradicts / neither state. Determination
-spends exist in the drive panel, disconnected from the roll being
-built.
+**Current state.** The roller takes a drive keyword; the character's statement text for that drive is not shown in the roller slice, and there is no applies / contradicts / neither state. Determination spends exist in the drive panel, disconnected from the roll being built.
 
-**Proposed change.** Show the selected drive's statement text
-inline in the roller, with a three-way toggle: **applies** (enables
-Determination spend, set a die to 1), **contradicts** (offers Drive
-Challenge), **neither**. The toggle records the GM's ruling; it does
-not adjudicate. This puts the app's one interactive element exactly
-where the table's longest conversation already happens.
+**Proposed change.** Show the selected drive's statement text inline in the roller, with a three-way toggle: **applies** (enables Determination spend, set a die to 1), **contradicts** (offers Drive Challenge), **neither**. The toggle records the GM's ruling; it does not adjudicate. This puts the app's one interactive element exactly where the table's longest conversation already happens.
 
 **Priority: High.** Highest-frequency friction observed.
 
 ## 3. Focus crit threshold display
 
-**Evidence.** 0:42:40–0:43:42: the table spends roughly a minute
-unsure whether focus crits trigger at or under the *skill* or at or
-under the *target number*, and whether a natural 1 stacks on top.
-This is a real hesitation point in the first contest of the
-campaign.
+**Evidence.** 0:42:40–0:43:42: the table spends roughly a minute unsure whether focus crits trigger at or under the *skill* or at or under the *target number*, and whether a natural 1 stacks on top. This is a real hesitation point in the first contest of the campaign.
 
-**Current state.** The core computes it correctly
-(`src/depthcrawl/character/resolution.jank`: crit threshold is the
-skill rating with focus, else 1; a die at or under threshold scores
-2 successes — no stacking question arises because it is one
-comparison). But the roller projection exposes `:target-number` and
-`:focus?` without exposing the crit threshold, so the UI cannot
-show the number the table was arguing about.
+**Current state.** The core computes it correctly (`src/depthcrawl/character/resolution.jank`: crit threshold is the skill rating with focus, else 1; a die at or under threshold scores 2 successes — no stacking question arises because it is one comparison). But the roller projection exposes `:target-number` and `:focus?` without exposing the crit threshold, so the UI cannot show the number the table was arguing about.
 
-**Proposed change.** Project `:crit-threshold` (and
-`:complication-min`, already projected as `:comp-min`) and render
-one quiet line in the roller: “Crit ≤ Skill 7 · Complication ≥ 20”.
-After a roll, mark each die with why it scored what it scored.
+**Proposed change.** Project `:crit-threshold` (and `:complication-min`, already projected as `:comp-min`) and render one quiet line in the roller: “Crit ≤ Skill 7 · Complication ≥ 20”. After a roll, mark each die with why it scored what it scored.
 
-**Priority: High.** Cheap, and it deletes a minute of table
-confusion verbatim.
+**Priority: High.** Cheap, and it deletes a minute of table confusion verbatim.
 
 ## 4. Difficulty 0 / graded outcomes
 
-**Evidence.** 1:52:24: the GM calls a Difficulty 0 roll because he
-wants *degree of revelation*, not pass/fail — successes grade how
-much opens up.
+**Evidence.** 1:52:24: the GM calls a Difficulty 0 roll because he wants *degree of revelation*, not pass/fail — successes grade how much opens up.
 
-**Current state.** The core already supports this:
-`effective-difficulty` clamps 0..5, Difficulty 0 passes, and
-`:surplus` (successes − difficulty) is computed. But the UI frames
-every result as passed/failed plus momentum gained, so a graded
-roll reads as a trivial pass and the interesting number — how many
-successes — is demoted.
+**Current state.** The core already supports this: `effective-difficulty` clamps 0..5, Difficulty 0 passes, and `:surplus` (successes − difficulty) is computed. But the UI frames every result as passed/failed plus momentum gained, so a graded roll reads as a trivial pass and the interesting number — how many successes — is demoted.
 
-**Proposed change.** When difficulty is 0, label the roll “graded”
-in the roller and present the result as a success count with
-surplus framing (“3 successes — how much does that reveal?”), not
-pass/fail. No core change; projection + label only.
+**Proposed change.** When difficulty is 0, label the roll “graded” in the roller and present the result as a success count with surplus framing (“3 successes — how much does that reveal?”), not pass/fail. No core change; projection + label only.
 
 **Priority: Medium.** Core is done; this is presentation honesty.
 
 ## 5. Deferred complication bank
 
-**Evidence.** Twice the GM banks a complication instead of resolving
-it: 1:56:00 (natural 20 on a success — “need not play out
-immediately”) and 2:20:03 (zero successes plus a natural 20, banked
-as a vision for later). Deferred is the GM's default, not the
-exception.
+**Evidence.** Twice the GM banks a complication instead of resolving it: 1:56:00 (natural 20 on a success — “need not play out immediately”) and 2:20:03 (zero successes plus a natural 20, banked as a vision for later). Deferred is the GM's default, not the exception.
 
-**Current state.** Complications are counted per roll
-(`:complications`, `:complications-by-char`) and characters carry
-`:active-complications`, but there is no list of *what* was banked,
-for whom, or since when. A banked complication is invisible the
-moment the next roll happens — exactly when the GM needs the
-reminder.
+**Current state.** Complications are counted per roll (`:complications`, `:complications-by-char`) and characters carry `:active-complications`, but there is no list of *what* was banked, for whom, or since when. A banked complication is invisible the moment the next roll happens — exactly when the GM needs the reminder.
 
-**Proposed change.** A banked-complications list in campaign state:
-each entry records character, originating roll, timestamp/scene,
-and a free-text GM note; surfaced as a quiet strip (like the pinned
-scene) with resolve/dismiss. Rolling a complication offers “bank”
-as the default action, “play now” as the alternative — matching
-observed GM behavior rather than the book's implied immediacy.
+**Proposed change.** A banked-complications list in campaign state: each entry records character, originating roll, timestamp/scene, and a free-text GM note; surfaced as a quiet strip (like the pinned scene) with resolve/dismiss. Rolling a complication offers “bank” as the default action, “play now” as the alternative — matching observed GM behavior rather than the book's implied immediacy.
 
-**Priority: Medium-High.** Matches real GM workflow; prevents
-dropped threads across sessions (it persists in campaign save).
+**Priority: Medium-High.** Matches real GM workflow; prevents dropped threads across sessions (it persists in campaign save).
 
 ## 6. Determination vs Momentum disambiguation
 
-**Evidence.** 2:17:22: a player asks where Determination is on the
-sheet; the GM accidentally calls it “your one point of momentum per
-session.” If the GM conflates them, players have no chance. The two
-pools also differ in kind: Momentum is a shared group pool (cap 6),
-Determination is per-character (max 3) and statement-gated.
+**Evidence.** 2:17:22: a player asks where Determination is on the sheet; the GM accidentally calls it “your one point of momentum per session.” If the GM conflates them, players have no chance. The two pools also differ in kind: Momentum is a shared group pool (cap 6), Determination is per-character (max 3) and statement-gated.
 
-**Current state.** The app already separates them spatially —
-Momentum/Threat in the persistent utilities bar, Determination in
-the drive panel — and semantically by token color
-(`:signal/momentum` vs `:signal/determination`). But both are bare
-numbers with similar names, and nothing states the difference at
-the point of use.
+**Current state.** The app already separates them spatially — Momentum/Threat in the persistent utilities bar, Determination in the drive panel — and semantically by token color (`:signal/momentum` vs `:signal/determination`). But both are bare numbers with similar names, and nothing states the difference at the point of use.
 
-**Proposed change.** Never show either pool as a bare number:
-“Momentum (group) 3/6” in the utilities bar, “Determination
-(personal, statement) 1/3” in the drive panel, with the qualifier
-dropped only after first use (see gap 1). Keep the color separation;
-add shape/label separation so color is not the only channel.
+**Proposed change.** Never show either pool as a bare number: “Momentum (group) 3/6” in the utilities bar, “Determination (personal, statement) 1/3” in the drive panel, with the qualifier dropped only after first use (see gap 1). Keep the color separation; add shape/label separation so color is not the only channel.
 
-**Priority: Medium.** Cheap labeling fix for a demonstrated
-confusion.
+**Priority: Medium.** Cheap labeling fix for a demonstrated confusion.
 
 ## 7. No-roll affordance / scene notes as primary surface
 
-**Evidence.** The default is *no roll*: at 0:13:55 a player asks to
-roll for Mentat recall and the GM declines — that is simply what
-Mentats do. At 2:11:07 the GM again says no roll is needed; the
-player asks to roll anyway and the GM converts it to a Difficulty 2
-Understand. Most of the episode needed scene, NPC, and relationship
-notes, not mechanics. The conflict machinery — the largest part of
-this app — would have gone untouched for the entire session.
+**Evidence.** The default is *no roll*: at 0:13:55 a player asks to roll for Mentat recall and the GM declines — that is simply what Mentats do. At 2:11:07 the GM again says no roll is needed; the player asks to roll anyway and the GM converts it to a Difficulty 2 Understand. Most of the episode needed scene, NPC, and relationship notes, not mechanics. The conflict machinery — the largest part of this app — would have gone untouched for the entire session.
 
-**Current state.** The app's primary surfaces are delve cards
-(read-aloud + GM notes) and, on escalation, conflict. There is no
-free-form scene/NPC note surface; a GM running a politics scene has
-nowhere in the app to put the thing they are actually tracking.
-Read-aloud + GM notes cards are the right *shape* — they just only
-exist for generated delve nodes.
+**Current state.** The app's primary surfaces are delve cards (read-aloud + GM notes) and, on escalation, conflict. There is no free-form scene/NPC note surface; a GM running a politics scene has nowhere in the app to put the thing they are actually tracking. Read-aloud + GM notes cards are the right *shape* — they just only exist for generated delve nodes.
 
-**Proposed change.** A scene card the GM can create by hand: title,
-read-aloud, GM notes, attached NPCs — same three-zone card, no
-generation required. Plus a “no roll needed” outcome in the roller
-that records the ruling (who, what, why) so declined rolls are
-visible as decisions rather than absences. Do not build more
-conflict surface until a session actually reaches conflict.
+**Proposed change.** A scene card the GM can create by hand: title, read-aloud, GM notes, attached NPCs — same three-zone card, no generation required. Plus a “no roll needed” outcome in the roller that records the ruling (who, what, why) so declined rolls are visible as decisions rather than absences. Do not build more conflict surface until a session actually reaches conflict.
 
-**Priority: Medium.** Directionally important — it rebalances the
-app toward where session time actually goes — but larger than
-gaps 1–3.
+**Priority: Medium.** Directionally important — it rebalances the app toward where session time actually goes — but larger than gaps 1–3.
 
 ## 8. Creation in Play is a real table pattern
 
-**Evidence.** 0:33:27: one player missed session zero; the GM
-explains their undefined talents, assets, and drives will be
-defined during play. This is Story C happening unprompted at a real
-table.
+**Evidence.** 0:33:27: one player missed session zero; the GM explains their undefined talents, assets, and drives will be defined during play. This is Story C happening unprompted at a real table.
 
-**Current state.** Already built: lock-once in-play slot filling,
-auto-promotion to complete, creation checklist that vanishes on
-completion, advancement gated until complete (Gap 1, Story C).
+**Current state.** Already built: lock-once in-play slot filling, auto-promotion to complete, creation checklist that vanishes on completion, advancement gated until complete (Gap 1, Story C).
 
-**Proposed change.** None. Recorded here as validation: the
-feature matches observed practice, including the GM explaining it
-in one sentence — which is the bar its UI copy should meet.
+**Proposed change.** None. Recorded here as validation: the feature matches observed practice, including the GM explaining it in one sentence — which is the bar its UI copy should meet.
 
 **Priority: —** (closed; evidence only)
 
@@ -222,228 +96,91 @@ in one sentence — which is the bar its UI copy should meet.
 
 ## What this episode does *not* evidence
 
-No conflict, zones, initiative, defeat tracks, asset play, or
-Momentum/Threat economy occurred, so this episode says nothing —
-good or bad — about the Conflict workspace, Run Conflict hand-off,
-or pool tuning. Those remain validated only by rules text and
-scenario tests until an episode (or a live GM test per
-`docs/gm-usability-test.md`) exercises them. Episode 2 is being
-pulled for the same treatment; expect this doc to gain a companion
-or a revision once it lands.
+No conflict, zones, initiative, defeat tracks, asset play, or Momentum/Threat economy occurred, so this episode says nothing — good or bad — about the Conflict workspace, Run Conflict hand-off, or pool tuning. Those remain validated only by rules text and scenario tests until an episode (or a live GM test per `docs/gm-usability-test.md`) exercises them. Episode 2 is being pulled for the same treatment; expect this doc to gain a companion or a revision once it lands.
 
 ---
 
 # Episode 2 — pools arrive, and accounting is the game
 
-Evidence base: **“DUNE02 | Apostates of Dune”** (2h50m), same feed,
-transcribed locally in 15-minute chunks; timestamps are episode
-time. Episode 2 inverts episode 1's headline: Momentum, Threat, and
-Determination are now spent constantly, an extended test carries
-the set-piece, and a duel finally starts. What it exposes is not
-missing machinery so much as *bookkeeping load* — the table's
-friction is tracking, remembering, and re-deriving numbers the app
-already knows.
+Evidence base: **“DUNE02 | Apostates of Dune”** (2h50m), same feed, transcribed locally in 15-minute chunks; timestamps are episode time. Episode 2 inverts episode 1's headline: Momentum, Threat, and Determination are now spent constantly, an extended test carries the set-piece, and a duel finally starts. What it exposes is not missing machinery so much as *bookkeeping load* — the table's friction is tracking, remembering, and re-deriving numbers the app already knows.
 
-Revised ordering, by observed friction: **pool accounting first**,
-then the extended test as workhorse, the banked-items list,
-missing assets, crit threshold, difficulty negotiation, teach
-moments, and the mechanic-free stretches that still frame it all.
+Revised ordering, by observed friction: **pool accounting first**, then the extended test as workhorse, the banked-items list, missing assets, crit threshold, difficulty negotiation, teach moments, and the mechanic-free stretches that still frame it all.
 
 ## 9. Pool accounting is the #1 friction
 
-**Evidence.** Pools enter at 0:20:02 (3 successes build 3 Momentum
-on a Difficulty 0 teaching roll) and never leave. The GM slips
-pools mid-sentence at 0:26:46 — “spend momentum to up that to
-three… or I mean spend a threat” — raising Difficulty 2→3 with
-Threat. A player asks “it costs one momentum or one determination?”
-at 0:37:03. Momentum spends need a menu recited aloud
-(0:37:54–0:39:35: extra die, create trait/asset for 2, obtain
-information at one question per point, refund if the GM cannot
-answer, 0:39:18). Determination count is unknown at 0:27:46 (“I
-don't know how many I have”), triggering a book lookup
-(0:27:50–0:28:16: one at adventure start, max three). At 1:54:16
-the table notes “a decent stack of momentum” and the GM coaches
-spending freely because hoarded Momentum does nothing
-(1:54:29–1:54:47). At 2:18:18 the GM admits “I forgot to put the
-two additional momentum from Cassandra's” roll. Threat buys dice
-escalatingly in the duel (2:18:51, then two more at 2:19:04).
+**Evidence.** Pools enter at 0:20:02 (3 successes build 3 Momentum on a Difficulty 0 teaching roll) and never leave. The GM slips pools mid-sentence at 0:26:46 — “spend momentum to up that to three… or I mean spend a threat” — raising Difficulty 2→3 with Threat. A player asks “it costs one momentum or one determination?” at 0:37:03. Momentum spends need a menu recited aloud (0:37:54–0:39:35: extra die, create trait/asset for 2, obtain information at one question per point, refund if the GM cannot answer, 0:39:18). Determination count is unknown at 0:27:46 (“I don't know how many I have”), triggering a book lookup (0:27:50–0:28:16: one at adventure start, max three). At 1:54:16 the table notes “a decent stack of momentum” and the GM coaches spending freely because hoarded Momentum does nothing (1:54:29–1:54:47). At 2:18:18 the GM admits “I forgot to put the two additional momentum from Cassandra's” roll. Threat buys dice escalatingly in the duel (2:18:51, then two more at 2:19:04).
 
-**Current state.** Pools exist and are persistent in the utilities
-bar, but gains/spends are manual adjustments; nothing prompts
-“+2 Momentum from that roll,” records *why* a point moved, or
-shows the spend menu at the moment of decision. Episode 1 gap 6
-(disambiguation) is confirmed and upgraded: the pools are not
-merely confusable, they are *unaudited*.
+**Current state.** Pools exist and are persistent in the utilities bar, but gains/spends are manual adjustments; nothing prompts “+2 Momentum from that roll,” records *why* a point moved, or shows the spend menu at the moment of decision. Episode 1 gap 6 (disambiguation) is confirmed and upgraded: the pools are not merely confusable, they are *unaudited*.
 
-**Proposed change.** Make every pool movement a ledger entry
-attached to its cause (roll, talent, GM spend) with one-tap
-confirm on gains the roller already computed; show the Momentum
-spend menu (extra die / create asset / obtain information /
-refund rule) inline post-roll; Determination count on the sheet
-face, never a lookup. Forgotten gains (2:18:18) should be
-impossible by construction: surplus successes propose the gain,
-the GM only declines.
+**Proposed change.** Make every pool movement a ledger entry attached to its cause (roll, talent, GM spend) with one-tap confirm on gains the roller already computed; show the Momentum spend menu (extra die / create asset / obtain information / refund rule) inline post-roll; Determination count on the sheet face, never a lookup. Forgotten gains (2:18:18) should be impossible by construction: surplus successes propose the gain, the GM only declines.
 
 **Priority: Highest.** This is the session's continuous tax.
 
 ## 10. Extended test is the workhorse — and it's improvised
 
-**Evidence.** The set-piece chase runs 1:46:51–2:14:22 (~27
-minutes): extended test to 7 successes, anyone may contribute,
-failure subtracts, the infiltrator's successes undo progress
-one-for-one, three-round limit (1:48:14–1:49:43). Initiative order
-is itself negotiated — leaving the infiltrator last lets them keep
-the initiative and act twice (1:47:34–1:47:50). The scoring rule
-is renegotiated mid-test: all successes count, then only *extra*
-successes count (1:53:04–1:54:08), and re-litigated for the
-opponent at 2:00:51. Tracking is physical improvisation: “I don't
-know how to keep track of this on hash marks… I'm using a die”
-(2:01:02–2:01:13). The GM self-balances aloud at 1:57:14–1:57:40,
-noting the book's requirement-from-skill guidance. It ends at
-exactly 7 (2:14:22) and hands straight into the duel.
+**Evidence.** The set-piece chase runs 1:46:51–2:14:22 (~27 minutes): extended test to 7 successes, anyone may contribute, failure subtracts, the infiltrator's successes undo progress one-for-one, three-round limit (1:48:14–1:49:43). Initiative order is itself negotiated — leaving the infiltrator last lets them keep the initiative and act twice (1:47:34–1:47:50). The scoring rule is renegotiated mid-test: all successes count, then only *extra* successes count (1:53:04–1:54:08), and re-litigated for the opponent at 2:00:51. Tracking is physical improvisation: “I don't know how to keep track of this on hash marks… I'm using a die” (2:01:02–2:01:13). The GM self-balances aloud at 1:57:14–1:57:40, noting the book's requirement-from-skill guidance. It ends at exactly 7 (2:14:22) and hands straight into the duel.
 
-**Current state.** Extended tests exist in core
-(`start-extended-test` / `advance-extended-test`, progress vs
-requirement) but as a quiet register, not a scene: no rounds, no
-opponent subtraction, no contributor list, no initiative-order
-choice, no mid-test rule toggle.
+**Current state.** Extended tests exist in core (`start-extended-test` / `advance-extended-test`, progress vs requirement) but as a quiet register, not a scene: no rounds, no opponent subtraction, no contributor list, no initiative-order choice, no mid-test rule toggle.
 
-**Proposed change.** Promote the extended test to a first-class
-scene card like the pinned scene: requirement, progress, rounds
-remaining, whose turn, opponent clock, and the scoring rule
-(all vs extra successes) as an explicit, changeable setting —
-because this GM changed it live. Progress display replaces the
-hash-mark die. Keep-initiative risk (acting last) shown on the
-order picker.
+**Proposed change.** Promote the extended test to a first-class scene card like the pinned scene: requirement, progress, rounds remaining, whose turn, opponent clock, and the scoring rule (all vs extra successes) as an explicit, changeable setting — because this GM changed it live. Progress display replaces the hash-mark die. Keep-initiative risk (acting last) shown on the order picker.
 
-**Priority: High.** It carried the episode's climax; conflict
-machinery got the last fifteen minutes.
+**Priority: High.** It carried the episode's climax; conflict machinery got the last fifteen minutes.
 
 ## 11. Banked list: complications and questions persist
 
-**Evidence.** At 1:50:18 the GM spends the complication banked in
-episode 1: “I banked a complication from you last round or last
-session. I'm going to use that complication now.” Banking also
-applies to information: at 0:52:01 a player banks their second
-obtain-information question for later in the conversation, and the
-GM allows it. Deferred items survive across sessions and are
-redeemed at dramatically chosen moments.
+**Evidence.** At 1:50:18 the GM spends the complication banked in episode 1: “I banked a complication from you last round or last session. I'm going to use that complication now.” Banking also applies to information: at 0:52:01 a player banks their second obtain-information question for later in the conversation, and the GM allows it. Deferred items survive across sessions and are redeemed at dramatically chosen moments.
 
-**Current state.** Episode 1 gap 5 stands, now with cross-session
-proof. No banked list exists; complications are counts.
+**Current state.** Episode 1 gap 5 stands, now with cross-session proof. No banked list exists; complications are counts.
 
-**Proposed change.** As gap 5, generalized: one banked-items list
-(complications, unanswered questions, owed answers) persisted in
-campaign save, each with origin and a redeem action. This is now
-evidenced twice, in two forms, across two episodes.
+**Proposed change.** As gap 5, generalized: one banked-items list (complications, unanswered questions, owed answers) persisted in campaign save, each with origin and a redeem action. This is now evidenced twice, in two forms, across two episodes.
 
 **Priority: High** (upgraded from Medium-High).
 
 ## 12. Assets are missing at the table
 
-**Evidence.** At 0:37:25 the GM reminds players assets can be
-pulled in; responses: “I don't think we do” / “I have assets” /
-“I don't have any” / “You should have three” / “I think I have
-one… none of mine apply here because I can't shield or stab”
-(0:37:31–0:37:49). Creating an asset costs a rules search
-(0:37:54–0:38:44). When assets finally matter in the duel, the GM
-must teach that a blade *enables* the conflict rather than adding
-a bonus, and a shield forces extra successes to reach the
-personal zone (2:19:09–2:20:47).
+**Evidence.** At 0:37:25 the GM reminds players assets can be pulled in; responses: “I don't think we do” / “I have assets” / “I don't have any” / “You should have three” / “I think I have one… none of mine apply here because I can't shield or stab” (0:37:31–0:37:49). Creating an asset costs a rules search (0:37:54–0:38:44). When assets finally matter in the duel, the GM must teach that a blade *enables* the conflict rather than adding a bonus, and a shield forces extra successes to reach the personal zone (2:19:09–2:20:47).
 
-**Current state.** Assets exist on sheets and in conflict zones,
-but nothing surfaces “you have 3 assets, 1 tangible, none chosen”
-as a creation-completeness cue in play, and the roller does not
-prompt applicable assets (episode 1's applied-modifiers strip is
-manual).
+**Current state.** Assets exist on sheets and in conflict zones, but nothing surfaces “you have 3 assets, 1 tangible, none chosen” as a creation-completeness cue in play, and the roller does not prompt applicable assets (episode 1's applied-modifiers strip is manual).
 
-**Proposed change.** Asset slots as visible creation state
-(chosen/blank, tangible flagged) until filled — Creation in Play
-again — plus an asset prompt in the roller (“applicable asset?”)
-and plain-language asset effect lines (“enables attack”, “+1
-success to reach you”) instead of bare names.
+**Proposed change.** Asset slots as visible creation state (chosen/blank, tangible flagged) until filled — Creation in Play again — plus an asset prompt in the roller (“applicable asset?”) and plain-language asset effect lines (“enables attack”, “+1 success to reach you”) instead of bare names.
 
-**Priority: High.** A whole character-sheet section was absent
-from play until the duel forced it.
+**Priority: High.** A whole character-sheet section was absent from play until the duel forced it.
 
 ## 13. Crit threshold: taught wrong, repeatedly
 
-**Evidence.** The GM teaches focus crit as “anything you roll at
-or below your target number” at 0:27:32, 1:24:31, and 1:51:56;
-a player repeats it at 1:56:52 (“if it's both of them just being
-under the target number, then that's four”) and is not corrected.
-Episode 1's minute of confusion (gap 3) has resolved into a
-confidently wrong rule at this table.
+**Evidence.** The GM teaches focus crit as “anything you roll at or below your target number” at 0:27:32, 1:24:31, and 1:51:56; a player repeats it at 1:56:52 (“if it's both of them just being under the target number, then that's four”) and is not corrected. Episode 1's minute of confusion (gap 3) has resolved into a confidently wrong rule at this table.
 
-**Current state.** Core computes crit ≤ skill with focus; the
-roller still does not display the threshold.
+**Current state.** Core computes crit ≤ skill with focus; the roller still does not display the threshold.
 
-**Proposed change.** Gap 3, unchanged and now urgent: project and
-render “Crit ≤ Skill N” in the roller and mark dice post-roll.
-The app is the only participant who knows the rule; it should say
-so quietly on every roll.
+**Proposed change.** Gap 3, unchanged and now urgent: project and render “Crit ≤ Skill N” in the roller and mark dice post-roll. The app is the only participant who knows the rule; it should say so quietly on every roll.
 
 **Priority: High** (cheap; correctness, not convenience).
 
 ## 14. Difficulty is negotiated, not declared
 
-**Evidence.** Difficulty is argued into existence: Threat raises
-it (0:26:40, 0:36:14–0:36:25, 1:52:37), a talent lowers it to 0
-(2:02:05–2:02:12), a player asks “what is the difficulty?”
-(2:12:57) and the GM reasons aloud from the operative's elite
-status to Difficulty 2 (2:13:16–2:13:29). Drive choice is likewise
-negotiated (Duty vs Power, 0:35:41–0:36:11) and statement
-applicability ruled conversationally (0:36:32–0:37:01; neutral
-ruling at 1:56:31–1:56:43).
+**Evidence.** Difficulty is argued into existence: Threat raises it (0:26:40, 0:36:14–0:36:25, 1:52:37), a talent lowers it to 0 (2:02:05–2:02:12), a player asks “what is the difficulty?” (2:12:57) and the GM reasons aloud from the operative's elite status to Difficulty 2 (2:13:16–2:13:29). Drive choice is likewise negotiated (Duty vs Power, 0:35:41–0:36:11) and statement applicability ruled conversationally (0:36:32–0:37:01; neutral ruling at 1:56:31–1:56:43).
 
-**Current state.** Difficulty is a number input; its provenance
-(base, Threat raise, talent reduction) is not recorded, and
-statement ruling has no toggle (gap 2).
+**Current state.** Difficulty is a number input; its provenance (base, Threat raise, talent reduction) is not recorded, and statement ruling has no toggle (gap 2).
 
-**Proposed change.** Difficulty as a small ledger too: base ±
-modifiers with reasons, Threat spend attached. Statement toggle
-per gap 2, including the observed third state, *neutral* —
-neither applies nor contradicts.
+**Proposed change.** Difficulty as a small ledger too: base ± modifiers with reasons, Threat spend attached. Statement toggle per gap 2, including the observed third state, *neutral* — neither applies nor contradicts.
 
-**Priority: Medium-High.** Same ledger pattern as pools; build
-once, use twice.
+**Priority: Medium-High.** Same ledger pattern as pools; build once, use twice.
 
 ## 15. Teach moments are the UI copy
 
-**Evidence.** Determination gets a full teach (0:27:50–0:30:11:
-set a die to 1, re-roll, declaration, extra action, how it is
-earned). Momentum spends are recited as a menu (0:38:32–0:39:18).
-The extended test is taught before it runs (1:46:51–1:49:43).
-Talents are read aloud from the sheet (0:50:16–0:50:35 hyper
-awareness; 2:17:35–2:18:12 duel talents). Conflict asset rules
-are taught at first contact (2:19:09–2:20:47).
+**Evidence.** Determination gets a full teach (0:27:50–0:30:11: set a die to 1, re-roll, declaration, extra action, how it is earned). Momentum spends are recited as a menu (0:38:32–0:39:18). The extended test is taught before it runs (1:46:51–1:49:43). Talents are read aloud from the sheet (0:50:16–0:50:35 hyper awareness; 2:17:35–2:18:12 duel talents). Conflict asset rules are taught at first contact (2:19:09–2:20:47).
 
-**Current state.** Gap 1 (teach-as-you-go) confirmed at scale:
-every mechanic's first appearance carries a spoken tutorial the
-app could have carried.
+**Current state.** Gap 1 (teach-as-you-go) confirmed at scale: every mechanic's first appearance carries a spoken tutorial the app could have carried.
 
-**Proposed change.** Gap 1, with the episode's actual scripts as
-the copy source: one line per mechanic at first use, then silent.
-Talent text must be one tap from the roller — players read it
-aloud because the table needs the exact wording.
+**Proposed change.** Gap 1, with the episode's actual scripts as the copy source: one line per mechanic at first use, then silent. Talent text must be one tap from the roller — players read it aloud because the table needs the exact wording.
 
 **Priority: High**, merged with gap 1.
 
 ## 16. Mechanic-free stretches still frame everything
 
-**Evidence.** Rolls cluster: opening tests 0:19–0:46, an
-information spend at 0:50, one test at 1:23, then the extended
-test and duel 1:46–2:36. Between them, roughly 0:52–1:23 and
-1:25–1:46 are pure politics, family, and exposition; the GM
-explicitly declines a roll at 1:40:35. Even in the “mechanical”
-episode, most minutes need scene notes, not machinery (gap 7).
+**Evidence.** Rolls cluster: opening tests 0:19–0:46, an information spend at 0:50, one test at 1:23, then the extended test and duel 1:46–2:36. Between them, roughly 0:52–1:23 and 1:25–1:46 are pure politics, family, and exposition; the GM explicitly declines a roll at 1:40:35. Even in the “mechanical” episode, most minutes need scene notes, not machinery (gap 7).
 
-**Current state / proposed change.** Gap 7 stands: hand-made
-scene cards and a no-roll ruling record remain the surface for
-the majority of session time. Episode 2 adds that when mechanics
-*do* arrive, they arrive as a sustained set-piece (extended test
-→ duel), so entering that mode should be one gesture with pools,
-banked items, and assets already in view.
+**Current state / proposed change.** Gap 7 stands: hand-made scene cards and a no-roll ruling record remain the surface for the majority of session time. Episode 2 adds that when mechanics *do* arrive, they arrive as a sustained set-piece (extended test → duel), so entering that mode should be one gesture with pools, banked items, and assets already in view.
 
 **Priority: Medium**, unchanged.
 
@@ -451,977 +188,505 @@ banked items, and assets already in view.
 
 ## What episode 2 does not evidence
 
-Delve generation, macro travel, advancement, and defeat-track
-conflict (the duel is a single contested roll plus asset-zone
-teaching, resolved narratively) remain unexercised. The
-extended test, not conflict, is this system's observed
-set-piece engine.
+Delve generation, macro travel, advancement, and defeat-track conflict (the duel is a single contested roll plus asset-zone teaching, resolved narratively) remain unexercised. The extended test, not conflict, is this system's observed set-piece engine.
 
 ---
 
 ---
 # Episode 3 (DUNE03, 2h48m)
 
-Mechanics sparser than ep2: first roll 0:30:42, roughly eight
-test events, no conflict/zones/initiative/defeat/extended test/
-complications — third episode with conflict machinery
-unexercised. Long stretches are politics and exposition.
-Acceptance scenarios: `ap/ep3-*` in
-`src/depthcrawl/scenarios.jank`; table in
-`docs/actual-play-acceptance.md`.
+Mechanics sparser than ep2: first roll 0:30:42, roughly eight test events, no conflict/zones/initiative/defeat/extended test/ complications — third episode with conflict machinery unexercised. Long stretches are politics and exposition. Acceptance scenarios: `ap/ep3-*` in `src/depthcrawl/scenarios.jank`; table in `docs/actual-play-acceptance.md`.
 
 ## 17. Pool ledger and session lifecycle
 
-**Evidence.** Momentum retro-reconstructed aloud from three
-earlier rolls, 3+1+1, to a total of 5 (0:49:28); whether it
-expires at session end asked on the spot (0:49:51).
-Determination refill negotiated the same way: two carried in,
-one per session, spends confused (1:10:38–1:11:12).
+**Evidence.** Momentum retro-reconstructed aloud from three earlier rolls, 3+1+1, to a total of 5 (0:49:28); whether it expires at session end asked on the spot (0:49:51). Determination refill negotiated the same way: two carried in, one per session, spends confused (1:10:38–1:11:12).
 
-**Current state.** Pools are bare numbers (gap 9); no ledger,
-no session-boundary expiry/carryover rule in state, no refill.
+**Current state.** Pools are bare numbers (gap 9); no ledger, no session-boundary expiry/carryover rule in state, no refill.
 
-**Proposed change.** Gap 9 ledger plus explicit lifecycle:
-session start/end transitions for Momentum, Threat, and
-Determination, with the audit the table performed by hand
-available as a view.
+**Proposed change.** Gap 9 ledger plus explicit lifecycle: session start/end transitions for Momentum, Threat, and Determination, with the audit the table performed by hand available as a view.
 
 **Priority: High** (gap 9 upgraded).
 
 ## 18. Statement adjudication and its price
 
-**Evidence.** Drive choice argued in character terms before
-nearly every roll (Duty as *not* going beyond the job,
-0:32:28; Truth torn against Duty, 1:29:10). Statement
-activation priced as "burn one of those momentum" (1:09:22),
-then reroll cost — Momentum or Determination — negotiated
-(1:10:26).
+**Evidence.** Drive choice argued in character terms before nearly every roll (Duty as *not* going beyond the job, 0:32:28; Truth torn against Duty, 1:29:10). Statement activation priced as "burn one of those momentum" (1:09:22), then reroll cost — Momentum or Determination — negotiated (1:10:26).
 
-**Current state.** `:aligned?` asserted by caller; no statement
-toggle or cost label in the roller (gap 2).
+**Current state.** `:aligned?` asserted by caller; no statement toggle or cost label in the roller (gap 2).
 
-**Proposed change.** Gap 2 statement toggle with statement
-text and Determination cost on the control itself.
+**Proposed change.** Gap 2 statement toggle with statement text and Determination cost on the control itself.
 
 **Priority: High** (gap 2 upgraded).
 
 ## 19. Crit threshold: self-corrected, boundary still bites
 
-**Evidence.** Table corrects itself: focus crit is under the
-skill number, not under target (0:31:41), and recounts a roll
-from 6 successes to 4 under the corrected rule (0:33:51).
-Boundary language stays "under", and natural-1 stacking is
-queried again at 1:21:13 (5 corrected to 4).
+**Evidence.** Table corrects itself: focus crit is under the skill number, not under target (0:31:41), and recounts a roll from 6 successes to 4 under the corrected rule (0:33:51). Boundary language stays "under", and natural-1 stacking is queried again at 1:21:13 (5 corrected to 4).
 
-**Current state.** Core computes crit ≤ Skill; projection does
-not expose it (gap 3).
+**Current state.** Core computes crit ≤ Skill; projection does not expose it (gap 3).
 
-**Proposed change.** Display "Crit ≤ Skill N; natural 1 always
-2, never 4" in the roller (gap 3).
+**Proposed change.** Display "Crit ≤ Skill N; natural 1 always 2, never 4" in the roller (gap 3).
 
 **Priority: High** (gap 3 reconfirmed).
 
 ## 20. Surplus successes converted to a granted trait
 
-**Evidence.** Difficulty 0 research roll (1:28:37) with surplus
-converted by the GM into a granted trait, "General science
-literate", easing later scientist interactions (1:30:26).
-Earlier, 4 successes converted into answered questions
-(0:34:17).
+**Evidence.** Difficulty 0 research roll (1:28:37) with surplus converted by the GM into a granted trait, "General science literate", easing later scientist interactions (1:30:26). Earlier, 4 successes converted into answered questions (0:34:17).
 
-**Current state.** Surplus banks as Momentum only (capped 6,
-so surplus at cap is lost); trait declaration exists but costs
-Determination; no question bank (gap 11).
+**Current state.** Surplus banks as Momentum only (capped 6, so surplus at cap is lost); trait declaration exists but costs Determination; no question bank (gap 11).
 
-**Proposed change.** Surplus spend menu at roll time: bank
-Momentum, grant temporary trait, or bank questions — recorded
-in the banked-items list.
+**Proposed change.** Surplus spend menu at roll time: bank Momentum, grant temporary trait, or bank questions — recorded in the banked-items list.
 
-**Priority: Medium-High.** New flow, observed twice in one
-episode in two currencies.
+**Priority: Medium-High.** New flow, observed twice in one episode in two currencies.
 
 ## 21. Assets and talents as enablers, improvised
 
-**Evidence.** Asset allowed to add a d20, GM unsure that is
-how it works (0:33:00). Hyperawareness questioned, then ruled
-to enable participation in secret-language communication
-rather than modify the roll (1:20:41).
+**Evidence.** Asset allowed to add a d20, GM unsure that is how it works (0:33:00). Hyperawareness questioned, then ruled to enable participation in secret-language communication rather than modify the roll (1:20:41).
 
-**Current state.** Assets are sheet entries; no applicability
-prompt in the roller, no enabler state (gap 12).
+**Current state.** Assets are sheet entries; no applicability prompt in the roller, no enabler state (gap 12).
 
-**Proposed change.** Asset/talent applicability prompt in the
-roller: enables / extra die / reduces Difficulty, recorded
-with the roll.
+**Proposed change.** Asset/talent applicability prompt in the roller: enables / extra die / reduces Difficulty, recorded with the roll.
 
 **Priority: Medium-High.**
 
 ## 22. Parallel rolls, different skills per character
 
-**Evidence.** Discipline and Understand rolled in parallel for
-one scene (0:33:19); children scene split Discipline+Power
-(double 18) against Communicate+Power (3 successes) after
-per-character skill negotiation (2:06:11).
+**Evidence.** Discipline and Understand rolled in parallel for one scene (0:33:19); children scene split Discipline+Power (double 18) against Communicate+Power (3 successes) after per-character skill negotiation (2:06:11).
 
-**Current state.** Sequential single tests with manual selects;
-no parallel/group test command, no shared outcome.
+**Current state.** Sequential single tests with manual selects; no parallel/group test command, no shared outcome.
 
-**Proposed change.** Group/parallel test card: roster,
-per-character skill/drive/Difficulty, pooled Momentum
-accounting, per-character outcome.
+**Proposed change.** Group/parallel test card: roster, per-character skill/drive/Difficulty, pooled Momentum accounting, per-character outcome.
 
 **Priority: Medium-High.**
 
 ## 23. Difficulty 0 and mechanic-free stretches, again
 
-**Evidence.** Zero-Difficulty research roll as Momentum primer
-and trait source (1:28:37); GM wishes he had spent Threat to
-make a casual test harder (1:21:32). Most of the episode —
-roughly 0:00–0:30, 0:52–1:09, 1:37–2:06, 2:08–end — is
-mechanic-free politics and exposition.
+**Evidence.** Zero-Difficulty research roll as Momentum primer and trait source (1:28:37); GM wishes he had spent Threat to make a casual test harder (1:21:32). Most of the episode — roughly 0:00–0:30, 0:52–1:09, 1:37–2:06, 2:08–end — is mechanic-free politics and exposition.
 
-**Current state.** Difficulty 0 supported, framed as trivial
-pass (gap 4); scene notes surface absent (gap 7).
+**Current state.** Difficulty 0 supported, framed as trivial pass (gap 4); scene notes surface absent (gap 7).
 
-**Proposed change.** Gaps 4 and 7 stand; Difficulty 0 framed
-as graded/surplus-generating, notes primary.
+**Proposed change.** Gaps 4 and 7 stand; Difficulty 0 framed as graded/surplus-generating, notes primary.
 
 **Priority: Medium**, unchanged.
 
 ## What episode 3 does not evidence
 
-Conflict, zones, initiative, defeat tracks, extended tests,
-complications, delve generation, macro travel, and advancement
-remain unexercised. Pool accounting and statement adjudication
-are now the two best-evidenced frictions in the corpus.
+Conflict, zones, initiative, defeat tracks, extended tests, complications, delve generation, macro travel, and advancement remain unexercised. Pool accounting and statement adjudication are now the two best-evidenced frictions in the corpus.
 
 # Episode 4 (DUNE04, 2h16m)
 
-Mechanics cluster early (0:13–0:47), one Communicate set-piece
-(1:30–1:37), contested + self-roll (1:49–1:54); roughly
-0:52–1:30 and 1:55–end are mechanic-free. No conflict, zones,
-extended test, delve, or advancement. Acceptance scenarios:
-`ap/ep4-*` in `src/depthcrawl/scenarios.jank`; table in
-`docs/actual-play-acceptance.md`.
+Mechanics cluster early (0:13–0:47), one Communicate set-piece (1:30–1:37), contested + self-roll (1:49–1:54); roughly 0:52–1:30 and 1:55–end are mechanic-free. No conflict, zones, extended test, delve, or advancement. Acceptance scenarios: `ap/ep4-*` in `src/depthcrawl/scenarios.jank`; table in `docs/actual-play-acceptance.md`.
 
 ## 24. Complications must be bought with Threat to manifest
 
-**Evidence.** Self-roll Discipline+Duty, natural 20 (1:53:14–
-1:53:28); GM spends his *last* Threat to "buy that complication"
-(1:53:36) and admits forgetting the rule last time a 20 was
-rolled: Threat must be spent to engage/manifest a complication
-(1:53:43–1:53:53). Earlier banked complications (ep1/ep2) are
-the same object from the other side.
+**Evidence.** Self-roll Discipline+Duty, natural 20 (1:53:14– 1:53:28); GM spends his *last* Threat to "buy that complication" (1:53:36) and admits forgetting the rule last time a 20 was rolled: Threat must be spent to engage/manifest a complication (1:53:43–1:53:53). Earlier banked complications (ep1/ep2) are the same object from the other side.
 
-**Current state.** Complications are counted automatically in
-`:last-skill-test`; no pending/banked/activated state, no Threat
-activation command (scenario asserts `(:banked-items p)` nil).
+**Current state.** Complications are counted automatically in `:last-skill-test`; no pending/banked/activated state, no Threat activation command (scenario asserts `(:banked-items p)` nil).
 
-**Proposed change.** Banked-items list (gap 11) with complication
-entries in *pending* state; GM activates by spending Threat,
-or lets it lapse. Prompt at roll time so the rule is never
-forgotten again.
+**Proposed change.** Banked-items list (gap 11) with complication entries in *pending* state; GM activates by spending Threat, or lets it lapse. Prompt at roll time so the rule is never forgotten again.
 
-**Priority: High.** Third episode evidencing the bank; now with
-the activation price attached.
+**Priority: High.** Third episode evidencing the bank; now with the activation price attached.
 
 ## 25. Talent rerolls (Bolster) have no command
 
-**Evidence.** Failed Communicate test at the press conference
-(1:30:38–1:32:46): ally spends 2 Momentum on Bolster, failed
-pool rerolls, may substitute bolsterer's Discipline 6 for the
-skill (declined, Communicate 8 kept), reroll scores 2 vs Diff 2.
+**Evidence.** Failed Communicate test at the press conference (1:30:38–1:32:46): ally spends 2 Momentum on Bolster, failed pool rerolls, may substitute bolsterer's Discipline 6 for the skill (declined, Communicate 8 kept), reroll scores 2 vs Diff 2.
 
-**Current state.** Manual pool adjust + fresh skill test; the
-failed roll is overwritten, no reroll/talent provenance.
+**Current state.** Manual pool adjust + fresh skill test; the failed roll is overwritten, no reroll/talent provenance.
 
-**Proposed change.** Talent-aware reroll command: spend, optional
-skill substitution, both rolls retained in the ledger.
+**Proposed change.** Talent-aware reroll command: spend, optional skill substitution, both rolls retained in the ledger.
 
-**Priority: Medium-High.** First talent with a mechanical trigger
-in anger; talents otherwise read aloud (gap 15).
+**Priority: Medium-High.** First talent with a mechanical trigger in anger; talents otherwise read aloud (gap 15).
 
 ## 26. Group tests with per-character Difficulty
 
-**Evidence.** Everyone rolls Move to slip through the hotel
-(0:38:22): Diff 2 for all except Pyrrha, Diff 3 via Threat
-spend; cross-skill focus applicability negotiated (danger sense
-on a Move roll, 0:40:43); drive changed after rolling, target
-11 vs 9, GM keeps the rolled-against number (0:41:58–0:42:13);
-Pyrrha separated, surplus Momentum pooled (0:43:26).
+**Evidence.** Everyone rolls Move to slip through the hotel (0:38:22): Diff 2 for all except Pyrrha, Diff 3 via Threat spend; cross-skill focus applicability negotiated (danger sense on a Move roll, 0:40:43); drive changed after rolling, target 11 vs 9, GM keeps the rolled-against number (0:41:58–0:42:13); Pyrrha separated, surplus Momentum pooled (0:43:26).
 
-**Current state.** Sequential single tests with manual character
-selects; no group roster, per-character Difficulty, or shared
-outcome.
+**Current state.** Sequential single tests with manual character selects; no group roster, per-character Difficulty, or shared outcome.
 
-**Proposed change.** Group-test card: roster, per-character
-Difficulty/focus, one pooled Momentum accounting, separation/
-failure consequences recorded per character.
+**Proposed change.** Group-test card: roster, per-character Difficulty/focus, one pooled Momentum accounting, separation/ failure consequences recorded per character.
 
-**Priority: Medium-High.** Group rolls recur (ep1 1:49, ep4
-0:38); the negotiation is the friction, not the dice.
+**Priority: Medium-High.** Group rolls recur (ep1 1:49, ep4 0:38); the negotiation is the friction, not the dice.
 
 ## 27. Contested tests outside conflict
 
-**Evidence.** Understand vs NPC (1:49:03): GM spends Threat for
-NPC extra die, player spends Momentum for own extra die, NPC 3
-successes vs PC 2 (Justice) — PC fails to read him.
+**Evidence.** Understand vs NPC (1:49:03): GM spends Threat for NPC extra die, player spends Momentum for own extra die, NPC 3 successes vs PC 2 (Justice) — PC fails to read him.
 
-**Current state.** No opposed-test command; scenario fakes NPC
-successes as Difficulty 3. Conflict attack is the only contest.
+**Current state.** No opposed-test command; scenario fakes NPC successes as Difficulty 3. Conflict attack is the only contest.
 
-**Proposed change.** Opposed test: both pools, both spends,
-margin recorded; reusable for sparring (ep1) and social reads.
+**Proposed change.** Opposed test: both pools, both spends, margin recorded; reusable for sparring (ep1) and social reads.
 
 **Priority: Medium-High.**
 
 ## 28. Pool ledger, again — starting Threat and verbal audits
 
-**Evidence.** GM announces starting Threat 8 (0:13:48), spends it
-down across the episode to "this last threat" (1:53:36); players
-audit Momentum aloud before spending ("do we have two?", 1:37:13).
-Statement activation again mistakenly priced in Momentum instead
-of Determination (0:24:58–0:25:12); determination-vs-focus
-confusion recurs (0:40:12).
+**Evidence.** GM announces starting Threat 8 (0:13:48), spends it down across the episode to "this last threat" (1:53:36); players audit Momentum aloud before spending ("do we have two?", 1:37:13). Statement activation again mistakenly priced in Momentum instead of Determination (0:24:58–0:25:12); determination-vs-focus confusion recurs (0:40:12).
 
-**Current state.** Pools are bare numbers; spends are manual
-adjusts with no reason (gap 9).
+**Current state.** Pools are bare numbers; spends are manual adjusts with no reason (gap 9).
 
-**Proposed change.** Gap 9 ledger, with session-start Threat
-seeding and spend reasons; statement button labelled with its
-Determination cost (gap 6).
+**Proposed change.** Gap 9 ledger, with session-start Threat seeding and spend reasons; statement button labelled with its Determination cost (gap 6).
 
 **Priority: High** (gap 9, reconfirmed).
 
 ## 29. Momentum awarded for roleplay
 
-**Evidence.** GM awards 1 Momentum for a sibling connection
-moment (0:19:52) and again for Pyrrha choosing to stay in the
-room (1:18:39) — no roll involved either time.
+**Evidence.** GM awards 1 Momentum for a sibling connection moment (0:19:52) and again for Pyrrha choosing to stay in the room (1:18:39) — no roll involved either time.
 
-**Current state.** Manual pool adjust, indistinguishable from
-corrections.
+**Current state.** Manual pool adjust, indistinguishable from corrections.
 
-**Proposed change.** Award action with reason, in the ledger;
-one tap from the scene card (gap 7).
+**Proposed change.** Award action with reason, in the ledger; one tap from the scene card (gap 7).
 
-**Priority: Medium.** Cheap; makes the economy's social half
-visible.
+**Priority: Medium.** Cheap; makes the economy's social half visible.
 
 ## 30. Difficulty provenance, reconfirmed
 
-**Evidence.** Diff 3 raised to 4 by Threat, lowered back by
-composure focus (0:13:57–0:15:00); Diff 1 raised to 3 by three
-Threat (0:23:35–0:23:44) with stakes stated aloud (success =
-plan works, failure = plan proceeds badly); targeted Diff raise
-for one character (0:38:51).
+**Evidence.** Diff 3 raised to 4 by Threat, lowered back by composure focus (0:13:57–0:15:00); Diff 1 raised to 3 by three Threat (0:23:35–0:23:44) with stakes stated aloud (success = plan works, failure = plan proceeds badly); targeted Diff raise for one character (0:38:51).
 
-**Current state.** Modifiers exist (`:increase-diff`/
-`:reduce-diff`) but carry no Threat cost or stakes text.
+**Current state.** Modifiers exist (`:increase-diff`/ `:reduce-diff`) but carry no Threat cost or stakes text.
 
-**Proposed change.** Gap 14 difficulty ledger: base, Threat
-spends attached, stakes line recorded before rolling.
+**Proposed change.** Gap 14 difficulty ledger: base, Threat spends attached, stakes line recorded before rolling.
 
 **Priority: Medium-High** (gap 14, reconfirmed).
 
 ## What episode 4 does not evidence
 
-Conflict/zones/defeat tracks, extended tests, delve generation,
-macro travel, advancement, and asset use in anger remain
-unexercised. The observed set-pieces are still social: a press
-conference, a contested read, a self-roll against conscience.
+Conflict/zones/defeat tracks, extended tests, delve generation, macro travel, advancement, and asset use in anger remain unexercised. The observed set-pieces are still social: a press conference, a contested read, a self-roll against conscience.
 
 ---
 # Episode 5 (DUNE05, 2h43m)
 
-Twelve player rolls plus one GM contested roll; every
-substantive roll is information-gathering Understand except one
-group scene. Difficulty stated only twice, both Difficulty 2.
-Momentum earned 4, never spent; Threat spent twice.
-No extended test, conflict, zones, initiative, defeat, or
-Battle/Communicate rolls. Acceptance scenarios: `ap/ep5-*`;
-table in `docs/actual-play-acceptance.md`.
+Twelve player rolls plus one GM contested roll; every substantive roll is information-gathering Understand except one group scene. Difficulty stated only twice, both Difficulty 2. Momentum earned 4, never spent; Threat spent twice. No extended test, conflict, zones, initiative, defeat, or Battle/Communicate rolls. Acceptance scenarios: `ap/ep5-*`; table in `docs/actual-play-acceptance.md`.
 
 ## 31. Determination awarded as a bennie
 
-**Evidence.** GM awards 1 Determination for a disguise detail
-(0:54:45), explicitly acknowledging the house rule: used "more
-like bennies" for interesting choices, because RAW would
-require rolling constantly.
+**Evidence.** GM awards 1 Determination for a disguise detail (0:54:45), explicitly acknowledging the house rule: used "more like bennies" for interesting choices, because RAW would require rolling constantly.
 
-**Current state.** No award command; `gain-determination` is
-internal (drive recovery). Awards indistinguishable from edits.
+**Current state.** No award command; `gain-determination` is internal (drive recovery). Awards indistinguishable from edits.
 
-**Proposed change.** Award action with reason for Determination
-and Momentum (gap 29), in the pool ledger (gap 17).
+**Proposed change.** Award action with reason for Determination and Momentum (gap 29), in the pool ledger (gap 17).
 
-**Priority: Medium-High.** The GM is telling us the economy he
-actually wants.
+**Priority: Medium-High.** The GM is telling us the economy he actually wants.
 
 ## 32. Contested margin and assist accounting
 
-**Evidence.** Contested Understand+Power read (0:22:21):
-etiquette focus rejected, GM spends 1 Threat for extra die,
-assist success taught as adding to main pool, 2 vs 1 earns
-2 Momentum.
+**Evidence.** Contested Understand+Power read (0:22:21): etiquette focus rejected, GM spends 1 Threat for extra die, assist success taught as adding to main pool, 2 vs 1 earns 2 Momentum.
 
-**Current state.** No opposed-test command (gap 27); scenario
-fakes margin as Difficulty 0 surplus. Assist exists.
+**Current state.** No opposed-test command (gap 27); scenario fakes margin as Difficulty 0 surplus. Assist exists.
 
-**Proposed change.** Opposed test with both pools, spends,
-margin-to-Momentum rule explicit.
+**Proposed change.** Opposed test with both pools, spends, margin-to-Momentum rule explicit.
 
 **Priority: Medium-High** (gap 27 reconfirmed).
 
 ## 33. Complication activation needs the prompt
 
-**Evidence.** Natural 1 + 20 complication manifests immediately
-(0:45:43), counting ambiguous. Group sneak complication bought
-for 1 Threat only after a chat-mod reminder; GM teaches he
-would otherwise have imposed it unpaid (1:21:52).
+**Evidence.** Natural 1 + 20 complication manifests immediately (0:45:43), counting ambiguous. Group sneak complication bought for 1 Threat only after a chat-mod reminder; GM teaches he would otherwise have imposed it unpaid (1:21:52).
 
-**Current state.** Complications counted automatically; no
-pending/activated state or prompt (gap 24).
+**Current state.** Complications counted automatically; no pending/activated state or prompt (gap 24).
 
-**Proposed change.** Banked complication in pending state with
-Threat-activation prompt at roll time (gaps 11/24).
+**Proposed change.** Banked complication in pending state with Threat-activation prompt at roll time (gaps 11/24).
 
-**Priority: High.** The reminder came from chat; the app
-should be the reminder.
+**Priority: High.** The reminder came from chat; the app should be the reminder.
 
 ## 34. Assets granted, declined, conspicuous
 
-**Evidence.** Hidden stiletto granted in fiction, added to
-sheet, no roll/cost (0:35:49). Ixian damper offered then
-declined because visibly shimmering (2:16:28). Danger sense
-activates narratively, no roll/cost (~1:52:20).
+**Evidence.** Hidden stiletto granted in fiction, added to sheet, no roll/cost (0:35:49). Ixian damper offered then declined because visibly shimmering (2:16:28). Danger sense activates narratively, no roll/cost (~1:52:20).
 
-**Current state.** Asset add exists; no provenance, no
-conspicuousness/enabler state (gap 21).
+**Current state.** Asset add exists; no provenance, no conspicuousness/enabler state (gap 21).
 
-**Proposed change.** Asset provenance (granted/found/bought)
-and applicability prompt including downside/conspicuousness.
+**Proposed change.** Asset provenance (granted/found/bought) and applicability prompt including downside/conspicuousness.
 
 **Priority: Medium.**
 
 ## 35. Understand-only information economy, unstated Difficulty
 
-**Evidence.** Nearly every roll is Understand for information;
-Difficulty unstated in most, focus applicability ruled case by
-case (etiquette rejected, deductive reasoning/canny ruled out
-at 2:12:53), failure sometimes not declared. Payoff is intel
-and memorized floor plans, unformalized (1:02:33).
+**Evidence.** Nearly every roll is Understand for information; Difficulty unstated in most, focus applicability ruled case by case (etiquette rejected, deductive reasoning/canny ruled out at 2:12:53), failure sometimes not declared. Payoff is intel and memorized floor plans, unformalized (1:02:33).
 
-**Current state.** Roller requires Difficulty; no intel/
-question bank (gap 20), no focus-applicability record.
+**Current state.** Roller requires Difficulty; no intel/ question bank (gap 20), no focus-applicability record.
 
-**Proposed change.** Information-roll framing: question,
-focus ruling, Difficulty provenance (gap 30), payoff recorded
-as banked intel/trait.
+**Proposed change.** Information-roll framing: question, focus ruling, Difficulty provenance (gap 30), payoff recorded as banked intel/trait.
 
 **Priority: Medium-High.** This is the observed core loop.
 
 ## 36. Momentum earned, never spent; mechanic-free majority
 
-**Evidence.** Momentum +4 across episode, zero spends;
-Determination spend taught at first use (1:02:33). Mechanic-
-free stretches include 1:24–1:55 and 2:17–end.
+**Evidence.** Momentum +4 across episode, zero spends; Determination spend taught at first use (1:02:33). Mechanic- free stretches include 1:24–1:55 and 2:17–end.
 
-**Current state.** Pools bare numbers, spend menu absent at
-roll time (gaps 9/17); scene notes absent (gap 7).
+**Current state.** Pools bare numbers, spend menu absent at roll time (gaps 9/17); scene notes absent (gap 7).
 
-**Proposed change.** Spend-menu affordance beside pools;
-notes primary surface.
+**Proposed change.** Spend-menu affordance beside pools; notes primary surface.
 
 **Priority: Medium.**
 
 ## What episode 5 does not evidence
 
-Conflict, zones, initiative, defeat tracks, extended tests,
-delve generation, macro travel, advancement, and
-Battle/Communicate rolls remain unexercised — fifth episode.
-The observed game is social information-gathering with pool
-accounting; the machinery built for set-pieces remains
-unvalidated by play and justified, if at all, by the
-activities complexity currently deletes.
+Conflict, zones, initiative, defeat tracks, extended tests, delve generation, macro travel, advancement, and Battle/Communicate rolls remain unexercised — fifth episode. The observed game is social information-gathering with pool accounting; the machinery built for set-pieces remains unvalidated by play and justified, if at all, by the activities complexity currently deletes.
 
 # Episode 0 (DUNE00 Character Creation, 2h52m)
 
-Session zero. House creation first (~1h), then archetypes/
-skills/focuses/drives/talents, then relationship cards and
-secret loyalties. No skill tests; the only dice are random
-generation tables. Fourth player absent all session;
-talents, assets, and ambition deferred off-camera; nobody
-finalizes a character on mic. Acceptance scenarios:
-`ap/ep0-*`; table in `docs/actual-play-acceptance.md`.
+Session zero. House creation first (~1h), then archetypes/ skills/focuses/drives/talents, then relationship cards and secret loyalties. No skill tests; the only dice are random generation tables. Fourth player absent all session; talents, assets, and ambition deferred off-camera; nobody finalizes a character on mic. Acceptance scenarios: `ap/ep0-*`; table in `docs/actual-play-acceptance.md`.
 
 ## 37. House creation is absent entirely
 
-**Evidence.** House type chosen first (Nascent/Minor/Major/
-Great; table picks newly-elevated Major, 0:15–0:25), one
-primary + two secondary domains with a shipbuilding
-must-have imposed by the GM's story hook (0:25–0:40), house
-traits Industrial (domain) + Hospitable (reputation), each
-applicable to a character for 1 Momentum for an extra d20
-for the scene (0:52:30). Homeworld, name, banner, moons
-follow. Enemy houses generated last (gap 41).
+**Evidence.** House type chosen first (Nascent/Minor/Major/ Great; table picks newly-elevated Major, 0:15–0:25), one primary + two secondary domains with a shipbuilding must-have imposed by the GM's story hook (0:25–0:40), house traits Industrial (domain) + Hospitable (reputation), each applicable to a character for 1 Momentum for an extra d20 for the scene (0:52:30). Homeworld, name, banner, moons follow. Enemy houses generated last (gap 41).
 
-**Current state.** No house entity in party or campaign
-state; characters have a reputation trait and faction, but
-nothing records the house they belong to, its domains, or
-its traits. House-trait application is indistinguishable
-from a generic bonus-die purchase.
+**Current state.** No house entity in party or campaign state; characters have a reputation trait and faction, but nothing records the house they belong to, its domains, or its traits. House-trait application is indistinguishable from a generic bonus-die purchase.
 
-**Proposed change.** House record in campaign state: type,
-primary/secondary domains, domain + reputation traits,
-homeworld, enemy houses; apply-house-trait action spending
-Momentum with the trait named in the ledger (gap 17).
+**Proposed change.** House record in campaign state: type, primary/secondary domains, domain + reputation traits, homeworld, enemy houses; apply-house-trait action spending Momentum with the trait named in the ledger (gap 17).
 
-**Priority: High.** Session zero's first hour, and the
-fiction's central object for sixteen episodes, has nowhere
-to live in the app.
+**Priority: High.** Session zero's first hour, and the fiction's central object for sixteen episodes, has nowhere to live in the app.
 
 ## 38. Archetype/faction/talent content is placeholder
 
-**Evidence.** Warrior (Battle/Discipline), Spy
-(Understand/Move), courtier archetypes discussed by name
-(1:48–2:00); focus count negotiated from the book —
-archetype two, skill-over-6, two more — with visible
-confusion (2:02–2:08); 54 talents, faction mandatory talent
-counts in the three, faction-restricted talents, Bold
-parameterized per skill (2:08–2:13). Drive-statement
-threshold (6+) confused with focus threshold (5+).
+**Evidence.** Warrior (Battle/Discipline), Spy (Understand/Move), courtier archetypes discussed by name (1:48–2:00); focus count negotiated from the book — archetype two, skill-over-6, two more — with visible confusion (2:02–2:08); 54 talents, faction mandatory talent counts in the three, faction-restricted talents, Bold parameterized per skill (2:08–2:13). Drive-statement threshold (6+) confused with focus threshold (5+).
 
-**Current state.** Creation mechanics work (skill total 28,
-four focuses, three talents, mandatory talent, duplicate
-id+parameter rejected), but dataset archetypes are 20
-numbered placeholders with wrong secondary skills, factions
-5 placeholders, talents 12 of 54. A Warrior cannot be
-built as narrated.
+**Current state.** Creation mechanics work (skill total 28, four focuses, three talents, mandatory talent, duplicate id+parameter rejected), but dataset archetypes are 20 numbered placeholders with wrong secondary skills, factions 5 placeholders, talents 12 of 54. A Warrior cannot be built as narrated.
 
-**Proposed change.** Real archetype/faction/talent tables
-in the dataset (or a dataset-authoring path for them);
-creation checklist stating focus/statement thresholds at
-the slot, not in a book lookup.
+**Proposed change.** Real archetype/faction/talent tables in the dataset (or a dataset-authoring path for them); creation checklist stating focus/statement thresholds at the slot, not in a book lookup.
 
-**Priority: High.** Creation is the one subsystem session
-zero exercises end to end, and it is running on scaffolding.
+**Priority: High.** Creation is the one subsystem session zero exercises end to end, and it is running on scaffolding.
 
 ## 39. Relationships, loyalties, and house roles absent
 
-**Evidence.** Each character picks family relationship +
-house role (employee vs family, spymaster/warmaster/
-treasurer) + faction (1:04–1:18). Decuma-style relationship
-cards, one interparty + one NPC each, answered aloud
-(2:20–2:38). Secret top-three loyalties — house, faction,
-ideal/person — written for the GM, explicitly expected to
-change over the campaign (2:38–2:45).
+**Evidence.** Each character picks family relationship + house role (employee vs family, spymaster/warmaster/ treasurer) + faction (1:04–1:18). Decuma-style relationship cards, one interparty + one NPC each, answered aloud (2:20–2:38). Secret top-three loyalties — house, faction, ideal/person — written for the GM, explicitly expected to change over the campaign (2:38–2:45).
 
-**Current state.** No relationship, loyalty, role, or
-family state on characters or party; concept/background
-free text only.
+**Current state.** No relationship, loyalty, role, or family state on characters or party; concept/background free text only.
 
-**Proposed change.** Relationship entries (who, card/
-prompt, answer), ranked loyalties with history, house role
-field; GM-only visibility for secret loyalties.
+**Proposed change.** Relationship entries (who, card/ prompt, answer), ranked loyalties with history, house role field; GM-only visibility for secret loyalties.
 
-**Priority: Medium-High.** This is the material the
-mechanic-free stretches run on (gap 7); the finale's
-decisions are loyalty decisions.
+**Priority: Medium-High.** This is the material the mechanic-free stretches run on (gap 7); the finale's decisions are loyalty decisions.
 
 ## 40. Creation does not finish in the session
 
-**Evidence.** Talents/assets/ambition deferred off-camera
-(2:13), drives to be finished later, fourth player absent
-and folded in afterwards, loyalties handed in at the end
-(2:42–end). The table's creation is asynchronous and
-partial by design.
+**Evidence.** Talents/assets/ambition deferred off-camera (2:13), drives to be finished later, fourth player absent and folded in afterwards, loyalties handed in at the end (2:42–end). The table's creation is asynchronous and partial by design.
 
-**Current state.** Draft checklist shows missing slots and
-advancement stays locked — the right shape — but there is
-no per-player hand-off state (who owes what), and no
-absent-player slot in the roster flow.
+**Current state.** Draft checklist shows missing slots and advancement stays locked — the right shape — but there is no per-player hand-off state (who owes what), and no absent-player slot in the roster flow.
 
-**Proposed change.** Creation checklist grouped by owner
-with deferred items marked; roster slot for an absent
-player's unfinished character (Creation in Play already
-covers the mechanics, gap 8).
+**Proposed change.** Creation checklist grouped by owner with deferred items marked; roster slot for an absent player's unfinished character (Creation in Play already covers the mechanics, gap 8).
 
 **Priority: Medium.**
 
 ## 41. Random generation tables: enemy houses and homeworld
 
-**Evidence.** Enemy-house attitude rolled on d20 — dislike/
-rival/loathe/kanly equally likely — roll 6 = Rival, with
-read-aloud consequences (1:24–1:33). Homeworld system
-randomized with d4/d6/d10/d20/d100: moons, 16 celestial
-bodies, habitable planets, day/year length, continents,
-landmass (1:33–1:48). Table explicitly prefers fate over
-choosing: "things we wouldn't have thought of."
+**Evidence.** Enemy-house attitude rolled on d20 — dislike/ rival/loathe/kanly equally likely — roll 6 = Rival, with read-aloud consequences (1:24–1:33). Homeworld system randomized with d4/d6/d10/d20/d100: moons, 16 celestial bodies, habitable planets, day/year length, continents, landmass (1:33–1:48). Table explicitly prefers fate over choosing: "things we wouldn't have thought of."
 
-**Current state.** Engine tables exist for delves, but no
-house/enemy/world generation tables or recorded results.
+**Current state.** Engine tables exist for delves, but no house/enemy/world generation tables or recorded results.
 
-**Proposed change.** Dataset-driven generation tables with
-explicit dice, results recorded into the house record
-(gap 37); same table mechanism as delve generation.
+**Proposed change.** Dataset-driven generation tables with explicit dice, results recorded into the house record (gap 37); same table mechanism as delve generation.
 
-**Priority: Medium.** Cheap, and session zero reaches for
-it twice.
+**Priority: Medium.** Cheap, and session zero reaches for it twice.
 
 ## What episode 0 does not evidence
 
-Skill tests, pools in play, conflict, extended tests, and
-advancement — by design. What it does evidence is that
-creation is house-first, social, asynchronous, and
-unfinished at session's end.
+Skill tests, pools in play, conflict, extended tests, and advancement — by design. What it does evidence is that creation is house-first, social, asynchronous, and unfinished at session's end.
 
 # Episode 16 (DUNE16 Finale, 2h22m)
 
-Eight roll events, every one Communicate or Understand;
-Determination spent twice, Momentum and Threat spent
-throughout, complications bought with Threat twice. No
-conflict, zones, initiative, defeat tracks, extended
-tests, Battle/Move/Discipline rolls, or advancement. Last
-~35 minutes are epilogue. Acceptance scenarios:
-`ap/ep16-*`.
+Eight roll events, every one Communicate or Understand; Determination spent twice, Momentum and Threat spent throughout, complications bought with Threat twice. No conflict, zones, initiative, defeat tracks, extended tests, Battle/Move/Discipline rolls, or advancement. Last ~35 minutes are epilogue. Acceptance scenarios: `ap/ep16-*`.
 
 ## 42. Automatic-success talents have no representation
 
-**Evidence.** Other Memory: "whenever you attempt a test
-to recall past events… you score three automatic
-successes" (0:31:46). Understand 6 + Faith 5, dice 20 + 9,
-Determination rerolls the 20, total 4 successes against
-Difficulty 3, +1 Momentum. Applicability negotiated
-narratively before rolling.
+**Evidence.** Other Memory: "whenever you attempt a test to recall past events… you score three automatic successes" (0:31:46). Understand 6 + Faith 5, dice 20 + 9, Determination rerolls the 20, total 4 successes against Difficulty 3, +1 Momentum. Applicability negotiated narratively before rolling.
 
-**Current state.** Resolution has auto-ones (Determination)
-but no automatic successes; the same dice fail Difficulty 3
-in the scenario. Talents are creation entries with no
-mechanical triggers (gap 25).
+**Current state.** Resolution has auto-ones (Determination) but no automatic successes; the same dice fail Difficulty 3 in the scenario. Talents are creation entries with no mechanical triggers (gap 25).
 
-**Proposed change.** Talent-trigger layer in resolution:
-automatic successes with provenance, applicability prompt
-at roll time (gap 21), counted separately from dice
-successes so surplus/Momentum accounting stays honest.
+**Proposed change.** Talent-trigger layer in resolution: automatic successes with provenance, applicability prompt at roll time (gap 21), counted separately from dice successes so surplus/Momentum accounting stays honest.
 
-**Priority: High.** A finale-defining talent is currently
-unrepresentable, not merely unprompted.
+**Priority: High.** A finale-defining talent is currently unrepresentable, not merely unprompted.
 
 ## 43. Opposed and group-assist margin accounting, finale edition
 
-**Evidence.** Opposed Communicate+Power: NPC 1 success,
-Determination auto-1, 4 successes, +3 Momentum (1:01:40).
-Group opposed Communicate: lead Charm, allies
-Discipline+Composure and Communicate+Charm, Momentum
-spends, Threat extra NPC die, 7 vs 4 (1:17:15). Parallel
-Diff 1 code rolls across three characters (1:45:50).
+**Evidence.** Opposed Communicate+Power: NPC 1 success, Determination auto-1, 4 successes, +3 Momentum (1:01:40). Group opposed Communicate: lead Charm, allies Discipline+Composure and Communicate+Charm, Momentum spends, Threat extra NPC die, 7 vs 4 (1:17:15). Parallel Diff 1 code rolls across three characters (1:45:50).
 
-**Current state.** No opposed/group/parallel command
-(gaps 22/26/27); scenarios fake margins as Difficulty and
-assert ally skill/focus from the caller.
+**Current state.** No opposed/group/parallel command (gaps 22/26/27); scenarios fake margins as Difficulty and assert ally skill/focus from the caller.
 
-**Proposed change.** Opposed test (both pools, spends,
-margin-to-Momentum) with assist and parallel modes; ally
-rolls drawn from ally sheets, not caller-asserted numbers.
+**Proposed change.** Opposed test (both pools, spends, margin-to-Momentum) with assist and parallel modes; ally rolls drawn from ally sheets, not caller-asserted numbers.
 
-**Priority: High** (gaps 22/26/27 reconfirmed at the
-campaign's climax; this is the observed set-piece form).
+**Priority: High** (gaps 22/26/27 reconfirmed at the campaign's climax; this is the observed set-piece form).
 
 ## 44. Pool spends as narrative purchases
 
-**Evidence.** GM spends 1 Threat "to create a very big
-problem" — Sardaukar broadcast (1:41:20). Player spends
-Momentum to make the transmission a video message
-(1:44:00). Complications bought with Threat at 0:53:20
-and 1:47:30, promptly this time.
+**Evidence.** GM spends 1 Threat "to create a very big problem" — Sardaukar broadcast (1:41:20). Player spends Momentum to make the transmission a video message (1:44:00). Complications bought with Threat at 0:53:20 and 1:47:30, promptly this time.
 
-**Current state.** Pool adjusts carry no reason, command,
-or ledger entry (gaps 9/17); complication activation still
-has no state (gap 24).
+**Current state.** Pool adjusts carry no reason, command, or ledger entry (gaps 9/17); complication activation still has no state (gap 24).
 
-**Proposed change.** Spend actions with reasons in the
-ledger: create-problem (Threat), narrative purchase
-(Momentum), activate-complication (Threat) — one spend
-menu at the pools (gap 36).
+**Proposed change.** Spend actions with reasons in the ledger: create-problem (Threat), narrative purchase (Momentum), activate-complication (Threat) — one spend menu at the pools (gap 36).
 
-**Priority: Medium-High.** The finale's economy is mostly
-this.
+**Priority: Medium-High.** The finale's economy is mostly this.
 
 ## 45. Graded Difficulty and focus negotiation persist
 
-**Evidence.** Evacuation Communicate+Duty, Charm ruled
-out, Diff 2 graded — more successes, more complete loading
-— dice 1/1/6 for 5 successes (1:48:26). Secret languages
-focus negotiated for a password roll (0:53:20);
-Deductive reasoning ruled out (0:18:58); Difficulty
-unstated or revised aloud twice.
+**Evidence.** Evacuation Communicate+Duty, Charm ruled out, Diff 2 graded — more successes, more complete loading — dice 1/1/6 for 5 successes (1:48:26). Secret languages focus negotiated for a password roll (0:53:20); Deductive reasoning ruled out (0:18:58); Difficulty unstated or revised aloud twice.
 
-**Current state.** Graded surplus banks as Momentum;
-focus applicability and Difficulty provenance unrecorded
-(gaps 14/30/35).
+**Current state.** Graded surplus banks as Momentum; focus applicability and Difficulty provenance unrecorded (gaps 14/30/35).
 
-**Proposed change.** Difficulty ledger with stakes line
-and focus ruling recorded before rolling (gap 30).
+**Proposed change.** Difficulty ledger with stakes line and focus ruling recorded before rolling (gap 30).
 
 **Priority: Medium** (reconfirmed).
 
 ## 46. The finale exercises no set-piece machinery
 
-**Evidence.** Sixteen episodes in, the climax is social
-rolls, pool spends, and epilogue. Conflict/zones/defeat/
-initiative/extended tests/advancement remain unexercised
-in every transcribed episode (0, 1–5, 16); the one duel
-(ep2) was a single contested roll.
+**Evidence.** Sixteen episodes in, the climax is social rolls, pool spends, and epilogue. Conflict/zones/defeat/ initiative/extended tests/advancement remain unexercised in every transcribed episode (0, 1–5, 16); the one duel (ep2) was a single contested roll.
 
-**Current state.** That machinery is covered only by
-rules-text scenarios.
+**Current state.** That machinery is covered only by rules-text scenarios.
 
-**Proposed change.** None to the machinery on this
-evidence; keep it, labelled unvalidated, justified by the
-activities complexity deletes — and let the acceptance
-suite keep stating the ceiling plainly.
+**Proposed change.** None to the machinery on this evidence; keep it, labelled unvalidated, justified by the activities complexity deletes — and let the acceptance suite keep stating the ceiling plainly.
 
 **Priority: —.** A coverage fact, not a defect.
 
 # Inherit the Sand Episode 0 (Begin the Houdin, 2h07m)
 
-Second series, second session zero: Glass Cannon, two GMs
-splitting the series, house creation then characters.
-Downloaded from the show's public Acast feed, transcribed
-locally (faster-whisper base.en, 15-minute chunks); transcript
-kept local, not redistributed. No skill tests are rolled;
-mechanics are taught prospectively. Acceptance scenarios:
-`ap/its-ep0-*`. Gaps continue at 47; where this episode
-reconfirms an Apostates gap, that is stated rather than
-renumbered away.
+Second series, second session zero: Glass Cannon, two GMs splitting the series, house creation then characters. Downloaded from the show's public Acast feed, transcribed locally (faster-whisper base.en, 15-minute chunks); transcript kept local, not redistributed. No skill tests are rolled; mechanics are taught prospectively. Acceptance scenarios: `ap/its-ep0-*`. Gaps continue at 47; where this episode reconfirms an Apostates gap, that is stated rather than renumbered away.
 
 ## 47. House creation, second table: domains are granular, traits named, half deferred
 
-**Evidence.** GM fixes House Minor (0:16:30): one primary +
-one secondary domain. Domains are chosen broad-then-granular
-— artistic/machinery → set design (primary), espionage →
-information and secrets (secondary, 0:17:40–0:31:30) — and
-the secondary is explicitly the contested one that guarantees
-enemies. House traits Meticulous (domain) + Elusive
-(reputation), each usable to lower Difficulty (0:24:14,
-0:36–0:40:50). Name House Houdin and banner (stylized
-H/butterfly) chosen late (0:41–0:43:30); homeworld skipped
-("don't stress too much… you won't be there"), motto,
-ruler/consort/heir left to develop during character creation.
-No enemy-house generation at all — contrast Apostates ep0.
+**Evidence.** GM fixes House Minor (0:16:30): one primary + one secondary domain. Domains are chosen broad-then-granular — artistic/machinery → set design (primary), espionage → information and secrets (secondary, 0:17:40–0:31:30) — and the secondary is explicitly the contested one that guarantees enemies. House traits Meticulous (domain) + Elusive (reputation), each usable to lower Difficulty (0:24:14, 0:36–0:40:50). Name House Houdin and banner (stylized H/butterfly) chosen late (0:41–0:43:30); homeworld skipped ("don't stress too much… you won't be there"), motto, ruler/consort/heir left to develop during character creation. No enemy-house generation at all — contrast Apostates ep0.
 
-**Current state.** Gap 37 stands unchanged: no house entity,
-domains, traits, banner, or homeworld in party/campaign
-state. This table also shows the deferred half is normal:
-a house record must tolerate named-but-unfinished fields.
+**Current state.** Gap 37 stands unchanged: no house entity, domains, traits, banner, or homeworld in party/campaign state. This table also shows the deferred half is normal: a house record must tolerate named-but-unfinished fields.
 
-**Proposed change.** As gap 37, with domain recorded as
-broad field + granular specialty, and every house field
-independently deferrable (homeworld/banner/motto/heir as
-owed items, gap 52).
+**Proposed change.** As gap 37, with domain recorded as broad field + granular specialty, and every house field independently deferrable (homeworld/banner/motto/heir as owed items, gap 52).
 
-**Priority: High** (gap 37 reconfirmed by an independent
-table; house-first is the game's shape, not one GM's habit).
+**Priority: High** (gap 37 reconfirmed by an independent table; house-first is the game's shape, not one GM's habit).
 
 ## 48. Archetype/faction content, with mandatory-talent choice lists
 
-**Evidence.** Four archetypes by name with primary/secondary
-skills: Commander Communicate/Battle, Warrior Battle/
-Discipline, Spy Understand/Move, Envoy Communicate/Move
-(1:02–1:15); archetype categories (Warmaster/Socialite/
-Disciple/Adept/Academic), recommended-not-mandatory faction
-archetypes, faction optional. Mandatory talents: Bene
-Gesserit Prana-Bindu Conditioning fixed; Fremen mandatory
-*chosen from a list of six* (Dedication, Driven, Master at
-Arms, Rapid Recovery, Resilience, Subtle Step, The Reason I
-Fight — table reads seven names, 1:00–1:38); Tleilaxu has no
-player talent at all, so the GM grants the NPC talent Face
-Dance by fiat (0:52–0:54, 1:38). Skill spend legality checked
-against the book when Understand overtakes primary
-Communicate (1:15:20) — legal.
+**Evidence.** Four archetypes by name with primary/secondary skills: Commander Communicate/Battle, Warrior Battle/ Discipline, Spy Understand/Move, Envoy Communicate/Move (1:02–1:15); archetype categories (Warmaster/Socialite/ Disciple/Adept/Academic), recommended-not-mandatory faction archetypes, faction optional. Mandatory talents: Bene Gesserit Prana-Bindu Conditioning fixed; Fremen mandatory *chosen from a list of six* (Dedication, Driven, Master at Arms, Rapid Recovery, Resilience, Subtle Step, The Reason I Fight — table reads seven names, 1:00–1:38); Tleilaxu has no player talent at all, so the GM grants the NPC talent Face Dance by fiat (0:52–0:54, 1:38). Skill spend legality checked against the book when Understand overtakes primary Communicate (1:15:20) — legal.
 
-**Current state.** Gap 38 stands: 20 numbered placeholder
-archetypes (Commander/Envoy pairings absent), 5 placeholder
-factions, mandatory talent fixed per faction, no choice list,
-no GM-granted/custom talent path. Skill baseline rule does
-permit primary-overtaken spends, as narrated.
+**Current state.** Gap 38 stands: 20 numbered placeholder archetypes (Commander/Envoy pairings absent), 5 placeholder factions, mandatory talent fixed per faction, no choice list, no GM-granted/custom talent path. Skill baseline rule does permit primary-overtaken spends, as narrated.
 
-**Proposed change.** Real archetype/faction tables; faction
-mandatory as fixed-or-choice-list; a GM-grant talent action
-for NPC/custom talents, recorded as granted (provenance,
-gap 51).
+**Proposed change.** Real archetype/faction tables; faction mandatory as fixed-or-choice-list; a GM-grant talent action for NPC/custom talents, recorded as granted (provenance, gap 51).
 
-**Priority: High** (gap 38 reconfirmed; the choice-list and
-GM-grant are new shape, not just missing rows).
+**Priority: High** (gap 38 reconfirmed; the choice-list and GM-grant are new shape, not just missing rows).
 
 ## 49. Talent effects are the creation payload, and none are representable
 
-**Evidence.** Talents are chosen by their effects, read aloud
-(1:33–1:45): Voice (add 1–3 Threat, that many automatic
-Communicate successes), Always Watching (−2 Difficulty to
-detect danger, possibly to 0, where successes still build
-Momentum), Mind Palace (Difficulty 0 Understand recall,
-Momentum buys facts), Binding Promise (spend Momentum;
-NPC must spend Threat to break it), Mask of Power
-(once/scene create blackmail asset; exposure complication
-if defeated), Master at Arms (spend Momentum to raise asset
-Quality at conflict start), Hidden Motives (opponent fails
-Understand/Communicate against you → create mistaken-belief
-trait), Advisor (ally rerolls a die), To Fight Someone Is
-to Know Them (+2 Momentum on conflict win, spendable on
-information/trait), Prana-Bindu (reroll Discipline/Move
-body tests).
+**Evidence.** Talents are chosen by their effects, read aloud (1:33–1:45): Voice (add 1–3 Threat, that many automatic Communicate successes), Always Watching (−2 Difficulty to detect danger, possibly to 0, where successes still build Momentum), Mind Palace (Difficulty 0 Understand recall, Momentum buys facts), Binding Promise (spend Momentum; NPC must spend Threat to break it), Mask of Power (once/scene create blackmail asset; exposure complication if defeated), Master at Arms (spend Momentum to raise asset Quality at conflict start), Hidden Motives (opponent fails Understand/Communicate against you → create mistaken-belief trait), Advisor (ally rerolls a die), To Fight Someone Is to Know Them (+2 Momentum on conflict win, spendable on information/trait), Prana-Bindu (reroll Discipline/Move body tests).
 
-**Current state.** Dataset has 12 talents, most narrated ones
-absent (scenarios assert rejection); no talent has an effect
-in resolution — automatic successes (gap 42), difficulty
-reduction (only as generic modifiers), rerolls, trait/asset
-creation, and once-per-scene limits are all unmodelled.
+**Current state.** Dataset has 12 talents, most narrated ones absent (scenarios assert rejection); no talent has an effect in resolution — automatic successes (gap 42), difficulty reduction (only as generic modifiers), rerolls, trait/asset creation, and once-per-scene limits are all unmodelled.
 
-**Proposed change.** Talent definitions carry an effect
-descriptor (auto-successes-for-Threat, difficulty delta with
-scope, reroll grant, create trait/asset, pool grant on
-trigger) executed by the roller/conflict step, with
-once-per-scene state in the banked-items list (gap 11).
+**Proposed change.** Talent definitions carry an effect descriptor (auto-successes-for-Threat, difficulty delta with scope, reroll grant, create trait/asset, pool grant on trigger) executed by the roller/conflict step, with once-per-scene state in the banked-items list (gap 11).
 
-**Priority: High.** Creation's third slot is currently a
-label; at this table it was the most mechanical choice made.
+**Priority: High.** Creation's third slot is currently a label; at this table it was the most mechanical choice made.
 
 ## 50. Trait stack: house, archetype, faction, reputation — as enablers
 
-**Evidence.** Traits taught as possibility gates plus
-Difficulty shifters (1:08:40: "allows something to be
-possible or impossible… aid or take away from your roll"),
-then stacked per character: archetype trait (Commander/
-Swordmaster/Spy/Envoy of House Houdin), faction trait (Bene
-Gesserit/Fremen/Mentat/Face Dancer), one reputation trait
-(Master of Innuendo, Obsequious, Underhanded, Passionate,
-1:57–2:03), on top of the two house traits (gap 47).
+**Evidence.** Traits taught as possibility gates plus Difficulty shifters (1:08:40: "allows something to be possible or impossible… aid or take away from your roll"), then stacked per character: archetype trait (Commander/ Swordmaster/Spy/Envoy of House Houdin), faction trait (Bene Gesserit/Fremen/Mentat/Face Dancer), one reputation trait (Master of Innuendo, Obsequious, Underhanded, Passionate, 1:57–2:03), on top of the two house traits (gap 47).
 
-**Current state.** Character stack shape exists — role trait
-+ faction bonus trait + reputation trait + declared traits,
-derived in `effective-traits` — but role/faction labels are
-placeholders, house traits absent, and trait application in
-a test is only the generic `:enable`/`:reduce-diff` modifier
-with a free-text label, unlinked to the trait that justified
-it.
+**Current state.** Character stack shape exists — role trait + faction bonus trait + reputation trait + declared traits, derived in `effective-traits` — but role/faction labels are placeholders, house traits absent, and trait application in a test is only the generic `:enable`/`:reduce-diff` modifier with a free-text label, unlinked to the trait that justified it.
 
-**Proposed change.** Real trait labels from archetype/faction
-tables; roller trait picker listing house + character traits,
-applying enable/reduce/increase with the trait named in the
-test record (difficulty provenance, gap 30).
+**Proposed change.** Real trait labels from archetype/faction tables; roller trait picker listing house + character traits, applying enable/reduce/increase with the trait named in the test record (difficulty provenance, gap 30).
 
 **Priority: Medium-High.**
 
 ## 51. Assets: people, quality, and provenance
 
-**Evidence.** Three starting assets, any mix (1:45–1:57):
-equipment (gom jabbar, crysknife, personal shield, Ixian
-damper, ornithopter, coded dots), people (hostage/lover from
-a rival house, political spy, courtesan), intangibles
-(blackmail, old friendship, favors). Assets lower Difficulty
-and make actions possible; start Quality 0, Momentum boosts
-Quality; some are faction-gated in fiction (only a Fremen
-crysknife/stillsuit, and the stillsuit's Fremen make beats
-copies mechanically).
+**Evidence.** Three starting assets, any mix (1:45–1:57): equipment (gom jabbar, crysknife, personal shield, Ixian damper, ornithopter, coded dots), people (hostage/lover from a rival house, political spy, courtesan), intangibles (blackmail, old friendship, favors). Assets lower Difficulty and make actions possible; start Quality 0, Momentum boosts Quality; some are faction-gated in fiction (only a Fremen crysknife/stillsuit, and the stillsuit's Fremen make beats copies mechanically).
 
-**Current state.** Asset is label + tangible flag; no kind
-(equipment/person/intangible), no Quality at creation, no
-provenance or gating. Conflict assets have Quality, creation
-assets do not connect to it.
+**Current state.** Asset is label + tangible flag; no kind (equipment/person/intangible), no Quality at creation, no provenance or gating. Conflict assets have Quality, creation assets do not connect to it.
 
-**Proposed change.** Asset kind + Quality + provenance
-(faction/archetype/granted/created) on the creation record,
-carried into conflict seeding.
+**Proposed change.** Asset kind + Quality + provenance (faction/archetype/granted/created) on the creation record, carried into conflict seeding.
 
 **Priority: Medium.**
 
 ## 52. Creation as performance and hand-off: secretary GM, owed items, two GMs
 
-**Evidence.** Lists (focuses, talents, assets, drive
-statements) sent to players beforehand; choices deferred
-between sessions ("if you hate how it works… change it
-later", talents/assets/ambition finished later, ambition may
-wait until ep1/ep4, 1:33, 2:03–end); personal details emailed
-for character art; GM "played secretary", recorded traits,
-missed statements, asks players to check their own sheets.
-Two GMs split the series front/back half, exquisite-corpse
-style (0:01:48).
+**Evidence.** Lists (focuses, talents, assets, drive statements) sent to players beforehand; choices deferred between sessions ("if you hate how it works… change it later", talents/assets/ambition finished later, ambition may wait until ep1/ep4, 1:33, 2:03–end); personal details emailed for character art; GM "played secretary", recorded traits, missed statements, asks players to check their own sheets. Two GMs split the series front/back half, exquisite-corpse style (0:01:48).
 
-**Current state.** Gap 40 stands: checklist shows missing
-slots, no per-player owed-items/hand-off state, no GM-notes
-capture, no co-GM/session-boundary record. Ambition is a
-free-text field unlinked to the highest drive it must come
-from.
+**Current state.** Gap 40 stands: checklist shows missing slots, no per-player owed-items/hand-off state, no GM-notes capture, no co-GM/session-boundary record. Ambition is a free-text field unlinked to the highest drive it must come from.
 
-**Proposed change.** Owed-items grouped by owner (including
-house fields, gap 47), ambition linked to top drive,
-campaign record carrying GM hand-off notes.
+**Proposed change.** Owed-items grouped by owner (including house fields, gap 47), ambition linked to top drive, campaign record carrying GM hand-off notes.
 
 **Priority: Medium** (gap 40 reconfirmed, plus co-GM shape).
 
 ## What this episode does not evidence
 
-Skill tests, pools in play, conflict, extended tests,
-advancement, enemy houses, homeworld generation — by design
-or deferral. What it does evidence, independently of
-Apostates: creation is house-first, trait-stacked,
-talent-effect-driven, and unfinished at session's end.
+Skill tests, pools in play, conflict, extended tests, advancement, enemy houses, homeworld generation — by design or deferral. What it does evidence, independently of Apostates: creation is house-first, trait-stacked, talent-effect-driven, and unfinished at session's end.
 
 ## Inherit the Sand ep9 (Escape from Dune) — conflict candidate 1
 
-1h49m, Jared Logan GM. House Houdin escapes Atreides forces:
-sandworm riding, ornithopter takeoff, patron reveal. **No
-conflict machinery**: no zones, initiative, defeat tracks,
-resist, or Keep Initiative. Combat-adjacent beats resolve as
-trait/asset creation rolls (weapons online, clear takeoff)
-and pool spends. Scenarios `ap/its-ep9-*`.
+1h49m, Jared Logan GM. House Houdin escapes Atreides forces: sandworm riding, ornithopter takeoff, patron reveal. **No conflict machinery**: no zones, initiative, defeat tracks, resist, or Keep Initiative. Combat-adjacent beats resolve as trait/asset creation rolls (weapons online, clear takeoff) and pool spends. Scenarios `ap/its-ep9-*`.
 
 ## 53. Pool prices are negotiated aloud, every time
 
-**Evidence.** Spend 3 Momentum = 2 dice (0:33:28); give GM
-2 Threat instead of spending last Momentum (0:38:35); GM
-spends 4 Threat to fill sky with ornithopters (0:46:19);
-new scene decay 2→1 Momentum vs 8 Threat (1:26:29);
-verbal pool audit before nearly every roll.
+**Evidence.** Spend 3 Momentum = 2 dice (0:33:28); give GM 2 Threat instead of spending last Momentum (0:38:35); GM spends 4 Threat to fill sky with ornithopters (0:46:19); new scene decay 2→1 Momentum vs 8 Threat (1:26:29); verbal pool audit before nearly every roll.
 
-**Current state.** Escalating bonus-die price exists;
-threat-for-dice, narrative purchases, scene decay are
-manual `:pool/adjust` with no record.
+**Current state.** Escalating bonus-die price exists; threat-for-dice, narrative purchases, scene decay are manual `:pool/adjust` with no record.
 
-**Proposed change.** Pool ledger (gap 9/17) with priced
-commands: threat-for-die, narrative purchase with label,
-scene-boundary decay.
+**Proposed change.** Pool ledger (gap 9/17) with priced commands: threat-for-die, narrative purchase with label, scene-boundary decay.
 
 **Priority: High** (third table, same friction).
 
 ## 54. Determination adds two automatic successes
 
-**Evidence.** Diff 3 cargo-bag roll, 1 success rolled,
-Determination spent for +2 automatic successes (0:49:41).
+**Evidence.** Diff 3 cargo-bag roll, 1 success rolled, Determination spent for +2 automatic successes (0:49:41).
 
-**Current state.** App Determination is automatic-1 die
-only; same dice fail Diff 3.
+**Current state.** App Determination is automatic-1 die only; same dice fail Diff 3.
 
-**Proposed change.** Determination effect menu incl.
-+2 successes, priced/recorded (gap 42 family).
+**Proposed change.** Determination effect menu incl. +2 successes, priced/recorded (gap 42 family).
 
 **Priority: Medium-High.**
 
 ## 55. Traits are created, opposed, and priced — no trait state
 
-**Evidence.** Create trait needs 2 successes (0:56:03);
-asset creation Diff 2 (1:08:53); complication creates
-opposite trait Rough Takeoff raising Difficulty to 3
-(1:13:41); advantageous traits lower later Difficulty.
+**Evidence.** Create trait needs 2 successes (0:56:03); asset creation Diff 2 (1:08:53); complication creates opposite trait Rough Takeoff raising Difficulty to 3 (1:13:41); advantageous traits lower later Difficulty.
 
-**Current state.** No scene-trait state; modifiers are
-per-roll labels, creation roll unlinked to asset.
+**Current state.** No scene-trait state; modifiers are per-roll labels, creation roll unlinked to asset.
 
-**Proposed change.** Scene traits list with polarity,
-created by roll/spend/complication, applied as named
-difficulty provenance.
+**Proposed change.** Scene traits list with polarity, created by roll/spend/complication, applied as named difficulty provenance.
 
 **Priority: High** — this table's conflict substitute.
 
 ## What this episode does not evidence
 
-Conflict/zones/initiative/defeat/extended/advancement.
-Escape set-piece ran entirely on skill tests + traits +
-pools.
+Conflict/zones/initiative/defeat/extended/advancement. Escape set-piece ran entirely on skill tests + traits + pools.
 
 ## Garblag Kanly ep7 finale — conflict candidate 2: EXERCISED
 
-2h26m. **Conflict machinery exercised in anger**, first in
-the corpus: skirmish vs Sardaukar (0:56–1:14), second
-skirmish/duel (1:27–2:15). Zones named (asset in same zone,
-1:01:00), retain/keep/steal initiative for Momentum
-repeatedly, target-asset (grab neutralizes body armor),
-exposed state, 6 successes to kill outright, lasting gut
-wound widening complication range, Determination refresh.
-Scenarios `ap/kanly-ep7-*`. Search stops here per plan;
-Shifting Sands E16 not mined.
+2h26m. **Conflict machinery exercised in anger**, first in the corpus: skirmish vs Sardaukar (0:56–1:14), second skirmish/duel (1:27–2:15). Zones named (asset in same zone, 1:01:00), retain/keep/steal initiative for Momentum repeatedly, target-asset (grab neutralizes body armor), exposed state, 6 successes to kill outright, lasting gut wound widening complication range, Determination refresh. Scenarios `ap/kanly-ep7-*`. Search stops here per plan; Shifting Sands E16 not mined.
 
 ## 56. Keep Initiative price: table pays 1, app charges 2
 
-**Evidence.** "Spend a point of momentum to retain the
-initiative" (0:56:38), "cost you one to hold the
-initiative" (0:57:02), free drug Momentum spent to steal
-initiative (2:04:16).
+**Evidence.** "Spend a point of momentum to retain the initiative" (0:56:38), "cost you one to hold the initiative" (0:57:02), free drug Momentum spent to steal initiative (2:04:16).
 
-**Current state.** App keep-initiative charges 2 Momentum
-(0 after subtly). Either house rule or rules-reading
-divergence; recorded, not silently matched.
+**Current state.** App keep-initiative charges 2 Momentum (0 after subtly). Either house rule or rules-reading divergence; recorded, not silently matched.
 
-**Proposed change.** Price as dataset/config value with
-provenance, default per rules text; scenario flips when
-configured to 1.
+**Proposed change.** Price as dataset/config value with provenance, default per rules text; scenario flips when configured to 1.
 
 **Priority: Medium.**
 
 ## 57. Lasting wounds widen complication range
 
-**Evidence.** Battle restored after fight, horrifying gut
-wound retained, complication range 18–20 (1:20:47),
-later 19–20 (1:52:53); GM reminds player mid-roll
-(1:35:53).
+**Evidence.** Battle restored after fight, horrifying gut wound retained, complication range 18–20 (1:20:47), later 19–20 (1:52:53); GM reminds player mid-roll (1:35:53).
 
-**Current state.** Lasting defeat trait exists in conflict;
-roller complication is natural-20 only, no wound state.
+**Current state.** Lasting defeat trait exists in conflict; roller complication is natural-20 only, no wound state.
 
-**Proposed change.** Lasting wound record with complication
-range applied in roller and displayed before rolling.
+**Proposed change.** Lasting wound record with complication range applied in roller and displayed before rolling.
 
 **Priority: Medium-High.**
 
 ## 58. Determination refresh mid-session
 
-**Evidence.** Everybody refreshes Determination (1:13:14),
-spent again in second fight (1:42:21).
+**Evidence.** Everybody refreshes Determination (1:13:14), spent again in second fight (1:42:21).
 
-**Current state.** No refresh command; End Scene/New
-Session do not restore Determination.
+**Current state.** No refresh command; End Scene/New Session do not restore Determination.
 
-**Proposed change.** Refresh command + lifecycle policy
-(scene/session/act) in pool ledger (gap 17).
+**Proposed change.** Refresh command + lifecycle policy (scene/session/act) in pool ledger (gap 17).
 
 **Priority: Medium.**
 
 ## What this episode does not evidence
 
-Advancement, delve/macro travel, house warfare at architect
-scale (kanly resolved as personal skirmishes), extended
-tests. Conflict itself: validated.
+Advancement, delve/macro travel, house warfare at architect scale (kanly resolved as personal skirmishes), extended tests. Conflict itself: validated.
 
 ---
 
 ## Bookkeeping counters — standing scoreboard
 
-Adopted 2026-12-23. Legacy bookkeeping cost is a core concept:
-state and prices living in heads and hash marks instead of in the
-tool. Every newly mined episode is scored on five counters, each
-observable in a transcript with timestamps, so episodes score the
-concept instead of illustrating it:
+Adopted 2026-12-23. Legacy bookkeeping cost is a core concept: state and prices living in heads and hash marks instead of in the tool. Every newly mined episode is scored on five counters, each observable in a transcript with timestamps, so episodes score the concept instead of illustrating it:
 
-1. **Verbal audits** — pool/state totals recited aloud to
-   re-establish them.
-2. **Retro-reconstructions** — forgotten gains, unknown counts,
-   numbers re-derived from memory.
-3. **Price/menu recitations** — spend options or prices stated
-   aloud before a decision.
-4. **Rule lookups / teach pauses** — book consulted or rule
-   re-taught mid-resolution.
-5. **Owed items carried** — banked complications, questions,
-   deferred creation slots still open at episode end.
+1. **Verbal audits** — pool/state totals recited aloud to re-establish them.
+2. **Retro-reconstructions** — forgotten gains, unknown counts, numbers re-derived from memory.
+3. **Price/menu recitations** — spend options or prices stated aloud before a decision.
+4. **Rule lookups / teach pauses** — book consulted or rule re-taught mid-resolution.
+5. **Owed items carried** — banked complications, questions, deferred creation slots still open at episode end.
 
-Counting rules: one count per distinct timestamped instance;
-recurring recitation of the same price in one decision counts
-once. Scores below for already-mined episodes are **lower
-bounds (≥)** reconstructed from the timestamped evidence recorded
-in gaps 1–58, not a recount of the transcripts; future episodes
-are scored during extraction. "—" means no instance recorded in
-the evidence, not proven absence.
+Counting rules: one count per distinct timestamped instance; recurring recitation of the same price in one decision counts once. Scores below for already-mined episodes are **lower bounds (≥)** reconstructed from the timestamped evidence recorded in gaps 1–58, not a recount of the transcripts; future episodes are scored during extraction. "—" means no instance recorded in the evidence, not proven absence.
 
 | Episode | Audits | Retro | Prices | Teach | Owed | Note |
 |---|---:|---:|---:|---:|---:|---|
@@ -1436,10 +701,4 @@ the evidence, not proven absence.
 | Inherit the Sand ep9 | ≥3 | — | ≥3 | ≥1 | ≥1 | Verbal audit before nearly every roll; prices negotiated aloud (gaps 53–55) |
 | Garblag Kanly ep7 (finale) | — | — | ≥2 | ≥1 | ≥1 | Conflict machinery present and working; costs are price divergence, wound state, refresh lifecycle (gaps 56–58) |
 
-Falsification shape: a conflict- or delve-heavy episode with low
-counters weakens the thesis that bookkeeping, not missing
-machinery, is the legacy cost; high counters in an episode whose
-machinery is fully present strengthen it. Kanly ep7 is the first
-such data point. The counters also give the pool-ledger build a
-before/after measure: same counters, app-assisted table, per
-`docs/gm-usability-test.md`.
+Falsification shape: a conflict- or delve-heavy episode with low counters weakens the thesis that bookkeeping, not missing machinery, is the legacy cost; high counters in an episode whose machinery is fully present strengthen it. Kanly ep7 is the first such data point. The counters also give the pool-ledger build a before/after measure: same counters, app-assisted table, per `docs/gm-usability-test.md`.
