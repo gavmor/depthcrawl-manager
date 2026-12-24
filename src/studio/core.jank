@@ -95,6 +95,7 @@
            :extended-label "Extended test" :extended-requirement 8
            :conflict-approach :subtly :conflict-extra-zone? false
            :show-sheet? false :pinned-expanded? false
+           :confirm-armed nil
            :show-roll-math? false
            :map-expanded? (if (getenv "DEPTHCRAWL_MAP_EXPANDED") true false)
            :theme (if (and (getenv "DEPTHCRAWL_THEME")
@@ -122,7 +123,8 @@
                             :conflict-extra-zone? :show-sheet?
                             :pinned-expanded? :show-roll-math?
                             :map-expanded? :campaign-active?
-                            :campaign-error :return-view :theme :house]))))
+                            :campaign-error :return-view :theme :house
+                            :confirm-armed]))))
 
 (defn- load-dataset-file! [file]
   (when-let [ds (loader/try-load-dataset (dataset-path file))]

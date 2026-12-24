@@ -2110,24 +2110,63 @@
                     [true false]))
      ;; Facade: typed constructors + confirm machine.
      (check "facade nav-tab is mode without cmd"
-            [:mode false]
+            [:mode false nil]
             (let [t (facade/nav-tab :delve "2 DELVE" true)]
-              [(:kind t) (contains? t :cmd)]))
-     (check "facade validate-nav rejects action"
-            :threw
-            (try (facade/validate-nav!
-                  [(facade/destructive :x "X" {})])
-                 :no-throw
-                 (catch cpp/jank.runtime.object_ref _ :threw)))
-     (check "facade confirm arm then confirm"
+              [(:kind t) (contains? t :cmd)
+               (facade/check-descriptor t)]))
+     (check "facade check rejects action as mode, no throw"
+            :ui/forbidden-keys
+            (get-in (facade/check-descriptor
+                     (assoc (facade/nav-tab :x "X" false)
+                            :cmd {}))
+                    [:errors 0 :code]))
+     (check "facade prominence field, destructive not primary"
+            [:primary :ui/destructive-primary]
+            [(:prominence (facade/primary :go "Go"
+                                          :state-changing {}))
+             (get-in (facade/check-descriptor
+                      (assoc (facade/destructive :x "X" {})
+                             :prominence :primary))
+                     [:errors 0 :code])])
+     (check "facade structural primary slot"
+            [[] [:ui/primary-in-controls]]
+            [(facade/check-surface
+              (facade/surface
+               (facade/primary :go "Go" :state-changing {})
+               [(facade/benign :save "Save" {})]))
+             (mapv :code
+                   (facade/check-surface
+                    (facade/surface
+                     nil
+                     [(facade/primary :go "Go"
+                                      :state-changing {})])))])
+     (check "facade disclosure ui-key, text/bounded split"
+            [nil nil nil :ui/invalid-bounds]
+            [(facade/check-descriptor
+              (facade/disclosure :math "Math" false
+                                 :ui/roll-math-open?))
+             (facade/check-descriptor
+              (facade/text-input :name "Name" "" {}))
+             (facade/check-descriptor
+              (facade/bounded-numeric :skill "Skill" 6 4 8
+                                      {}))
+             (get-in (facade/check-descriptor
+                      (facade/bounded-numeric :skill "Skill"
+                                              9 4 8 {}))
+                     [:errors 0 :code])])
+     (check "facade confirm gravity constructors"
+            [:arm-relabel :modal]
+            [(:confirm (facade/destructive :x "X" {}))
+             (:confirm (facade/destructive-modal :y "Y" {}))])
+     (check "facade confirm arm then confirm (ms)"
             [:armed :confirmed]
-            (let [[armed o1] (facade/confirm-click nil :k 0.0)
-                  [_ o2] (facade/confirm-click armed :k 1.0)]
+            (let [[armed o1] (facade/confirm-click nil :k 0)
+                  [_ o2] (facade/confirm-click armed :k 1000)]
               [o1 o2]))
-     (check "facade confirm expiry re-arms"
+     (check "facade confirm expiry re-arms (ms)"
             :armed
-            (let [[armed _] (facade/confirm-click nil :k 0.0)
-                  [_ o] (facade/confirm-click armed :k 99.0)]
+            (let [[armed _] (facade/confirm-click nil :k 0)
+                  [_ o] (facade/confirm-click armed :k 99000)]
               o))
      ;; Law 4: distinguishability. States differing in
      ;; actionable GM truth never project to identical

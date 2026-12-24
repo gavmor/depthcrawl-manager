@@ -72,7 +72,8 @@
          (char-cmd {:type :party/new :mode :in-play}))
     (when ch
       (components/danger-btn! (labels/label :remove-active) emit!
-           (char-cmd {:type :party/remove :id (:id ch)})))
+           (char-cmd {:type :party/remove :id (:id ch)})
+           (:confirm-armed slice)))
     (separator)
     (components/row!
      #(btn (labels/label :save-party) {:cmd :party/save})
@@ -889,7 +890,7 @@
                                    :path (:path option)})))
                     (:move-options conf)))
         (separator)
-        (components/danger-btn! "End conflict" emit! {:cmd :conflict :op :end}))
+        (components/danger-btn! "End conflict" emit! {:cmd :conflict :op :end} (:confirm-armed slice)))
       (do
         (text "Start a conflict (demo zones guard-mid-core):")
         (apply components/row!
@@ -1256,7 +1257,7 @@
             :new-session
             "New Session (advancement only; pools carry)"
             (char-cmd {:type :advancement/new-session}))
-           (facade/destructive
+           (facade/destructive-modal
             :new-adventure
             "New Adventure (Threat reset, Determination refresh)"
             (char-cmd {:type :pool/new-adventure
@@ -1267,7 +1268,7 @@
             (ui-set :theme
                     (if (= :ibad (:theme slice))
                       :parchment :ibad)))]
-          emit!))))))
+          emit! (:confirm-armed slice))))))
 
 (defn- draw-abstract! [slice emit!]
   (let [{:keys [btn]} (controls emit!)
@@ -1470,8 +1471,11 @@
           (components/muted! "Reset:")
           (components/row!
            #(components/danger-btn! "Entrance (reset)" emit!
-                 {:cmd :action :action :entrance})
-           #(components/danger-btn! "Reset delve" emit! (eng-cmd {:type :reset})))))
+                 {:cmd :action :action :entrance}
+                 (:confirm-armed slice)))
+           #(components/danger-btn! "Reset delve" emit!
+                 (eng-cmd {:type :reset})
+                 (:confirm-armed slice)))))
     (draw-abstract! slice emit!)
     (when (:pending-confirm slice)
       (separator)

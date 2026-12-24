@@ -230,59 +230,95 @@
 
 (defn kv! [label value] (text (str label ": " value)))
 
+(defn invalid-badge!
+  "Dev-mode degradation for invalid descriptors: a warning
+   badge, never a thrown frame, never a live control."
+  [errors]
+  (when (seq errors)
+    (threat! (str "[UI descriptor invalid: "
+                  (apply str (interpose ", "
+                                        (map (fn [e]
+                                               (name (:code e)))
+                                             errors)))
+                  "]"))))
+
 (defn tab-bar!
-  "Real ImGui tab bar for MODES ONLY (Setup/Delve/Conflict):
-   tabs navigate, they never act. Actions (Save, End Scene,
-   New Session, New Adventure, Theme) live in utility-cluster!
-   as plain buttons -- a destructive action must not wear a
-   tab's clothes. Emits a view switch only on transition;
-   active tabs pass SetSelected so external mode jumps
-   (Run Conflict, Start Delve) resync the bar.
-   tabs: [{:id :label :active?}]."
+  "Real ImGui tab bar for MODES ONLY: tabs navigate, never
+   act. Invalid descriptors render as a badge and are not
+   drawn; check-descriptor never throws in the frame."
   [tabs emit!]
-  (facade/validate-nav! tabs)
+  (invalid-badge! (facade/check-surface tabs))
   (theme/with-tab-bar "mode-tabs"
-    (doseq [tab tabs]
+    (doseq [tab (filter (fn [t] (= :mode (:kind t)))
+                        (facade/valid-descriptors tabs))]
       (theme/with-tab-item [selected? (:label tab) (:active? tab)]
         (when (and selected? (not (:active? tab)))
           (emit! {:cmd :view :view (:id tab)}))))))
 
-(defonce confirm-armed (atom nil))
+(defn- now-ms [] (* 1000.0 (elapsed-seconds)))
 
 (defn danger-btn!
-  "Destructive/irreversible action decorator: threat-colored,
-   quiet size, verb-first label naming the loss, and
-   confirm-gated -- first click arms (label becomes
-   Confirm: ...), second click within 5s emits, expiry
-   disarms. Never a tab, checkbox, or toggle
-   (design-language.md). Pure state machine: studio.facade."
-  [label emit! cmd]
-  (let [col (c :threat)
-        key (str label "|" (pr-str cmd))
-        now (elapsed-seconds)
-        armed? (facade/confirm-armed? @confirm-armed key now)
-        shown (if armed? (str "Confirm: " label) label)]
-    (when (button-colored shown 0.0 (nth col 0) (nth col 1)
-                          (nth col 2))
-      (let [[armed' outcome]
-            (facade/confirm-click @confirm-armed key now)]
-        (reset! confirm-armed armed')
-        (when (= :confirmed outcome) (emit! cmd))))))
+  "Stateless destructive renderer. Confirm state lives in
+   shell app-state (:confirm-armed {:id :expires-at-ms}),
+   passed in as data; clicks emit :ui/set to update it.
+   Gravity: :arm-relabel (default) relabels Confirm: ...;
+   :modal renders an explicit Confirm/Cancel pair -- higher
+   friction for campaign-wiping blast radius until a kit
+   modal bridge exists. now-ms explicit via frame clock."
+  ([label emit! cmd confirm-armed]
+   (danger-btn! label emit! cmd confirm-armed :arm-relabel))
+  ([label emit! cmd confirm-armed gravity]
+   (let [col (c :threat)
+         id (str label "|" (pr-str cmd))
+         now (now-ms)
+         armed? (facade/confirm-armed? confirm-armed id now)
+         set-armed! (fn [v]
+                      (emit! {:cmd :ui/set
+                              :key :confirm-armed
+                              :value v}))]
+     (if (and armed? (= :modal gravity))
+       (row! (fn [] (threat! (str "Confirm destructive: "
+                                  label "?")))
+             (fn [] (when (button-colored
+                           "Confirm" 0.0 (nth col 0)
+                           (nth col 1) (nth col 2))
+                      (set-armed! nil)
+                      (emit! cmd)))
+             (fn [] (when (button "Cancel")
+                      (set-armed! nil))))
+       (when (button-colored (if armed?
+                               (str "Confirm: " label)
+                               label)
+                             0.0 (nth col 0) (nth col 1)
+                             (nth col 2))
+         (let [[armed' outcome]
+               (facade/confirm-click confirm-armed id now)]
+           (set-armed! armed')
+           (when (= :confirmed outcome) (emit! cmd))))))))
 
 (defn utility-cluster!
-  "Header actions as plain buttons in a row, visually and
-   semantically distinct from the mode tabs above them.
-   utilities: typed facade/action descriptors. Validated
-   before rendering; :destructive routes through the
-   confirm decorator, never a tab."
-  [utilities emit!]
-  (facade/validate-actions! utilities)
+  "Header actions as plain buttons, distinct from mode tabs.
+   Invalid descriptors badge instead of throwing; destructive
+   routes through danger-btn! with its :confirm gravity;
+   disabled-reason renders muted with reason, no emit."
+  [utilities emit! confirm-armed]
+  (invalid-badge! (facade/check-surface utilities))
   (apply row!
-         (map (fn [{:keys [label cmd consequence]}]
-                (fn [] (if (= :destructive consequence)
-                         (danger-btn! label emit! cmd)
-                         (when (button label) (emit! cmd)))))
-              utilities)))
+         (map (fn [{:keys [label cmd consequence confirm
+                           disabled-reason]}]
+                (fn [] (cond disabled-reason
+                             (muted! (str label " ("
+                                          disabled-reason ")"))
+                             (= :destructive consequence)
+                             (danger-btn! label emit! cmd
+                                          confirm-armed
+                                          (or confirm
+                                              :arm-relabel))
+                             :else
+                             (when (button label)
+                               (emit! cmd)))))
+              (filter (fn [u] (= :action (:kind u)))
+                      (facade/valid-descriptors utilities)))))
 
 (defn primary-btn!
   "Oversized sole-primary affordance: spice-amber colored

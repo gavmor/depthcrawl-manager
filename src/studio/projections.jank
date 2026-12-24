@@ -719,6 +719,7 @@
    :extended-tests
    (mapv (fn [[id t]] (assoc t :id id)) (:extended-tests party))
    :last-result (:last-result party)
+   :confirm-armed (:confirm-armed ui)
    :ui ui})
 
 ;; ---------- depthcrawl side ----------
@@ -783,20 +784,28 @@
                  ;; launchpad: theme only; Save/End Scene/New
                  ;; Session are live-play utilities (law 3)
                  :items (into (if active?
-                                [{:id :save :kind :action :consequence :benign :label "Save"}
-                                 {:id :end-scene :kind :action :consequence :state-changing
-                                  :label "End Scene (-1 Momentum, min 0)"}
-                                 {:id :new-session :kind :action :consequence :state-changing
-                                  :label "New Session (advancement only; pools carry)"
-                                  :micro-label "Advancement only; Momentum/Threat/Determination carry over."}
-                                 {:id :new-adventure :kind :action :consequence :destructive
-                                  :label "New Adventure (Threat reset, Determination refresh)"
-                                  :micro-label "Threat = 2 x player count; Determination resets to 1."}]
+                                [(facade/benign :save "Save" nil)
+                                 (facade/state-changing
+                                  :end-scene
+                                  "End Scene (-1 Momentum, min 0)"
+                                  nil)
+                                 (facade/state-changing-micro
+                                  :new-session
+                                  "New Session (advancement only; pools carry)"
+                                  nil
+                                  "Advancement only; Momentum/Threat/Determination carry over.")
+                                 (facade/destructive-modal-micro
+                                  :new-adventure
+                                  "New Adventure (Threat reset, Determination refresh)"
+                                  nil
+                                  "Threat = 2 x player count; Determination resets to 1.")]
                                 [])
-                              [{:id :theme :kind :action :consequence :benign
-                                :label (if (= :ibad (:theme ui))
-                                         "Parchment"
-                                         "Ibad Night")}])}
+                              [(facade/benign
+                                :theme
+                                (if (= :ibad (:theme ui))
+                                  "Parchment" "Ibad Night")
+                                nil)])}
+     :confirm-armed (:confirm-armed ui)
      :header-line
      (str "Depthcrawl Manager -- " (:setting/title dataset)
           "   " (:world labels) ": "
@@ -1088,6 +1097,7 @@
       :dag-tiers (project-dag-tiers session)
       :depthcrawl-map (project-depthcrawl-map dataset session)
       :map-expanded? (boolean (:map-expanded? ui))
+     :confirm-armed (:confirm-armed ui)
       :show-roll-math? (boolean (:show-roll-math? ui))
       :current-node (get (:nodes session) (:current-node-id session))
       :last-turn (:last-turn session)

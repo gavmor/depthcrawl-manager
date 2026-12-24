@@ -24,5 +24,14 @@ if [ -n "$hits" ]; then
   echo "UI facade gate: raw ui.* widget in panes:"
   echo "$hits"; fail=1
 fi
+# Raw descriptor literals outside facade: tagged maps are
+# built only by smart constructors (defrecord unavailable).
+hits=$(grep -RInE '\{:kind :(mode|action|toggle|selection|text-input|bounded-numeric|disclosure|display)\b|:kind :(mode|action|toggle|selection|text-input|bounded-numeric|disclosure|display)\b' \
+  src/studio --include='*.jank' \
+  | grep -v '^src/studio/facade.jank:' || true)
+if [ -n "$hits" ]; then
+  echo "UI facade gate: raw descriptor literal outside facade:"
+  echo "$hits"; fail=1
+fi
 [ "$fail" -eq 0 ] && echo "UI facade gate: ok"
 exit "$fail"
