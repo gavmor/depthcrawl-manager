@@ -582,7 +582,7 @@
                                         :power :faith :justice])]
               (invariant? end)))
      ;; --- ADR-004 modifiers + feasibility ---
-     (check "adr004 effective difficulty clamp" [0 5 1 3 2]
+     (check "adr004 effective difficulty floor only" [0 6 1 3 2]
             [(character/effective-difficulty
               1 [{:label "A" :effect :reduce-diff}
                  {:label "B" :effect :reduce-diff}])

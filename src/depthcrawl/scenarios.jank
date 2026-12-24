@@ -1042,9 +1042,10 @@
            {:type :char/skill-test :skill :discipline :drive :duty
             :difficulty 2 :focus? true :dice [4 12]}]
     ;; narrated (0:49:28): surplus reconstructed aloud 3+1+1=5;
-    ;; session-end expiry asked. GAP: no pool ledger/lifecycle
+    ;; session-end expiry asked. Promoted: ledger records surplus
     :expect (fn [p] (and (= 5 (get-in p [:pools :momentum]))
-                         (nil? (:pool-ledger p))))}
+                         (boolean (some #(= :surplus-banked (:reason %))
+                                        (:pool-ledger p)))))}
    {:name "ap/ep3-battle-justice-statement-reroll"
     :context :character
     :init (fn [_] (-> (ap-party {:pools {:momentum 5 :threat 2}})
