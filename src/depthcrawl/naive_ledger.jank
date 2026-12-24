@@ -11,7 +11,8 @@
    (:context as map/string, :expect as true/vector/bare
    expression, cmds as vectors); the one mechanical edit is
    wrapping ep5's bare :expect expressions in (fn [s] ...)
-   so they compile, disclosed here.
+   and adding a key to ep4's odd-entry cmd maps, so they
+   compile, disclosed here.
    Do not edit to fit the app.
 
    R0: raw catalogs against real contexts => unknown => red.
@@ -461,7 +462,7 @@
     {:name :inherit-ep4/m4-sandworm-hooks-proposal-passes
      :context "Inherit ep4 M4: GUI asset-proposal card; play passes"
      :init {:assets [] :proposals [] :ledger []}
-     :cmds [{:do :gui/propose-asset {:kind :sandworm-hooks}} {:do :gui/pass-proposal {:kind :sandworm-hooks}}]
+     :cmds [{:do :gui/propose-asset :asset {:kind :sandworm-hooks}} {:do :gui/pass-proposal :asset {:kind :sandworm-hooks}}]
      :expect [:and [:= [:proposal :sandworm-hooks :status] :passed]
               [:not [:includes? [:assets :kinds] :sandworm-hooks]] [:= [:ledger-delta :momentum] 0]]}
     {:name :inherit-ep4/m5-faris-discipline-test
