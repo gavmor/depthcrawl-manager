@@ -1,0 +1,247 @@
+(ns depthcrawl.naive-pilot
+  "Naive-agent acceptance pilot: Inherit the Sand ep2.
+
+   The catalog below was written blind by an agent given ONLY
+   the kit.scenarios API and a packet of transcript moments --
+   no app internals, command vocabulary, state shape, or GUI.
+   It therefore invents contexts, :ui/* commands, and state
+   paths, aspirationally manipulating guessed GUI affordances.
+
+   This namespace is deliberately NOT part of the acceptance
+   catalog. It is an expected-red ledger: raw-results runs the
+   naive catalog against the app's real contexts (unknown
+   context => red), context-adapted-results maps only the
+   guessed context keys onto the nearest real step, keeping
+   init/cmds/expect verbatim (unknown command => red).
+   Semantic adaptation is a judgement step documented in
+   docs/naive-agent-acceptance.md, never done silently here.
+   When a mutation makes a naive scenario pass, core_test's
+   all-red check fails on purpose: promote or reclassify it."
+  (:require [kit.scenarios :as kit-scenarios]
+            [depthcrawl.scenarios :as scenarios]
+            [depthcrawl.conflict :as conflict]))
+
+(def catalog
+  ;; Verbatim naive output, 2026-12-23. Do not edit to fit the
+  ;; app: edits destroy the blindness evidence. Corrections to
+  ;; the packet belong in a new pilot, not here.
+  [{:name "inherit-ep2/m1-waived-move-award-and-initiative-choice"
+    :context :inherit-ep2/hallway-ambush
+    ;; Unstated: initial Momentum/Threat, Faris's starting zone name,
+    ;; and the exact cost in Momentum to keep initiative.
+    :init {:pools {:momentum 0 :threat 0}
+           :characters {:faris {:form :swordmaster :zone :room}
+                        :guard {:zone :hallway}}
+           :initiative {:holder :faris :pending-choice nil}
+           :pending-test nil
+           :log []}
+    :cmds [{:type :ui/select-token :character :faris}
+           {:type :ui/click :control :face-dance-into-form :form :swordmaster}
+           {:type :ui/drag-token-to-zone :character :faris :to :hallway}
+           {:type :ui/set-difficulty :value 2}
+           {:type :ui/click :control :waive-roll
+            :reason "guards would not know"}
+           {:type :ui/click :control :award-momentum
+            :amount 1 :reason "because that was so cool"}
+           {:type :ui/click :control :end-turn}
+           {:type :ui/click :control :ask-keep-initiative?}]
+    :expect (fn [state]
+              (and (= :swordmaster (get-in state [:characters :faris :form]))
+                   (= :hallway (get-in state [:characters :faris :zone]))
+                   (= 1 (get-in state [:pools :momentum]))
+                   (nil? (:pending-test state))
+                   (= {:options [:pay-2-threat :let-guard-act]}
+                      (select-keys (get-in state [:initiative :pending-choice])
+                                   [:options]))))}
+
+   {:name "inherit-ep2/m2a-duchess-voice-determination-and-reroll"
+    :context :inherit-ep2/hallway-ambush
+    ;; Unstated: Difficulty, Duchess's starting Determination,
+    ;; and whether Voice automatic successes replace dice was debated.
+    :init {:pools {:momentum 1 :threat 3}
+           :characters {:duchess {:determination 1
+                                  :talents [:voice :advisor]}}
+           :pending-test nil
+           :log []}
+    :cmds [{:type :ui/select-character :character :duchess}
+           {:type :ui/select-test :skill :communicate :drive :power
+            :target 16}
+           {:type :ui/click :control :buy-extra-die :pay-with :momentum}
+           {:type :ui/click :control :use-talent :talent :voice
+            :threat-offered-range [1 3]
+            :automatic-successes-range [1 3]}
+           {:type :ui/click :control :spend-determination
+            :effect :automatic-critical :successes 2}
+           {:type :ui/click :control :give-threat-for-automatic-success
+            :threat 1 :successes 1}
+           {:type :ui/type-roll :dice [20]}
+           {:type :ui/click :control :use-talent :talent :advisor
+            :reroll-die-index 0}
+           {:type :ui/type-roll :dice [17]}
+           {:type :ui/click :control :resolve-test}]
+    :expect (fn [state]
+              (and (= 0 (get-in state [:pools :momentum]))
+                   ;; 3 audited Threat + 1 given for the automatic success.
+                   (= 4 (get-in state [:pools :threat]))
+                   (= 3 (get-in state [:last-test :dice-count]))
+                   (= 3 (get-in state [:last-test :successes]))
+                   (= :failure (get-in state [:last-test :outcome]))
+                   (false? (get-in state [:last-test :complication?]))
+                   (true? (get-in state [:last-test :opportunity-lost?]))))}
+
+   {:name "inherit-ep2/m2b-party-seizes-initiative-for-corrin"
+    :context :inherit-ep2/hallway-ambush
+    ;; Unstated: exact Threat total; table arithmetic was loose
+    ;; ("up to 6"), so only the +2 payment is asserted.
+    :init {:pools {:momentum 0 :threat 4}
+           :initiative {:holder :guard :next nil}
+           :characters {:corrin {:zone :hallway}}}
+    :cmds [{:type :ui/click :control :seize-initiative
+            :pay-with :threat :amount 2 :for-character :corrin}]
+    :expect (fn [state]
+              (and (= 6 (get-in state [:pools :threat]))
+                   (= :corrin (get-in state [:initiative :holder]))))}
+
+   {:name "inherit-ep2/m3-corrin-nonlethal-attack-setup"
+    :context :inherit-ep2/hallway-ambush
+    ;; Unstated: Corrin's target number and her outcome dice.
+    :init {:characters {:corrin {:zone :hallway}
+                        :guard {:zone :hallway :defeated? false}}
+           :pending-test nil}
+    :cmds [{:type :ui/select-character :character :corrin}
+           {:type :ui/select-target :character :guard}
+           {:type :ui/select-test :skill :battle :drive :faith}
+           {:type :ui/toggle :control :non-lethal :on? true}
+           {:type :ui/click :control :roll-defence :character :guard}
+           {:type :ui/type-roll :character :guard :successes 2}
+           {:type :ui/click :control :set-difficulty-from-defence}]
+    :expect (fn [state]
+              (and (= 2 (get-in state [:pending-test :difficulty]))
+                   (true? (get-in state [:pending-test :non-lethal?]))
+                   (= {:natural-20 :accidentally-kills-target
+                       :otherwise :knocks-target-out}
+                      (get-in state [:pending-test :outcome-branches]))
+                   (false? (get-in state [:characters :guard :defeated?]))))}
+
+   {:name "inherit-ep2/m4-corrin-struck-extended-defeat-track"
+    :context :inherit-ep2/hallway-ambush
+    ;; Unstated: pools, initiative, and Corrin's starting Determination.
+    :init {:characters {:corrin {:major? true
+                                 :battle 8
+                                 :defeat-track {:progress 0 :required 8}
+                                 :struck? false
+                                 :defeated? false}
+                        :guard {:weapon {:name :knife :quality 0}}}}
+    :cmds [{:type :ui/select-character :character :guard}
+           {:type :ui/select-target :character :corrin}
+           {:type :ui/click :control :attack :weapon :knife}
+           {:type :ui/type-roll :successes 2}
+           {:type :ui/click :control :apply-weapon-quality :quality 0}
+           {:type :ui/click :control :resolve-attack}]
+    :expect (fn [state]
+              (and (true? (get-in state [:characters :corrin :struck?]))
+                   (false? (get-in state [:characters :corrin :defeated?]))
+                   (= {:progress 2 :required 8}
+                      (get-in state [:characters :corrin :defeat-track]))))}
+
+   {:name "inherit-ep2/m5-faris-stairwell-free-keep-group-action"
+    :context :inherit-ep2/stairwell
+    ;; Unstated: pools and the third group-action participant's name
+    ;; in this moment; "all three" is asserted as a count.
+    :init {:characters {:faris {:zone :hallway}
+                        :aurelius {:zone :hallway}}
+           :initiative {:holder :faris :pending-choice nil}
+           :pending-test nil}
+    :cmds [{:type :ui/select-character :character :faris}
+           {:type :ui/select-test :skill :move :drive :duty
+            :target 11 :focus nil :drive-statement nil}
+           {:type :ui/set-difficulty :value 2}
+           {:type :ui/type-roll :dice [9 4]}
+           {:type :ui/click :control :resolve-test}
+           {:type :ui/drag-token-to-zone :character :faris :to :stairwell}
+           {:type :ui/click :control :keep-initiative :cost :free}
+           {:type :ui/select-next-actor :character :aurelius
+            :instead-of :another-check-at-plus-1-difficulty}
+           {:type :ui/click :control :allow-group-action
+            :on-turn-of :aurelius :participant-count 3}]
+    :expect (fn [state]
+              (and (= 2 (get-in state [:last-test :successes]))
+                   (= :success (get-in state [:last-test :outcome]))
+                   (= :stairwell (get-in state [:characters :faris :zone]))
+                   (= :aurelius (get-in state [:initiative :holder]))
+                   (= 3 (get-in state [:initiative :group-action
+                                        :participant-count]))))}
+
+   {:name "inherit-ep2/m6-threat-bump-drive-challenge-buy-dice"
+    :context :inherit-ep2/getaway
+    ;; Audit stated Momentum 4, spent 2, 1 on face change, 0 left;
+    ;; the remaining 1 Momentum is unstated. Unstated: whether the
+    ;; drive challenge has yet regained Determination, and final roll.
+    :init {:pools {:momentum 0 :threat 7}
+           :characters {:duchess {:determination 0
+                                  :drive-statements
+                                  {:power "The Bene Gesserit will control the Imperium"}}}
+           :pending-test nil}
+    :cmds [{:type :ui/click :control :audit-pools}
+           {:type :ui/set-difficulty :value 2}
+           {:type :ui/click :control :spend-threat-to-raise-difficulty
+            :threat 3 :from 2 :to 4}
+           {:type :ui/select-character :character :duchess}
+           {:type :ui/select-test :skill :communicate :drive :power
+            :target 16}
+           {:type :ui/click :control :challenge-drive-statement
+            :drive :power
+            :statement "The Bene Gesserit will control the Imperium"
+            :regains :determination
+            :on-failure :big-complication}
+           {:type :ui/click :control :buy-extra-die
+            :pay-with :threat :threat 1}
+           {:type :ui/click :control :buy-extra-die
+            :pay-with :threat :threat 2}
+           {:type :ui/click :control :open-determination-options
+            :options [:reroll-a-die :make-a-die-automatic-1]}]
+    :expect (fn [state]
+              (and (= 0 (get-in state [:pools :momentum]))
+                   ;; 7 - 3 spent to raise Difficulty + 3 given for dice.
+                   (= 7 (get-in state [:pools :threat]))
+                   (= 4 (get-in state [:pending-test :difficulty]))
+                   (= 4 (get-in state [:pending-test :dice-count]))
+                   (= 16 (get-in state [:pending-test :target]))
+                   (true? (get-in state [:pending-test
+                                          :drive-challenge?]))
+                   (= [:reroll-a-die :make-a-die-automatic-1]
+                      (get-in state [:pending-test
+                                      :determination-options]))))}])
+
+(def expected-red
+  "Scenario names expected to fail until a judged mutation
+   lands. All seven, at pilot time."
+  (mapv :name catalog))
+
+(defn raw-results
+  "Stage R0: naive catalog against the app's real contexts,
+   nothing adapted. Guessed contexts are unknown => red."
+  [dataset]
+  (kit-scenarios/run-all dataset scenarios/contexts catalog))
+
+(defn context-adapted-results
+  "Stage R1: map only guessed context keys onto the nearest
+   real step (conflict, for every pilot moment). Init, cmds,
+   and expect stay verbatim, so guessed :ui/* commands are
+   unknown to the step => red. This separates vocabulary
+   mismatch from missing affordance; it does not adapt
+   semantics."
+  [dataset]
+  (kit-scenarios/run-all
+   dataset
+   {:inherit-ep2/hallway-ambush conflict/step
+    :inherit-ep2/stairwell conflict/step
+    :inherit-ep2/getaway conflict/step}
+   catalog))
+
+(defn all-red?
+  "True iff every naive scenario fails at both stages."
+  [dataset]
+  (and (every? (fn [[_ ok]] (not ok)) (raw-results dataset))
+       (every? (fn [[_ ok]] (not ok))
+               (context-adapted-results dataset))))

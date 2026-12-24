@@ -89,6 +89,10 @@ Keep mining until episodes stop exercising new mechanics. State the ceiling plai
 - Recurrence across episodes ranks the build queue. Our 46 gaps collapsed into six builds; pool accounting recurred in every play episode and outranked larger one-off gaps (house creation) that only bite at session zero.
 - When one table ceilings out, move to the next series from the scan rather than transcribing more of the same table.
 
+## 8. Naive-agent pass (blind authorship)
+
+Steps 5–6 have a known failure mode, measured in the [strictness audit](strictness-audit.md): authors who know the app translate moments liberally to fit extant affordances, so green overclaims. The corrective is a blind pass, specified in [naive-agent acceptance](naive-agent-acceptance.md): a fresh agent given only the `kit.scenarios` API and a packet of transcript moments writes aspirational scenarios manipulating guessed GUI affordances; they run red as an expected-red ledger; failures are classified vocabulary-only / shape mismatch / missing mechanic / GM fiat / packet ambiguity; and mutations are planned with judgement, never by literally accommodating the naive failures. Pilot: Inherit the Sand ep2, seven scenarios, 7/7 red raw and context-adapted.
+
 ## Checklist
 
 1. Verify system; list series; note GM handovers.

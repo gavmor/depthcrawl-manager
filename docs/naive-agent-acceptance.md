@@ -1,0 +1,87 @@
+# Naive-Agent Acceptance Procedure
+
+The [strictness audit](strictness-audit.md) found the existing `ap/*` suite predominantly accommodated: scenarios were translated by authors who knew the app's affordances, so moments were reshaped to fit extant commands and green did not mean the app reproduces the session. This procedure inverts the authorship. A naive agent, blind to the app, writes aspirational scenarios from transcript moments; the scenarios are expected to go red; the red is classified; and mutations are planned with judgement, never by literally accommodating the naive failures.
+
+## Roles and blindness contract
+
+Three roles, kept separate:
+
+1. **Packet author** (knows the app, must not leak it): extracts mechanical moments from a transcript with timestamps and stated values only — actor, skill/drive, target number, dice, difficulty, prices, pool totals, outcome. Unstated values are marked unstated. The packet contains no app vocabulary: no command names, state keys, pane names, or hints about what exists.
+2. **Naive author** (blind): receives exactly two things — the `kit.scenarios` API and the packet. It is told to guess plausible GUI affordances a GM would click, select, drag, or type into, and to invent context keys, initial state shape, command vocabulary, and asserted state paths. It must not read files, browse, or use prior knowledge of the app. Its output is preserved verbatim; editing it to fit the app destroys the evidence.
+3. **Classifier** (knows the app): runs the naive catalog red, classifies each failure, and proposes mutations. The classifier never edits the naive catalog. Semantic adaptation, if any, happens in a separate, labelled artefact.
+
+Blindness is procedural, not aspirational: the naive author is a fresh agent whose entire input is the API text plus packet, spawned for that purpose, with tool use explicitly forbidden in its brief. The packet and brief are recorded in the pilot doc so a reader can verify nothing leaked.
+
+## The kit.scenarios API given to the naive author
+
+A scenario is a data record `{:name :context :init :cmds :expect}`, where `:context` keys into a contexts map the app supplies, `:init` is an initial state value or `(fn [env] state)`, `:cmds` are command maps folded in order, and `:expect` is `(fn [state] bool)`. Steps follow `(step env state cmd) -> [:valid new-state] | [:invalid {:code :some/kw}]`. A wrapped `{:cmd {...} :expect-invalid? true :expect-code :kw}` entry must reject and folding continues unchanged; any other `:invalid` stops the fold and `:expect` receives the `[:invalid ...]` result. `run-all` returns `[[name pass?] ...]`. That is all the naive author knows; inventing the rest is the point.
+
+## Running red, in stages
+
+Red is only informative if vocabulary mismatch is separated from missing affordance. Run three stages:
+
+- **R0 raw.** Naive catalog against the app's real contexts, nothing adapted. Guessed contexts are unknown, so scenarios fail. R0 proves blindness, nothing more.
+- **R1 context-adapted.** Map only the guessed context keys onto the nearest real step; keep `:init`, `:cmds`, and `:expect` verbatim. Guessed commands are unknown to the step, so scenarios still fail, now at the command boundary. R1 separates "wrong names" from "wrong world".
+- **R2 semantic classification.** No code runs. The classifier reads each guessed affordance against the app as built and assigns a class (below). Only R2 produces gap evidence.
+
+The naive catalog lives outside the acceptance catalog as an expected-red ledger (pilot: `src/depthcrawl/naive_pilot.jank`), with a test asserting all-red at R0+R1. When a judged mutation makes a naive scenario pass, that test fails on purpose: the scenario is then promoted into the real catalog in app vocabulary, or reclassified, and the ledger entry removed. Green in the ledger is a prompt, not a success state.
+
+## Failure classification
+
+Each guessed affordance (not each scenario — scenarios bundle several) gets one class:
+
+- **A. Vocabulary only.** The mechanic exists with the same semantics under different names or state paths. Mutation: none, or a rename/alias if the naive name is better. A-class red is noise and must not generate work.
+- **B. Shape mismatch.** The affordance exists but the sequence, state, or granularity differs: e.g. app resolves a whole test in one command where the naive author clicked through pending-test steps. Mutation: judged — sometimes a pending-test surface is genuinely better GM UX, sometimes the one-shot command is right and the naive sequence is ceremony. Record the judgement either way.
+- **C. Missing mechanic or state.** No equivalent exists. This is a real gap, cross-referenced to the numbered gaps in [actual-play-gaps.md](actual-play-gaps.md) or numbered new. Mutation: build, defer, or reject with reason.
+- **D. GM fiat / table improvisation.** The moment is a ruling, award, or house rule, not a mechanic. Mutation: at most a generic recording affordance (note, award-with-reason, banked item); never a bespoke button per ruling.
+- **E. Packet ambiguity / naive overreach.** The packet under-specified the moment, or the naive author asserted unstated values, invented state the table never had, or modelled narration as mechanics. Mutation: fix the packet template, not the app. E-class findings improve the procedure.
+
+## Mutation planning, with judgement
+
+The naive failures are evidence about what a GM-shaped surface would look like, not a spec. For each C/B cluster the classifier proposes a mutation and states: what bookkeeping cost it removes (the legacy-bookkeeping-cost thesis), what it costs to build, what existing affordance it replaces or complicates, and whether the naive form or the extant form is better and why. Literally implementing guessed `:ui/*` commands, pending-test state, or token-dragging because a blind agent guessed them is accommodation in reverse and is forbidden by this procedure. Equally, dismissing a C-class gap because the extant workaround exists is the original sin the audit found; workarounds are recorded as B-class with the workaround named.
+
+Promotion path: a mutation that lands gets a real `ap/*` scenario in app vocabulary asserting the table outcome, the naive ledger entry is removed, and the gaps doc entry is closed or updated. The naive catalog itself never merges into the acceptance catalog.
+
+## Pilot: Inherit the Sand ep2
+
+Packet: six moments (1:05:25 face-dance waived move and Momentum award; 1:13:48 Voice + Determination + Advisor reroll; 1:17:36 seize initiative for 2 Threat; 1:18:50 non-lethal attack, guard defence 2 successes; 1:43:42 Major-character extended defeat track, Battle 8; 1:49:24 subtle move 9+4 vs target 11, free keep, group action; 2:18:54 pool audit, Threat bump Difficulty 2→4, drive challenge, escalating Threat dice) — moment 2 split in two, seven scenarios. Naive output preserved verbatim in `src/depthcrawl/naive_pilot.jank`; guessed affordances were clickable tokens and a zone map with drag-to-zone, a character/test panel, difficulty stepper with Waive Roll / Resolve Test / Roll Defence, pool counters with Audit / Award / Buy Die / Give Threat / Spend Threat to Raise Difficulty, talent buttons, an initiative bar with Keep / Seize / Select Next Actor / Allow Group Action, typed dice entry, a non-lethal toggle, and an extended defeat-track display.
+
+Result: **7/7 red at R0 and 7/7 red at R1**, asserted in `core_test`. Classification of the guessed affordances:
+
+| Moment | Guessed affordance | Class | Judgement |
+|---|---|---|---|
+| m1 | Face-dance into form (identity state) | C | No form/disguise state exists. Real but narrow; a declared trait covers narration today. Defer unless disguise recurs as state, not flavour. |
+| m1 | Drag token to zone | B | Zones and asset movement exist (`:conflict/move-asset`, `:conflict/shift-asset`); combatant tokens do not move as such. Token-drag is presentation; do not build state for it. |
+| m1 | Waive Roll with reason | C/D | No no-roll ruling record (gap 7). Mutation candidate: ruling/note entry in the banked-items surface, not a Waive button on the roller. |
+| m1 | Award Momentum with reason | B/D | `:pool/adjust` exists, reason does not (gap 29). Fold into pool ledger with reason field; not a standalone award button. |
+| m1 | Ask keep-initiative, pending choice options | B | Keep/seize exists (`:conflict/keep-initiative`, pass-to-ally, extra-action +1 Difficulty); no pending-choice prompt state. Prompt is projection, not state; candidate for roller surface. |
+| m2a | Buy extra die with Momentum | A | `:pool/buy-bonus-die` exists, escalating 1/2/3. Vocabulary only. |
+| m2a | Voice: Threat for automatic successes | C | Talent effects unrepresentable (gaps 42/49). Highest-value C in the pilot: priced explicitly at the table, recurs across series. |
+| m2a | Determination automatic critical (2 successes) | B | Determination automatic-1 exists; automatic-critical-as-2 is the same spend at different granularity. Judged: model automatic successes generally, Determination and Voice become sources. |
+| m2a | Advisor reroll of one die | B/C | Determination reroll exists; talent-granted reroll without Determination does not. Same talent-effects mutation as Voice. |
+| m2a | Pending test, typed dice, Resolve button | B | App resolves in one command with explicit dice. Pending-test surface is a real UX question (teach-as-you-go, gap 1), not settled by this pilot. |
+| m2b | Seize initiative, pay 2 Threat, for named ally | B | Keep-initiative pass-to-ally exists for Momentum; paying Threat to seize for the PC side is the missing price form (cf. Kanly price divergence). Small, judged mutation candidate. |
+| m3 | Roll Defence, Difficulty from defence | B | Contest Difficulty = defender successes +1 exists inside attack; no opposed-test surface outside conflict (gap 27). |
+| m3 | Non-lethal toggle, outcome branches | C/D | No non-lethal intent or accidental-kill branch state. GM fiat branch; at most a declared-intent note. Do not build outcome-branch machinery. |
+| m4 | Extended defeat track progress/required | A/B | Defeat tracks exist (progress toward Skill + defensive Quality); naive required = Battle 8 matches the canonical ruling. Struck flag is presentation. Vocabulary/shape only — the pilot's clearest validation of extant machinery. |
+| m5 | Subtle move, free keep, pass to ally | A/B | Move subtly and free keep and pass-to-ally all exist. Vocabulary only, plus pending-choice prompt as in m1. |
+| m5 | Allow group action, participant count | C | No group-action state (gaps 22/26). Recurs; mutation candidate with opposed/group tests. |
+| m6 | Audit pools button | B | Pools exist; audit/ledger does not (gap 9/17, the headline friction). The naive author independently guessed the ledger surface. Strongest confirmation in the pilot. |
+| m6 | Spend Threat to raise Difficulty | C | No threat-spend command; modifier + manual adjust workaround (gap 14). Small mutation, high recurrence. |
+| m6 | Challenge drive statement, regain Determination | A/B | Drive contradiction challenge exists; naive form bundles it into pending test. Vocabulary/shape only. |
+| m6 | Buy dice with escalating Threat | A | `:pool/buy-bonus-die` with Threat payment, 1 then 2. Vocabulary only. |
+| m6 | Determination options menu | B | Spend effects exist; menu is projection. Fold into roller adjudication surface. |
+
+Pilot verdict: the procedure works and discriminates. Of 21 guessed affordances, 4 are vocabulary-only (extant machinery validated blind), 8 shape mismatches (judgement calls, mostly pending-test/prompt surfaces), 6 missing mechanics (Voice/talent automatic successes, threat-spend, group action, form state, waived-roll record, non-lethal intent), 2 GM-fiat, 1 presentation. The naive author independently guessed the pool-audit surface and the pending-test roller — the two surfaces the gaps doc already ranks highest — without knowing either existed as a gap. That convergence is the evidence the procedure adds over accommodated translation.
+
+Proposed mutations, in judged order: (1) automatic-successes as a general test input with priced sources (Voice Threat, Determination), closing gaps 42/49 shape; (2) threat-spend-to-raise-difficulty command with difficulty provenance (gap 14); (3) pool ledger with reason/audit (gaps 9/17), absorbing award-with-reason; (4) seize-initiative Threat price form; (5) group/opposed test surface (gaps 22/26/27). Explicitly not proposed: token-drag state, outcome-branch machinery, per-ruling buttons, literal `:ui/*` command vocabulary.
+
+## Checklist for the next pilot
+
+1. Packet author extracts moments with stated values, marks unstated, strips app vocabulary.
+2. Spawn naive author fresh; brief = API + packet + blindness rules; forbid tools.
+3. Preserve output verbatim in a ledger namespace; never edit to fit.
+4. Run R0/R1; assert all-red in tests.
+5. Classify affordances A–E; cross-reference numbered gaps.
+6. Propose mutations with bookkeeping-cost rationale; record rejections with reasons.
+7. On mutation landing: real `ap/*` scenario, ledger entry removed, gap closed.

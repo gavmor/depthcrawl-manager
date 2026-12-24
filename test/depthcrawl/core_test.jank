@@ -8,6 +8,7 @@
             [depthcrawl.conflict :as conflict]
             [depthcrawl.gen :as gen]
             [depthcrawl.scenarios :as scenarios]
+            [depthcrawl.naive-pilot :as naive-pilot]
             [studio.labels :as labels]
             [studio.projections :as projections]
             [ui.theme :as theme]))
@@ -2219,7 +2220,15 @@
                           (into (adr78-checks dataset)
                                 (adr011-checks)))
                     (map (fn [[n ok]] (check n true ok))
-                         (scenarios/run-all dataset)))]
+                         (scenarios/run-all dataset))
+                    ;; Naive-agent pilot is an expected-red ledger:
+                    ;; blind scenarios must fail raw and context-
+                    ;; adapted until a judged mutation lands, at
+                    ;; which point this check fails on purpose and
+                    ;; the scenario is promoted or reclassified.
+                    [(check "naive pilot expected-red (raw+adapted)"
+                            true
+                            (naive-pilot/all-red? dataset))])]
       (println (if (every? true? all) "ALL PASS" "FAILURES"))
       (when-not (every? true? all)
       (throw (ex-info "test failures" {}))))))
