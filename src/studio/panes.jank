@@ -1472,7 +1472,7 @@
           (components/row!
            #(components/danger-btn! "Entrance (reset)" emit!
                  {:cmd :action :action :entrance}
-                 (:confirm-armed slice)))
+                 (:confirm-armed slice))
            #(components/danger-btn! "Reset delve" emit!
                  (eng-cmd {:type :reset})
                  (:confirm-armed slice)))))
