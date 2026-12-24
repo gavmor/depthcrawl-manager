@@ -547,7 +547,7 @@
                    (when (pos? (:overflowed pool))
                      (str " overflowed " (:overflowed pool))))))
       (doseq [e (take 3 (:recent ledger))]
-        (components/muted! (:movement-line e))))))
+        (components/muted! (:movement-line e)))))))
 
 (defn- draw-roller! [slice emit!]
   (let [{:keys [btn combo check tog]} (controls emit!)
