@@ -414,7 +414,8 @@
               (assoc party
                      :last-skill-test {:valid? false
                                        :code (or (:code (second result))
-                                                 (:code (first (:errors (second result)))))
+                                                 (:code (first (:errors (second result))))
+                                                 (:code (first (first (vals (second result))))))
                                        :errors (second result)}
                      :last-result result)))
           party)))))))
