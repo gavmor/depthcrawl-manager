@@ -477,6 +477,7 @@
           [:invalid (or (:errors result) {:code :skill-test-invalid})]
           (let [result (assoc result
                               :difficulty-provenance prov
+                              :base-difficulty (:base prov)
                               :intent (:intent t)
                               :test-id (:id t)
                               :surplus (:excess-successes result)

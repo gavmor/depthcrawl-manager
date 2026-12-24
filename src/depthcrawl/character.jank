@@ -413,6 +413,8 @@
               (assoc (second result) :last-result [:valid :skill-test])
               (assoc party
                      :last-skill-test {:valid? false
+                                       :code (or (:code (second result))
+                                                 (:code (first (:errors (second result)))))
                                        :errors (second result)}
                      :last-result result)))
           party)))))))
