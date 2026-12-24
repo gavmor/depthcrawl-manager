@@ -497,7 +497,7 @@
                      (get-in (second renamed) [:drives drive :rating])])
         (assert-eq! "ADR-003 recovery invariant" true (invariant? end)))
       ;; ADR-004 modifiers, feasibility, extended tests
-      (assert-eq! "ADR-004 effective difficulty clamp" [0 5]
+      (assert-eq! "ADR-004 effective difficulty floor only" [0 6]
                   [(character/effective-difficulty
                     1 [{:label "A" :effect :reduce-diff}
                        {:label "B" :effect :reduce-diff}])
