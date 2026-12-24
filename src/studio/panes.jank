@@ -4,6 +4,7 @@
    studio.components once, and calls ui.* directly. The shell
    (studio.core) owns state, dice, and command dispatch."
   (:require [studio.components :as components]
+            [studio.facade :as facade]
             [studio.labels :as labels]
             [ui.theme :as theme])
   (:include "plot_bridge.hpp")
@@ -1247,19 +1248,25 @@
        (when (:tabs-visible? slice)
          (components/tab-bar! (:tabs slice) emit!)
          (components/utility-cluster!
-          [["Save" {:cmd :campaign/save}]
-           ["End Scene (-1 Momentum, min 0)"
-            (char-cmd {:type :pool/end-scene})]
-           ["New Session (advancement only; pools carry)"
-            (char-cmd {:type :advancement/new-session})]
-           ["New Adventure (Threat reset, Determination refresh)"
+          [(facade/benign :save "Save" {:cmd :campaign/save})
+           (facade/state-changing
+            :end-scene "End Scene (-1 Momentum, min 0)"
+            (char-cmd {:type :pool/end-scene}))
+           (facade/state-changing
+            :new-session
+            "New Session (advancement only; pools carry)"
+            (char-cmd {:type :advancement/new-session}))
+           (facade/destructive
+            :new-adventure
+            "New Adventure (Threat reset, Determination refresh)"
             (char-cmd {:type :pool/new-adventure
-                       :player-count (max 1 (:player-count slice 1))})
-            :destructive]
-           [(if (= :ibad (:theme slice)) "Parchment" "Ibad Night")
+                       :player-count (max 1 (:player-count slice 1))}))
+           (facade/benign
+            :theme
+            (if (= :ibad (:theme slice)) "Parchment" "Ibad Night")
             (ui-set :theme
                     (if (= :ibad (:theme slice))
-                      :parchment :ibad))]]
+                      :parchment :ibad)))]
           emit!))))))
 
 (defn- draw-abstract! [slice emit!]

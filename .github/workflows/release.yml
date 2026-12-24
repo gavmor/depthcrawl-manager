@@ -19,7 +19,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  design-gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: UI facade grep gate (design-language.md)
+        run: ./scripts/check-ui-facade.sh
+
   build:
+    needs: design-gate
     uses: gavmor/cljn-cosmo/.github/workflows/build-app.yml@main
     with:
       artifact-name: depthcrawl-ape

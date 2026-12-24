@@ -1,0 +1,85 @@
+(ns studio.facade
+  "Typed UI facade (docs/design-language.md): the only shapes
+   panes/components may render as navigation or actions.
+   Constructors tag every descriptor; validators throw on a
+   form/consequence mismatch, so a destructive action cannot
+   be constructed as a tab and a mode cannot carry a command.
+   Pure data + pure confirm state machine; rendering and the
+   confirm decorator live in studio.components.")
+
+(def consequences #{:benign :state-changing :destructive})
+
+(defn nav-tab
+  "Navigation descriptor: a mode, never an action. Carries no
+   command and no consequence; selecting it only changes view."
+  [id label active?]
+  {:kind :mode :id id :label label :active? (boolean active?)
+   :current? (boolean active?) :tone :state/current})
+
+(defn action
+  "Action descriptor: a button with a declared consequence.
+   Destructive actions are confirm-gated by the decorator in
+   studio.components (danger-btn!)."
+  [id label consequence cmd]
+  (when-not (contains? consequences consequence)
+    (throw (ex-info (str "Unknown consequence " consequence)
+                    {:code :ui/unknown-consequence
+                     :consequence consequence})))
+  {:kind :action :id id :label label
+   :consequence consequence :cmd cmd})
+
+(defn benign [id label cmd] (action id label :benign cmd))
+(defn state-changing [id label cmd]
+  (action id label :state-changing cmd))
+(defn destructive [id label cmd]
+  (action id label :destructive cmd))
+
+(defn validate-nav!
+  "Throws unless every descriptor is a mode with no command.
+   This is the enforcement behind 'tabs navigate, never act':
+   tab-bar! calls it before touching ImGui."
+  [tabs]
+  (doseq [tab tabs]
+    (when (or (not= :mode (:kind tab)) (contains? tab :cmd)
+              (contains? tab :consequence))
+      (throw (ex-info (str "Non-mode descriptor in tab bar: "
+                           (pr-str tab))
+                      {:code :ui/tab-not-mode :tab tab}))))
+  tabs)
+
+(defn validate-actions!
+  "Throws unless every descriptor is an action with a known
+   consequence. Utilities can never render as tabs because
+   they can never validate as modes."
+  [actions]
+  (doseq [a actions]
+    (when (or (not= :action (:kind a))
+              (not (contains? consequences (:consequence a))))
+      (throw (ex-info (str "Non-action descriptor in action "
+                           "cluster: " (pr-str a))
+                      {:code :ui/action-not-typed :action a}))))
+  actions)
+
+;; ---------- destructive confirm state machine ----------
+;; Pure: armed is nil or {:key k :armed-at seconds}. A click
+;; arms; a second click on the same key within the window
+;; confirms; expiry or a different key re-arms. The decorator
+;; in components holds the atom and renders Confirm: labels.
+
+(def confirm-window-seconds 5.0)
+
+(defn confirm-click
+  "Returns [armed' outcome] where outcome is :armed or
+   :confirmed. Only :confirmed may emit the command."
+  [armed key now]
+  (if (and armed (= key (:key armed))
+           (<= (- now (:armed-at armed))
+               confirm-window-seconds))
+    [nil :confirmed]
+    [{:key key :armed-at now} :armed]))
+
+(defn confirm-armed?
+  [armed key now]
+  (boolean (and armed (= key (:key armed))
+                (<= (- now (:armed-at armed))
+                    confirm-window-seconds))))

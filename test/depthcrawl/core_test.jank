@@ -12,6 +12,7 @@
             [depthcrawl.naive-ledger :as naive-ledger]
             [studio.labels :as labels]
             [studio.projections :as projections]
+            [studio.facade :as facade]
             [ui.theme :as theme]))
 
 (defn- step! [ds s cmd] (second (router/step ds s cmd)))
@@ -2107,6 +2108,27 @@
                              (empty? (filter (set (map :id tabs))
                                              (map :id utils))))))
                     [true false]))
+     ;; Facade: typed constructors + confirm machine.
+     (check "facade nav-tab is mode without cmd"
+            [:mode false]
+            (let [t (facade/nav-tab :delve "2 DELVE" true)]
+              [(:kind t) (contains? t :cmd)]))
+     (check "facade validate-nav rejects action"
+            :threw
+            (try (facade/validate-nav!
+                  [(facade/destructive :x "X" {})])
+                 :no-throw
+                 (catch cpp/jank.runtime.object_ref _ :threw)))
+     (check "facade confirm arm then confirm"
+            [:armed :confirmed]
+            (let [[armed o1] (facade/confirm-click nil :k 0.0)
+                  [_ o2] (facade/confirm-click armed :k 1.0)]
+              [o1 o2]))
+     (check "facade confirm expiry re-arms"
+            :armed
+            (let [[armed _] (facade/confirm-click nil :k 0.0)
+                  [_ o] (facade/confirm-click armed :k 99.0)]
+              o))
      ;; Law 4: distinguishability. States differing in
      ;; actionable GM truth never project to identical
      ;; visual-state tokens.

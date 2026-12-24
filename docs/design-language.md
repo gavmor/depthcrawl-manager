@@ -24,6 +24,16 @@ A control's visual form is a promise about what happens when it is used. A tab p
 
 **Projections declare consequence; panes render it.** Header tabs carry `:kind :mode`; utilities carry `:kind :action` and a `:consequence` of `:benign`, `:state-changing`, or `:destructive`. The pane does not decide what a control is; it renders what the projection declared. This makes form-versus-consequence a testable property of data rather than a matter of screenshot review.
 
+## Typed facade and decorator
+
+Rules in prose decay; the facade makes them types. `src/studio/facade.jank` is the only constructor surface for navigation and header actions: `facade/nav-tab` builds a mode descriptor with no command and no consequence, and `facade/benign`, `facade/state-changing`, and `facade/destructive` build action descriptors with a declared consequence, throwing on an unknown one. Projections build tabs through `nav-tab`; panes build header utilities through the action constructors. There is no constructor that yields a tab with a command, so the original violation is unrepresentable rather than merely discouraged.
+
+Rendering enforces the types again at the boundary. `components/tab-bar!` calls `facade/validate-nav!` before touching ImGui and throws if any descriptor is not a mode or carries a command or consequence. `components/utility-cluster!` calls `facade/validate-actions!` and routes `:destructive` descriptors through the confirm decorator. Validation is deliberately loud: a form/consequence mismatch is a programming error, and it should fail in development, not present as a puzzling control at the table.
+
+Destructive confirmation is a decorator, not a per-call-site habit. `components/danger-btn!` wraps every destructive action — Remove active, End conflict, Entrance (reset), Reset delve, New Adventure — in the same two-step confirm: the first click arms and the label becomes "Confirm: …", a second click within five seconds emits the command, and expiry or arming a different action disarms. The state machine is pure (`facade/confirm-click`, `facade/confirm-armed?`) and unit-tested; the component holds only the armed atom and the label rendering. No destructive call site can forget the confirm step, because there is no other way to render one.
+
+The grep gate closes the escape hatch. `scripts/check-ui-facade.sh` fails if any raw tab widget (`TabItemButton`, `begin-tab-item`, `with-tab-item`, `with-tab-bar`) appears outside `src/studio/components.jank` and `src/ui/theme.jank`, or if panes call raw `ui.*` widgets beyond the sanctioned text/layout primitives. It runs as the `design-gate` CI job, and the build job needs it, so a raw tab widget in a pane cannot reach a release. Panes render descriptors; components own widgets; the facade owns meaning.
+
 ## Observation law 5
 
 Tabs are modes, utilities are actions, and the two sets never intersect. Every header tab projects `:kind :mode`; every header utility projects `:kind :action` with a declared consequence class; no id appears in both. The law is checked over launchpad and active-campaign projections in `observation-law-checks` alongside laws 1–4. A future control added to the header must declare what it is, and the law fails if it declares wrong — which is the point: the design question is asked at projection time, in code review, not discovered by the user at the table.

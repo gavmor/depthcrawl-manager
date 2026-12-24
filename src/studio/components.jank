@@ -6,7 +6,8 @@
    ui.draw, stack hygiene in theme's try/finally macros.
    Closure factories (action-btn, input-fn, ...) bind emit!
    once per pane so each control is one line: label + command."
-  (:require [studio.labels :as labels]
+  (:require [studio.facade :as facade]
+            [studio.labels :as labels]
             [ui.theme :as theme]
             [ui.draw :as draw])
   (:include "plot_bridge.hpp")
@@ -239,32 +240,45 @@
    (Run Conflict, Start Delve) resync the bar.
    tabs: [{:id :label :active?}]."
   [tabs emit!]
+  (facade/validate-nav! tabs)
   (theme/with-tab-bar "mode-tabs"
     (doseq [tab tabs]
       (theme/with-tab-item [selected? (:label tab) (:active? tab)]
         (when (and selected? (not (:active? tab)))
           (emit! {:cmd :view :view (:id tab)}))))))
 
+(defonce confirm-armed (atom nil))
+
 (defn danger-btn!
-  "Destructive/irreversible action: threat-colored button,
-   quiet size, verb-first label naming the loss. Distinct
-   from benign buttons and from the loud primary; never a
-   tab, checkbox, or toggle (design-language.md)."
+  "Destructive/irreversible action decorator: threat-colored,
+   quiet size, verb-first label naming the loss, and
+   confirm-gated -- first click arms (label becomes
+   Confirm: ...), second click within 5s emits, expiry
+   disarms. Never a tab, checkbox, or toggle
+   (design-language.md). Pure state machine: studio.facade."
   [label emit! cmd]
-  (let [col (c :threat)]
-    (when (button-colored label 0.0 (nth col 0) (nth col 1)
+  (let [col (c :threat)
+        key (str label "|" (pr-str cmd))
+        now (elapsed-seconds)
+        armed? (facade/confirm-armed? @confirm-armed key now)
+        shown (if armed? (str "Confirm: " label) label)]
+    (when (button-colored shown 0.0 (nth col 0) (nth col 1)
                           (nth col 2))
-      (emit! cmd))))
+      (let [[armed' outcome]
+            (facade/confirm-click @confirm-armed key now)]
+        (reset! confirm-armed armed')
+        (when (= :confirmed outcome) (emit! cmd))))))
 
 (defn utility-cluster!
   "Header actions as plain buttons in a row, visually and
    semantically distinct from the mode tabs above them.
-   utilities: [[label cmd]...] or
-   [[label cmd consequence]...]; :destructive renders in
-   threat ink -- distinct, never loud, never a tab."
+   utilities: typed facade/action descriptors. Validated
+   before rendering; :destructive routes through the
+   confirm decorator, never a tab."
   [utilities emit!]
+  (facade/validate-actions! utilities)
   (apply row!
-         (map (fn [[label cmd consequence]]
+         (map (fn [{:keys [label cmd consequence]}]
                 (fn [] (if (= :destructive consequence)
                          (danger-btn! label emit! cmd)
                          (when (button label) (emit! cmd)))))

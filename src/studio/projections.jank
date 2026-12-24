@@ -10,7 +10,8 @@
             [depthcrawl.engine :as engine]
             [depthcrawl.kernel :as kernel]
             [depthcrawl.macro :as macro]
-            [depthcrawl.character.test :as ptest]))
+            [depthcrawl.character.test :as ptest]
+            [studio.facade :as facade]))
 
 ;; ---------- defaults (placeholder shapes owned by read side) ----------
 
@@ -771,16 +772,11 @@
                    (nth house-cycle (mod (inc i) (count house-cycle))))
      ;; launchpad (no active campaign): live tabs hidden
      :tabs-visible? active?
-     :tabs [{:id :setup :kind :mode :label "1 SETUP & PARTY"
-             :active? (= :setup view)
-             :current? (= :setup view) :tone :state/current}
-            {:id :delve :kind :mode :label "2 DELVE"
-             :active? (= :delve view)
-             :current? (= :delve view) :tone :state/current}
-            {:id :conflict :kind :mode :label "3 CONFLICT"
-             :active? (= :conflict view)
-             :current? (= :conflict view)
-             :tone :state/current}]
+     :tabs [(facade/nav-tab :setup "1 SETUP & PARTY"
+                            (= :setup view))
+            (facade/nav-tab :delve "2 DELVE" (= :delve view))
+            (facade/nav-tab :conflict "3 CONFLICT"
+                            (= :conflict view))]
      ;; presumed-guilty: header = mode tabs + 5 action buttons
      ;; (Setup home is tab 1); world/dataset/seed live in Setup
      :utilities {:quiet? true
