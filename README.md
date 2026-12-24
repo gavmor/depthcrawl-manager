@@ -20,7 +20,8 @@ advancement, CLI, dataset authoring, troubleshooting.
 gaps ([acceptance](docs/actual-play-acceptance.md),
 [gaps](docs/actual-play-gaps.md),
 [mechanics inventory](docs/mechanics-inventory.md),
-[promotion shortlist](docs/promotion-shortlist.md)).
+[promotion shortlist](docs/promotion-shortlist.md),
+[strictness audit](docs/strictness-audit.md)).
 
 ## Architecture
 
