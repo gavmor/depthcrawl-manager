@@ -2210,7 +2210,7 @@
              (string? (get-in view [:character :active
                                      :status-line]))])]))
 
-    (let [all (into (into (into (into (into results
+    (let [all (into (into (into (into (into (into results
                                             (character-checks dataset))
                                       (into (label-projection-checks dataset)
                                             (into (observation-law-checks dataset)
@@ -2220,7 +2220,7 @@
                           (into (adr78-checks dataset)
                                 (adr011-checks)))
                     (map (fn [[n ok]] (check n true ok))
-                         (scenarios/run-all dataset))
+                         (scenarios/run-all dataset)))
                     ;; Naive-agent pilot is an expected-red ledger:
                     ;; blind scenarios must fail raw and context-
                     ;; adapted until a judged mutation lands, at
