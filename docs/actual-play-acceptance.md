@@ -1,6 +1,6 @@
-# Actual-Play Acceptance Suites — Apostates of Dune ep0+ep1+ep2+ep3+ep4+ep5+ep16
+# Actual-Play Acceptance Suites — Apostates, Inherit the Sand, Kanly, Shifting Sands Batch A
 
-Each mechanical moment from `docs/actual-play-gaps.md` is translated into a scenario in `src/depthcrawl/scenarios.jank` (single-sourced catalog, run by tests and CLI checks via the generic `kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/ep0-*` / `ap/ep1-*` / `ap/ep2-*` / `ap/ep3-*` / `ap/ep4-*` / `ap/ep5-*` / `ap/ep16-*`. Dice are explicit; where the transcript does not state a die value, dice are reconstructed to reproduce the narrated outcome (successes / complications / pool movement), not claimed as the table's literal rolls. Character ratings are plausible fixtures, not the cast's actual sheets.
+Each mechanical moment from `docs/actual-play-gaps.md` is translated into a scenario in `src/depthcrawl/scenarios.jank` (single-sourced catalog, run by tests and CLI checks via the generic `kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/epN-*` (Apostates), `ap/its-epN-*` (Inherit the Sand), `ap/kanly-epN-*` (Garblag), `ap/ss-eNN-*` (Shifting Sands). Suite: 107 `ap/*` scenarios. Dice are explicit; where the transcript does not state a die value, dice are reconstructed to reproduce the narrated outcome (successes / complications / pool movement), not claimed as the table's literal rolls. Character ratings are plausible fixtures, not the cast's actual sheets.
 
 ## Episode 1 (DUNE01)
 
@@ -163,6 +163,56 @@ Conflict candidate 2, 2h26m: **first conflict machinery in anger in the corpus.*
 | Diff 3 banks 2 Momentum (1:52:33) | `ap/kanly-ep7-graded-diff-three-banks-two` | Yes |
 
 
+## Shifting Sands E01 (House Ikshana)
+
+Edited actual play, 1:08:24 feed. Supporting characters taught and used, one intrigue conflict attack, scene-end Momentum decay. Gaps 59–61.
+
+| Moment (episode time) | Scenario | Representable? |
+|---|---|---|
+| Passive Scrutiny → trait "Negotiation", no dice/spend (0:11:38–0:14:32) | `ap/ss-e01-scene-trait-negotiation-talent-chain-gap` | **Gap**: `:scene-traits` shell, no creation command (gap 60) |
+| Minor supporting serving boy, quality 4, skill 6 + Gossip (0:26:21) | `ap/ss-e01-minor-supporting-serving-boy-gap` | **Gap**: no supporting pool (gap 59) |
+| Notable Kathan, 3 Threat, deferred talent (0:30:08–0:34:06) | `ap/ss-e01-notable-supporting-kathan-three-threat-gap` | **Gap**: manual pool adjust only (gap 59) |
+| Communicate Diff 0, 10+3 = 3 successes spent on information (0:35:27) | `ap/ss-e01-communicate-diff-zero-information-spend` | Partial: app banks all 3 Momentum; information spend unrecorded |
+| Mask of Power intrigue, 5 successes vs defeat 4 (0:55:00–0:58:48) | `ap/ss-e01-mask-of-power-intrigue-defeat` | Partial: app progress 3/7, target active (gap 61) |
+| Spend last Momentum before scene-end decay, 19+2 (1:01:27) | `ap/ss-e01-scene-end-momentum-decay-spend` | Partial: no decay lifecycle (gap 17/53) |
+
+## Shifting Sands E02 (On A Knife's Edge)
+
+1:01:16 feed. Extraction, then 3-zone skirmish ambush unresolved at episode end. Gaps 60/62/63.
+
+| Moment (episode time) | Scenario | Representable? |
+|---|---|---|
+| Passive Scrutiny trait chain, guard complex (0:05:49) | `ap/ss-e02-passive-scrutiny-trait-chain-guard-complex` | **Gap**: no trait creation (gap 60) |
+| Understand+Duty, Threat Diff 1→2, 5 successes, +3 Momentum (0:09:11) | `ap/ss-e02-understand-duty-threat-raises-diff-five-successes` | Partial: modifier + manual adjust |
+| Calculated Prediction Diff 4, two 19s, 3 successes fails (0:23:12) | `ap/ss-e02-calculated-prediction-diff-four-fails` | Partial: talent effect absent (gap 49) |
+| 3 zones, Dim trait, subtle move, extra zone, keep free (0:35:50–0:42:46) | `ap/ss-e02-skirmish-three-zones-subtle-step-keep-initiative` | Yes for movement/initiative; zone trait manual modifier (gap 60) |
+| Contested defence sets Difficulty 4; 2 Threat reinforcements (0:48:27) | `ap/ss-e02-contested-defence-sets-difficulty-four` | Partial: defence faked as Difficulty; reinforcements manual (gap 62) |
+| NPC Momentum converts to Threat (0:52:22) | `ap/ss-e02-npc-momentum-converts-to-threat-gap` | **Gap**: no NPC pool/conversion (gap 62) |
+| Complication bought off, 2 Threat (0:55:21) | `ap/ss-e02-complication-buyoff-two-threat` | Partial: manual adjust; complication still counted (gap 63) |
+
+## Shifting Sands E04 (There Is Work To Be Done)
+
+1:00:17 feed. Council scene, then abstract-zone espionage conflict for a blackmail asset. Gaps 59/63/64.
+
+| Moment (episode time) | Scenario | Representable? |
+|---|---|---|
+| Sapho asset, Spy trait, Threat audit corrected, 4 successes (0:15:12) | `ap/ss-e04-sapho-asset-understand-threat-audit` | Partial: modifier labels only; no ledger/consumable state |
+| Abstract zones, corrupt-guard asset created in rival zone, assist, +3 Momentum (0:29:08–0:42:29) | `ap/ss-e04-espionage-abstract-zones-corrupt-guard-asset` | Partial: move yes; creation unlinked, no carrier (gap 64) |
+| Notable re-entry 2 Threat; bribe created 2 Momentum, attaches to carrier (0:30:53, 0:43:10) | `ap/ss-e04-bribe-asset-two-momentum-attach-carrier-gap` | Partial: prices folded into init pools; carrier/supporting absent (gaps 59/64) |
+| Complication ignore menu 2M / 1M+1T / 2T (0:55:41) | `ap/ss-e04-complication-ignore-price-menu` | Partial: manual adjust (gap 63) |
+
+## Shifting Sands E05 (What Secrets Are Held)
+
+54:49 feed. Infiltration conflict, abstract zones, house-secrets zone converted to asset. Gap 64.
+
+| Moment (episode time) | Scenario | Representable? |
+|---|---|---|
+| Two-ally assist 11+11+2 = 4, bold move shifts opponent asset (0:00:35–0:06:52) | `ap/ss-e05-infiltration-assist-bold-move-assets` | Yes for assist/bold shift; party-separation assist loss unmodeled |
+| Abstract zone "house secrets" → asset, Diff 2→0 by traits (0:20:46–0:27:08) | `ap/ss-e05-abstract-zone-house-secrets-asset-gap` | Partial: asset pre-seeded; discovery/conversion/carrier absent (gap 64) |
+| Keep Initiative 2 Momentum, corrected from 1 (0:24:59) | `ap/ss-e05-keep-initiative-two-momentum` | Yes; price matches app, Kanly gap 56 contextual |
+| Patrol complication, assets destroyed/picked up (0:15:25–0:20:24) | `ap/ss-e05-patrol-complication-assets-destroyed` | Partial: target-asset removal yes; complication movement unrecorded |
+
+
 ## Coverage expectation
 
-As more episodes are transcribed, each adds `ap/epN-*` / `ap/its-epN-*` scenarios; mechanics not yet exercised by play (delve generation, macro travel, advancement, defeat-track conflict, resist/keep-initiative in anger) remain covered only by rules-text scenarios until an episode reaches them. Gaps above are acceptance failures recorded as assertions of current behavior, so closing a gap flips a scenario deliberately.
+As more episodes are promoted per `promotion-shortlist.md`, each adds scenarios in its series namespace; mechanics not yet exercised by play (delve generation, macro travel, advancement spends) remain covered only by rules-text scenarios until an episode reaches them. Conflict, zones, defeat tracks, resist, and Keep Initiative are now exercised in anger at two tables (Kanly, Shifting Sands). Gaps above are acceptance failures recorded as assertions of current behavior, so closing a gap flips a scenario deliberately.

@@ -150,6 +150,44 @@
                      :pools {:momentum 0 :threat 0}))
           overrides)))
 
+;; Shifting Sands (Role To Cast) fixture: ratings reconstructed
+;; from stated TNs/crit thresholds where notes give them
+;; (Disha Communicate 8 + Power 8 = TN 16, crit <= 8; Janus
+;; Understand 8 + Duty 8 = TN 16; Saba Move 6 + Duty 8 = TN 14),
+;; otherwise plausible. Not the cast's sheets.
+(defn- ss-party
+  ([] (ss-party {}))
+  ([overrides]
+   (merge (-> (character/new-party)
+              (assoc :characters
+                     {:disha (ap-char :disha
+                                      {:communicate 8 :discipline 7
+                                       :understand 6}
+                                      :power
+                                      {:focuses [{:skill :communicate
+                                                  :label "Charm"}]})
+                      :janus (ap-char :janus
+                                      {:understand 8 :communicate 7
+                                       :discipline 6}
+                                      :duty
+                                      {:focuses [{:skill :understand
+                                                  :label "Deductive Reasoning"}]})
+                      :saba (ap-char :saba
+                                     {:battle 7 :move 6 :discipline 6}
+                                     :duty
+                                     {:focuses [{:skill :move
+                                                 :label "Stealthy"}
+                                                {:skill :discipline
+                                                 :label "Pain Blocking"}]})}
+                     :order [:disha :janus :saba]
+                     :active-id :disha
+                     :pools {:momentum 0 :threat 0}))
+          overrides)))
+
+(defn- ss-started [party spec]
+  (second (conflict/start-conflict party spec)))
+
+
 (def catalog
   [{:name "scenario: entrance depth 0"
     :context :depthcrawl
@@ -2064,6 +2102,549 @@
     ;; narrated (1:52:33): Diff 3, banks 2 Momentum
     :expect (fn [p] (and (= 5 (:successes (:last-skill-test p)))
                          (= 2 (get-in p [:pools :momentum]))))}
+
+   ;; ---- Shifting Sands Batch A (E01/E02/E04+E05) ----
+   ;; Edited actual play; dice reconstructed to narrated
+   ;; outcomes where notes do not state values.
+   {:name "ap/ss-e01-scene-trait-negotiation-talent-chain-gap"
+    :context :character :init (fn [_] (ss-party))
+    :cmds [{:type :pool/adjust :pool :momentum :delta 0}]
+    ;; narrated (0:11:38-0:14:32): Passive Scrutiny free
+    ;; question chained into Putting Theory Into Practice,
+    ;; creating scene trait "Negotiation" with no dice/spend.
+    ;; GAP: scene-traits state exists but no command creates
+    ;; one; talent chain/question unrecorded (gaps 49/55/60)
+    :expect (fn [p] (and (= [] (:scene-traits p))
+                         (= [] (:pending-info-queries
+                                (projections/resource-bar p)))
+                         (nil? (:banked-items p))))}
+   {:name "ap/ss-e01-minor-supporting-serving-boy-gap"
+    :context :character :init (fn [_] (ss-party))
+    :cmds [{:type :pool/adjust :pool :threat :delta 0}]
+    ;; narrated (0:26:21-0:28:50, 0:50:29): minor supporting
+    ;; character free, quality 4 + Communicate 6 = TN 10,
+    ;; invented Gossip focus, fades at scene end.
+    ;; GAP: no supporting-character pool/state (gap 59)
+    :expect (fn [p] (and (nil? (:supporting-characters p))
+                         (= 3 (count (:characters p)))))}
+   {:name "ap/ss-e01-notable-supporting-kathan-three-threat-gap"
+    :context :character
+    :init (fn [_] (ss-party {:pools {:momentum 0 :threat 3}}))
+    :cmds [{:type :pool/adjust :pool :threat :delta 3}]
+    ;; narrated (0:30:08-0:34:06): notable Kathan costs 3,
+    ;; paid in Threat at Momentum 0 (Threat 3 -> 6), full
+    ;; drives/skills/focuses build, talent deferred.
+    ;; GAP: price is manual pool adjust; no notable build,
+    ;; deferred talent, or re-entry state (gap 59)
+    :expect (fn [p] (and (= 6 (get-in p [:pools :threat]))
+                         (= 0 (get-in p [:pools :momentum]))
+                         (nil? (:supporting-characters p))))}
+   {:name "ap/ss-e01-communicate-diff-zero-information-spend"
+    :context :character :init (fn [_] (ss-party))
+    :cmds [{:type :char/skill-test :skill :communicate
+            :drive :power :difficulty 0 :focus-label "Charm"
+            :dice [10 3]}]
+    ;; narrated (0:35:27-0:39:33): TN 16, crit <= 8, dice
+    ;; 10+3 = 3 successes spent singly on information,
+    ;; remainder banked (Momentum 1). App banks all 3;
+    ;; information spend unrecorded (gaps 4/11)
+    :expect (fn [p] (and (= 3 (:successes (:last-skill-test p)))
+                         (= 16 (:target (:last-skill-test p)))
+                         (= 3 (get-in p [:pools :momentum]))
+                         (nil? (:banked-items p))))}
+   {:name "ap/ss-e01-mask-of-power-intrigue-defeat"
+    :context :conflict
+    :init (fn [_]
+            (ss-started
+             (ss-party)
+             {:type :intrigue
+              :zones (conflict/zone-graph
+                      :intrigue {:self #{:target}
+                                 :target #{:self}})
+              :asset-zones {:fake-blackmail :self}
+              :assets {:fake-blackmail
+                       {:owner :disha :quality 1
+                        :wielded? true
+                        :label "Fake blackmail"}}
+              :combatants
+              {:disha {:side :pc :tier :pc :skill 8
+                       :zone :self}
+               :target {:side :enemy :tier :notable
+                        :skill 7 :zone :target}}}))
+    :cmds [{:type :conflict/attack
+            :spec {:attacker-id :disha :target-id :target
+                   :asset-id :fake-blackmail
+                   :defense-dice [18 19]
+                   :test-spec {:char-id :disha
+                               :skill :communicate
+                               :drive :power
+                               :focus-label "Charm"
+                               :dice [2 8 11]}}}]
+    ;; narrated (0:55:00-0:58:48): Mask of Power fake asset,
+    ;; opposed Discipline, 5 successes defeats requirement 4
+    ;; (Discipline 7), surplus banked. App scores attack
+    ;; points 2+Quality 1 = 3 toward track Skill 7: target
+    ;; stays active. Intrigue defeat math diverges (gap 61)
+    :expect (fn [s] (and (= 5 (:successes (:last-skill-test s)))
+                         (= 3 (get-in s [:conflict :defeat-tracks
+                                         :target :progress]))
+                         (= 7 (get-in s [:conflict :defeat-tracks
+                                         :target :requirement]))
+                         (= :active (get-in s [:conflict
+                                              :combatants
+                                              :target :status]))))}
+   {:name "ap/ss-e01-scene-end-momentum-decay-spend"
+    :context :character
+    :init (fn [_] (ss-party {:pools {:momentum 1 :threat 5}}))
+    :cmds [{:type :char/skill-test :skill :communicate
+            :drive :power :difficulty 0 :focus-label "Charm"
+            :dice [19 2]}]
+    ;; narrated (1:01:27-1:03:15): last Momentum spent on
+    ;; Diff 0 gossip before scene-end decay, 19+2 = 2
+    ;; successes. GAP: no scene-boundary decay/lifecycle;
+    ;; app simply banks surplus (gaps 17/53)
+    :expect (fn [p] (and (= 2 (:successes (:last-skill-test p)))
+                         (= 3 (get-in p [:pools :momentum]))
+                         (nil? (:momentum-decay p))))}
+   {:name "ap/ss-e02-passive-scrutiny-trait-chain-guard-complex"
+    :context :character :init (fn [_] (ss-party))
+    :cmds [{:type :pool/adjust :pool :momentum :delta 0}]
+    ;; narrated (0:05:49-0:08:53, 0:42:53): Passive Scrutiny
+    ;; into Putting Theory Into Practice adds scene/zone
+    ;; traits ("Mind Your Own Business", "Mercenary").
+    ;; GAP: no trait-creation command (gaps 49/55/60)
+    :expect (fn [p] (and (= [] (:scene-traits p))
+                         (nil? (:banked-items p))))}
+   {:name "ap/ss-e02-understand-duty-threat-raises-diff-five-successes"
+    :context :character
+    :init (fn [_] (assoc (ss-party {:pools {:momentum 0
+                                           :threat 4}})
+                         :active-id :janus))
+    :cmds [{:type :pool/adjust :pool :threat :delta -1}
+           {:type :char/skill-test :skill :understand
+            :drive :duty :difficulty 1
+            :focus-label "Deductive Reasoning"
+            :modifiers [{:label "Threat spend"
+                         :effect :increase-diff}]
+            :dice [5 8 12]}]
+    ;; narrated (0:09:11-0:12:30): audit Momentum 0/Threat 4,
+    ;; GM Threat Diff 1 -> 2, TN 16 focus 8, 5 successes,
+    ;; +3 Momentum. Threat spend manual (gaps 14/53)
+    :expect (fn [p] (and (= 5 (:successes (:last-skill-test p)))
+                         (= 2 (:difficulty (:last-skill-test p)))
+                         (= 3 (get-in p [:pools :momentum]))
+                         (= 3 (get-in p [:pools :threat]))))}
+   {:name "ap/ss-e02-calculated-prediction-diff-four-fails"
+    :context :character
+    :init (fn [_] (assoc (ss-party {:pools {:momentum 2
+                                           :threat 0}})
+                         :active-id :janus))
+    :cmds [{:type :pool/buy-bonus-die :payment :momentum}
+           {:type :char/skill-test :skill :understand
+            :drive :duty :difficulty 4
+            :focus-label "Deductive Reasoning"
+            :dice [19 19 5 12]}]
+    ;; narrated (0:23:12-0:27:09): Calculated Prediction is
+    ;; Understand Diff 4, +1 prediction per 2 Momentum;
+    ;; two 19s, 3 successes, fails, Momentum spent and lost.
+    ;; GAP: talent effect/prediction state absent (gap 49)
+    :expect (fn [p] (and (= 3 (:successes (:last-skill-test p)))
+                         (not (:passed? (:last-skill-test p)))
+                         (= 1 (get-in p [:pools :momentum]))
+                         (nil? (:predictions p))))}
+   {:name "ap/ss-e02-skirmish-three-zones-subtle-step-keep-initiative"
+    :context :conflict
+    :init (fn [_]
+            (ss-started
+             (assoc (ss-party {:pools {:momentum 2 :threat 0}})
+                    :active-id :saba)
+             {:type :skirmish
+              :zones {:alley (conflict/make-conflict-zone
+                              {:id :alley :domain :skirmish
+                               :adjacent-ids #{:bridge}
+                               :traits ["Dim"]})
+                      :bridge (conflict/make-conflict-zone
+                               {:id :bridge :domain :skirmish
+                                :adjacent-ids #{:alley :den}
+                                :traits ["Precarious"]})
+                      :den (conflict/make-conflict-zone
+                            {:id :den :domain :skirmish
+                             :adjacent-ids #{:bridge}
+                             :traits ["Clouded"]})}
+              :asset-zones {:oren :alley :guard-blade :den}
+              :assets {:oren {:owner :saba :quality 0
+                              :label "Oren"}
+                       :guard-blade {:owner :guard :quality 1
+                                     :wielded? true}}
+              :combatants
+              {:saba {:side :pc :tier :pc :skill 6
+                      :zone :alley}
+               :guard {:side :enemy :tier :notable
+                       :skill 6 :zone :den}}}))
+    :cmds [{:type :conflict/move-asset
+            :spec {:asset-id :oren :path [:bridge :den]
+                   :approach :subtly :extra-zone? true
+                   :test-spec {:char-id :saba :skill :move
+                               :drive :duty
+                               :modifiers [{:label "Dim zone trait"
+                                            :effect :reduce-diff}]
+                               :dice [7 9 4]}}}
+           {:type :conflict/keep-initiative
+            :spec {:side :pc :mode :extra-action}}]
+    ;; narrated (0:35:50-0:42:46): 3 zones with traits,
+    ;; characters/Oren as assets, Move Diff 2 with Dim -1,
+    ;; dice 7/9/4 = 3 successes, 2 Momentum extra zone,
+    ;; keep initiative free after subtle move, extra action
+    ;; at +1 Difficulty. Zone trait is a manual modifier;
+    ;; no zone-trait effect state (gap 60)
+    :expect (fn [s] (and (= :den (get-in s [:conflict
+                                            :asset-zones :oren]))
+                         (= ["Dim"] (get-in s [:conflict :zones
+                                               :alley :traits]))
+                         (= 2 (get-in s [:pools :momentum]))
+                         (= 1 (get-in s [:conflict
+                                         :next-action-diff-mod]))
+                         (nil? (get-in s [:conflict
+                                          :zone-trait-effects]))))}
+   {:name "ap/ss-e02-contested-defence-sets-difficulty-four"
+    :context :character
+    :init (fn [_] (assoc (ss-party {:pools {:momentum 0
+                                           :threat 2}})
+                         :active-id :saba))
+    :cmds [{:type :char/skill-test :skill :discipline
+            :drive :justice :difficulty 4
+            :focus-label "Pain Blocking" :dice [3 9 12]}
+           {:type :pool/adjust :pool :threat :delta 2}]
+    ;; narrated (0:48:27-0:53:57): contested defence sets
+    ;; Difficulty 4 (3+1, focus crit), no Momentum from
+    ;; defence; GM then spends 2 Threat on reinforcements.
+    ;; Defence faked as Difficulty; reinforcements manual
+    ;; pool adjust, no command/state (gaps 27/62)
+    :expect (fn [p] (and (= 4 (:successes (:last-skill-test p)))
+                         (:passed? (:last-skill-test p))
+                         (= 0 (get-in p [:pools :momentum]))
+                         (= 4 (get-in p [:pools :threat]))
+                         (nil? (:reinforcements p))))}
+   {:name "ap/ss-e02-npc-momentum-converts-to-threat-gap"
+    :context :character
+    :init (fn [_] (ss-party {:pools {:momentum 0 :threat 4}}))
+    :cmds [{:type :pool/adjust :pool :threat :delta 1}]
+    ;; narrated (0:52:22): NPC unspent Momentum converts to
+    ;; Threat, rule read aloud. GAP: no NPC Momentum pool
+    ;; or conversion command (gap 62)
+    :expect (fn [p] (and (= 5 (get-in p [:pools :threat]))
+                         (nil? (:npc-momentum p))))}
+   {:name "ap/ss-e02-complication-buyoff-two-threat"
+    :context :character
+    :init (fn [_] (assoc (ss-party {:pools {:momentum 0
+                                           :threat 2}})
+                         :active-id :saba))
+    :cmds [{:type :char/skill-test :skill :battle
+            :drive :duty :difficulty 1 :dice [5 20]}
+           {:type :pool/adjust :pool :threat :delta 2}]
+    ;; narrated (0:54:19-0:59:43): nat 20 complication
+    ;; bought off with 2 Threat instead of manifesting
+    ;; (inverse of Apostates gap 24). GAP: buy-off manual;
+    ;; complication still counted, no buy-off/bank (gap 63)
+    :expect (fn [p] (and (:passed? (:last-skill-test p))
+                         (= 1 (:complications (:last-skill-test p)))
+                         (= 4 (get-in p [:pools :threat]))
+                         (nil? (:complication-buyoff p))
+                         (nil? (:banked-items p))))}
+   {:name "ap/ss-e04-sapho-asset-understand-threat-audit"
+    :context :character
+    :init (fn [_] (assoc (ss-party {:pools {:momentum 0
+                                           :threat 5}})
+                         :active-id :janus))
+    :cmds [{:type :pool/adjust :pool :threat :delta -1}
+           {:type :char/skill-test :skill :understand
+            :drive :duty :difficulty 4
+            :focus-label "Deductive Reasoning"
+            :modifiers [{:label "Mentat trait"
+                         :effect :enable}
+                        {:label "Spy trait"
+                         :effect :reduce-diff}
+                        {:label "Sapho asset"
+                         :effect :reduce-diff}
+                        {:label "Threat spend"
+                         :effect :increase-diff}]
+            :dice [5 8 18]}]
+    ;; narrated (0:15:12-0:18:14): Mentat enables, Spy -1,
+    ;; consumable sapho -1, Threat audit corrected 4 -> 5,
+    ;; GM Threat raises Difficulty, 4 successes. Modifier
+    ;; provenance is labels only; no ledger/consumable
+    ;; asset state (gaps 14/30/51)
+    :expect (fn [p] (and (= 4 (:successes (:last-skill-test p)))
+                         (= 3 (:difficulty (:last-skill-test p)))
+                         (= 4 (count (:modifiers
+                                      (:last-skill-test p))))
+                         (= 1 (get-in p [:pools :momentum]))
+                         (= 4 (get-in p [:pools :threat]))))}
+   {:name "ap/ss-e04-espionage-abstract-zones-corrupt-guard-asset"
+    :context :conflict
+    :init (fn [_]
+            (ss-started
+             (assoc (ss-party) :active-id :janus)
+             {:type :espionage
+              :zones (conflict/zone-graph
+                      :espionage
+                      {:district #{:compound}
+                       :compound #{:district :archive}
+                       :archive #{:compound}})
+              :asset-zones {:corrupt-guard :compound}
+              :assets {:corrupt-guard
+                       {:owner :janus :quality 0
+                        :label "Corrupt guard"}}
+              :combatants
+              {:janus {:side :pc :tier :pc :skill 8
+                       :zone :district}
+               :rival-spy {:side :enemy :tier :notable
+                           :skill 6 :zone :compound}}}))
+    :cmds [{:type :conflict/move-asset
+            :spec {:asset-id :corrupt-guard
+                   :path [:district] :approach :subtly
+                   :test-spec {:char-id :janus
+                               :skill :communicate
+                               :drive :truth
+                               :modifiers [{:label "Spy trait"
+                                            :effect :reduce-diff}]
+                               :allies [{:id :saba :die 4
+                                         :target 14
+                                         :skill-rating 6
+                                         :focus? false}]
+                               :dice [8 6 2]}}}]
+    ;; narrated (0:29:08-0:42:29): abstract espionage zones
+    ;; (district/compound/archive), corrupt-guard asset
+    ;; created in rival zone, assist 2 successes, dice
+    ;; 8/6/2 under TN 11, +3 Momentum, asset must move to
+    ;; be available. Creation roll/asset unlinked (gap 64)
+    :expect (fn [s] (and (= :district
+                            (get-in s [:conflict :asset-zones
+                                       :corrupt-guard]))
+                         (= 4 (:successes (:last-skill-test s)))
+                         (= 3 (get-in s [:pools :momentum]))
+                         (nil? (get-in s [:conflict :assets
+                                          :corrupt-guard
+                                          :carrier-id]))))}
+   {:name "ap/ss-e04-bribe-asset-two-momentum-attach-carrier-gap"
+    :context :conflict
+    :init (fn [_]
+            (ss-started
+             (assoc (ss-party {:pools {:momentum 1 :threat 6}})
+                    :active-id :saba)
+             {:type :espionage
+              :zones (conflict/zone-graph
+                      :espionage {:district #{:compound}
+                                  :compound #{:district}})
+              :asset-zones {:bribe :district}
+              :assets {:bribe {:owner :saba :quality 0
+                               :label "Bribe"}}
+              :combatants
+              {:saba {:side :pc :tier :pc :skill 6
+                      :zone :district}
+               :rival-spy {:side :enemy :tier :notable
+                           :skill 6 :zone :compound}}}))
+    :cmds [{:type :conflict/move-asset
+            :spec {:asset-id :bribe :path [:compound]
+                   :approach :subtly
+                   :test-spec {:char-id :saba :skill :move
+                               :drive :duty :dice [5 12]}}}]
+    ;; narrated (0:29:08-0:49:41): notable Kathan re-entry
+    ;; 2 Threat; bribe asset created for 2 Momentum instead
+    ;; of rolling, attaches to a character to move through
+    ;; zones, carrier matters if caught. GAP: creation
+    ;; price, attachment/carrier, supporting re-entry all
+    ;; unrecorded; move itself is representable (gaps 59/64).
+    ;; Init pools are post-price: Momentum 3 -> 1 creation,
+    ;; Threat 4 -> 6 re-entry, folded in by hand
+    :expect (fn [s] (and (= :compound
+                            (get-in s [:conflict :asset-zones
+                                       :bribe]))
+                         (= 2 (:successes (:last-skill-test s)))
+                         (= 1 (get-in s [:pools :momentum]))
+                         (= 6 (get-in s [:pools :threat]))
+                         (nil? (get-in s [:conflict :assets
+                                          :bribe :carrier-id]))
+                         (nil? (:supporting-characters s))))}
+   {:name "ap/ss-e04-complication-ignore-price-menu"
+    :context :character
+    :init (fn [_] (assoc (ss-party {:pools {:momentum 3
+                                           :threat 2}})
+                         :active-id :janus))
+    :cmds [{:type :char/skill-test :skill :understand
+            :drive :duty :difficulty 2
+            :focus-label "Deductive Reasoning"
+            :dice [5 20]}
+           {:type :pool/adjust :pool :momentum :delta -2}]
+    ;; narrated (0:49:41-0:55:48): complication ignore
+    ;; priced 2 Momentum, or 1 Momentum + 1 Threat, or
+    ;; 2 Threat; retroactive spend asked. GAP: menu manual,
+    ;; complication still counted (gap 63)
+    :expect (fn [p] (and (= 2 (:successes (:last-skill-test p)))
+                         (= 1 (:complications (:last-skill-test p)))
+                         (= 1 (get-in p [:pools :momentum]))
+                         (= 2 (get-in p [:pools :threat]))
+                         (nil? (:complication-buyoff p))))}
+   {:name "ap/ss-e05-infiltration-assist-bold-move-assets"
+    :context :conflict
+    :init (fn [_]
+            (ss-started
+             (assoc (ss-party) :active-id :saba)
+             {:type :espionage
+              :zones (conflict/zone-graph
+                      :espionage {:district #{:compound}
+                                  :compound #{:district :secrets}
+                                  :secrets #{:compound}})
+              :asset-zones {:guards :compound
+                            :corrupt-guard :district}
+              :assets {:guards {:owner :guard :quality 0
+                                :label "Guards"}
+                       :corrupt-guard {:owner :janus
+                                       :quality 0
+                                       :label "Corrupt guard"}}
+              :combatants
+              {:saba {:side :pc :tier :pc :skill 6
+                      :zone :compound}
+               :guard {:side :enemy :tier :notable
+                       :skill 6 :zone :compound}}}))
+    :cmds [{:type :conflict/move-asset
+            :spec {:asset-id :guards :path [:district]
+                   :approach :boldly
+                   :test-spec {:char-id :saba :skill :move
+                               :drive :duty
+                               :allies [{:id :janus :die 5
+                                         :target 14
+                                         :skill-rating 7
+                                         :focus? false}
+                                        {:id :disha :die 6
+                                         :target 14
+                                         :skill-rating 6
+                                         :focus? false}]
+                               :dice [11 11]}}}
+           {:type :conflict/shift-asset
+            :spec {:asset-id :corrupt-guard
+                   :to-zone :compound :kind :opposing}}]
+    ;; narrated (0:00:35-0:06:52): assist dice from two
+    ;; allies, 11+11 under TN 12 + 2 assist = 4 successes,
+    ;; +2 Momentum; bold move moves opponent assets and
+    ;; separates party (assist then impossible, unmodeled).
+    ;; Bold shift representable; move typology partial
+    ;; (gap 64)
+    :expect (fn [s] (and (= 4 (:successes (:last-skill-test s)))
+                         (= 2 (get-in s [:pools :momentum]))
+                         (= :district
+                            (get-in s [:conflict :asset-zones
+                                       :guards]))
+                         (= :compound
+                            (get-in s [:conflict :asset-zones
+                                       :corrupt-guard]))
+                         (false? (get-in s [:conflict
+                                            :pending-opposing-shift?]))))}
+   {:name "ap/ss-e05-abstract-zone-house-secrets-asset-gap"
+    :context :conflict
+    :init (fn [_]
+            (ss-started
+             (assoc (ss-party {:pools {:momentum 2 :threat 0}})
+                    :active-id :janus)
+             {:type :espionage
+              :zones (conflict/zone-graph
+                      :espionage {:compound #{:secrets}
+                                  :secrets #{:compound}})
+              :asset-zones {:house-secrets :secrets}
+              :assets {:house-secrets
+                       {:owner :janus :quality 0
+                        :label "House secrets"}}
+              :combatants
+              {:janus {:side :pc :tier :pc :skill 8
+                       :zone :compound}}}))
+    :cmds [{:type :conflict/move-asset
+            :spec {:asset-id :house-secrets
+                   :path [:compound] :approach :subtly
+                   :test-spec {:char-id :janus
+                               :skill :understand
+                               :drive :duty
+                               :modifiers [{:label "Spy trait"
+                                            :effect :reduce-diff}
+                                           {:label "Search trait"
+                                            :effect :reduce-diff}]
+                               :dice [12 13]}}}]
+    ;; narrated (0:20:46-0:27:08): final abstract zone
+    ;; "house secrets" discovered, Diff 2 reduced to 0 by
+    ;; traits, 2 Momentum creates asset from the zone,
+    ;; attached to character. GAP: zone discovery /
+    ;; zone-as-asset transformation / carrier absent;
+    ;; asset pre-seeded here (gap 64)
+    :expect (fn [s] (and (= :compound
+                            (get-in s [:conflict :asset-zones
+                                       :house-secrets]))
+                         (= 0 (:difficulty (:last-skill-test s)))
+                         (nil? (get-in s [:conflict :assets
+                                          :house-secrets
+                                          :carrier-id]))
+                         (nil? (get-in s [:conflict
+                                          :zone-discovery]))))}
+   {:name "ap/ss-e05-keep-initiative-two-momentum"
+    :context :conflict
+    :init (fn [_]
+            (ss-started
+             (assoc (ss-party {:pools {:momentum 3 :threat 2}})
+                    :active-id :saba)
+             {:type :espionage
+              :zones (conflict/zone-graph
+                      :espionage {:district #{:compound}
+                                  :compound #{:district}})
+              :asset-zones {:bribe :district}
+              :assets {:bribe {:owner :saba :quality 0}}
+              :combatants
+              {:saba {:side :pc :tier :pc :skill 6
+                      :zone :district}}}))
+    :cmds [{:type :conflict/keep-initiative
+            :spec {:side :pc :mode :extra-action}}]
+    ;; narrated (0:20:46-0:28:25): keep initiative priced
+    ;; 2 Momentum, corrected live from 1; bold move cannot
+    ;; keep initiative. Price matches app when not
+    ;; subtle-free; Kanly gap 56 divergence is contextual
+    :expect (fn [s] (and (= 1 (get-in s [:pools :momentum]))
+                         (= 1 (get-in s [:conflict
+                                         :next-action-diff-mod]))
+                         (= :pc (get-in s [:conflict
+                                           :last-kept-side]))))}
+   {:name "ap/ss-e05-patrol-complication-assets-destroyed"
+    :context :conflict
+    :init (fn [_]
+            (ss-started
+             (assoc (ss-party) :active-id :saba)
+             {:type :espionage
+              :zones (conflict/zone-graph
+                      :espionage {:district #{:compound}
+                                  :compound #{:district}})
+              :asset-zones {:credentials :compound}
+              :assets {:credentials {:owner :janus
+                                     :quality 0
+                                     :label "Credentials"}}
+              :combatants
+              {:saba {:side :pc :tier :pc :skill 6
+                      :zone :compound}
+               :patrol {:side :enemy :tier :notable
+                        :skill 6 :zone :district}}}))
+    :cmds [{:type :conflict/target-asset
+            :spec {:attacker-id :saba
+                   :target-asset-id :credentials
+                   :test-spec {:char-id :saba :skill :move
+                               :drive :duty :dice [5 12]}}}]
+    ;; narrated (0:15:25-0:20:24): move assets fail +
+    ;; complication, patrol moved into zone as complication,
+    ;; assets destroyed/picked up by patrol attack.
+    ;; Target-asset removal representable; complication-as-
+    ;; patrol-movement unrecorded (gaps 24/64)
+    :expect (fn [s] (and (not (contains?
+                               (get-in s [:conflict :assets])
+                               :credentials))
+                         (= :district
+                            (get-in s [:conflict :combatants
+                                       :patrol :zone]))
+                         (nil? (get-in s [:conflict
+                                          :complications]))))}
 
 ])
 

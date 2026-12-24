@@ -1,6 +1,6 @@
 # Mechanics Inventory — Full Actual-Play Corpus
 
-Inventory of mechanics **used** across the transcribed corpus, against app coverage. Companion to `actual-play-gaps.md` (gaps 1–58, deep-mined episodes) and `actual-play-acceptance.md` (86 `ap/*` scenarios).
+Inventory of mechanics **used** across the transcribed corpus, against app coverage. Companion to `actual-play-gaps.md` (gaps 1–64, deep-mined episodes) and `actual-play-acceptance.md` (107 `ap/*` scenarios after Shifting Sands Batch A promotion).
 
 ## Corpus and evidence grades
 

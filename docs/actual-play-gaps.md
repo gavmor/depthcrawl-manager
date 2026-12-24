@@ -674,6 +674,75 @@ Conflict/zones/initiative/defeat/extended/advancement. Escape set-piece ran enti
 
 Advancement, delve/macro travel, house warfare at architect scale (kanly resolved as personal skirmishes), extended tests. Conflict itself: validated.
 
+## Shifting Sands E01/E02/E04+E05 (Batch A promotion)
+
+Role To Cast, edited actual play (~55–69 min/episode): intrigue and supporting characters (E01), 3-zone skirmish ambush (E02), abstract-zone espionage conflict across E04–E05. Promoted per `promotion-shortlist.md` Batch A; scenarios `ap/ss-e01-*`, `ap/ss-e02-*`, `ap/ss-e04-*`, `ap/ss-e05-*` (21). Counters below are what survives the edit — a floor, not table truth.
+
+## 59. Supporting characters: minor/notable pool absent
+
+**Evidence.** Minor supporting character free, quality 4–8 replacing drive, one skill at 6 + invented focus, fades at scene end (E01 0:26:21, serving-boy spy; E02 0:03:01 infiltrator). Notable Kathan built for 3 Threat at Momentum 0 with drives/skills/focuses/statement, +1 options declined, talent deferred and revealed later (E01 0:30:08–0:34:06, 1:03:18); re-entry in E04 costs 2 Threat (half of 3, rounded up, 0:30:53). Notables form a shared anyone-plays pool (E00 teach, exercised E01/E04).
+
+**Current state.** No supporting-character state at all: a minor/notable can only be faked as a full roster character or a manual pool adjust. Scenarios assert `(:supporting-characters p)` nil and roster count unchanged.
+
+**Proposed change.** Supporting pool in campaign state: minor (quality/skill/focus/trait, scene-scoped fade) and notable (priced creation, abbreviated build, deferred slots, half-cost re-entry, anyone-plays), priced through the pool ledger.
+
+**Priority: High** — exercised in three of four Batch A episodes, unique to this series in the deep-mined set, entirely Absent in-app.
+
+## 60. Scene/zone traits: state shell, no creation or effect
+
+**Evidence.** Scene trait written on a card and copied by a player to remember it (E01 0:11:38); Passive Scrutiny → Putting Theory Into Practice creates "Negotiation" (E01), "Mind Your Own Business" and "Mercenary" (E02) with no dice or spend; zone traits Dim/Precarious/Clouded modify Difficulty and are argued at episode end (E02 0:35:50–0:59:43); Crowded/Bustling and Chaos traits in E05. Trait-to-make-possible rulings recur (E04 Council in, Decisive out).
+
+**Current state.** `:scene-traits []` exists in party state and projections, but no command creates, removes, or applies one; zone maps can carry `:traits` labels that nothing reads. Every trait effect in the scenarios is a hand-written per-roll modifier. Gap 55 stands, now with zone form.
+
+**Proposed change.** Trait records (scene/zone/combatant scope, polarity, provenance: talent chain, roll, complication, declaration) created by command, applied as named difficulty provenance, expired at scene end.
+
+**Priority: High** — this table's primary conflict vocabulary.
+
+## 61. Intrigue defeat math diverges from attack-points track
+
+**Evidence.** Mask of Power creates a fake blackmail asset to initiate intrigue conflict against an unaware target; opposed Discipline roll, 5 successes defeats a requirement of 4 derived from Discipline 7, surplus banked (E01 0:55:00–0:58:48). Extended multi-scene intrigue contemplated, one attack defeats.
+
+**Current state.** App attack scores 2 + asset Quality points toward a track of Skill + defensive Quality: same dice give progress 3/7 and the target stays active. The scenario pins the divergence rather than matching it silently.
+
+**Proposed change.** Conflict-type defeat rules as dataset/config: intrigue (and espionage) success-count defeat vs skirmish points track, with provenance per rules text; fake/declared asset creation linked to conflict start.
+
+**Priority: Medium-High.**
+
+## 62. NPC Momentum conversion and reinforcements unpriced
+
+**Evidence.** NPC unspent Momentum converts to Threat, rule read aloud (E02 0:52:22); GM spends 2 Threat on reinforcements mid-skirmish (0:53:57); NPC surplus → +1 Threat again in E05 bold-move sequence (0:04:08).
+
+**Current state.** No NPC Momentum pool, conversion command, or reinforcement command; both are manual `:pool/adjust` with no record of what arrived or why.
+
+**Proposed change.** NPC pool in conflict state with automatic surplus conversion to Threat, and a priced reinforcements command that adds combatants/assets with provenance in the pool ledger.
+
+**Priority: Medium-High.**
+
+## 63. Complication buy-off / ignore price menu
+
+**Evidence.** Natural-20 complication bought off with 2 Threat instead of manifesting (E02 0:55:21) — inverse of Apostates gap 24, where the GM pays Threat to manifest. E04 prices ignoring a complication as a menu: 2 Momentum, or 1 Momentum + 1 Threat, or 2 Threat, with retroactive spend asked (0:55:41). Complications also stack and move patrols in E05.
+
+**Current state.** Complications are counted automatically; buy-off is a manual pool adjust and the complication remains counted in `:last-skill-test`. No pending/bought-off/banked state (gaps 5/11/24/33 family, now with player-paid form and price menu).
+
+**Proposed change.** Complication lifecycle in the banked-items list: pending → bought off (price menu, any pool mix) / banked / manifested, recorded with the originating roll.
+
+**Priority: High** — three price forms across two tables.
+
+## 64. Asset carrier/attachment and zone-as-asset transformation
+
+**Evidence.** Bribe asset created for 2 Momentum instead of rolling, attaches to a character to move through abstract zones, carrier matters if caught (E04 0:43:10–0:49:41); corrupt-guard asset created in the rival zone must move to become available (E04 0:34:49); final abstract zone "house secrets" discovered and converted to an asset attached to a character for 2 Momentum (E05 0:20:46–0:27:08); bold moves move opponent assets and separate the party so assist becomes impossible (E05 0:04:08); patrol complication destroys/picks up assets (E05 0:15:25).
+
+**Current state.** Assets have owner/quality/zone only: no carrier, attachment, creation price/provenance, zone discovery, or zone-as-asset conversion. Move-asset and target-asset themselves are representable and validated by these scenarios; everything around them is hand-folded into init pools or asserted nil.
+
+**Proposed change.** Asset record gains carrier/attachment, provenance (created by roll/spend/zone conversion, price paid), and abstract-zone discovery state; assist eligibility derives from carrier/zone co-location.
+
+**Priority: High** for espionage/intrigue conflict forms.
+
+## What Batch A does not evidence
+
+Determination spends (near-unused at this table until E18), advancement, delve/macro travel, house warfare. Keep Initiative price is contextual, not divergent: free after subtle move (E02), 2 Momentum otherwise, corrected live from 1 (E05 0:24:59) — gap 56's Kanly price of 1 remains the outlier. Momentum scene-end decay is assumed throughout (E01/E02/E05) with no lifecycle state (gap 17/53).
+
+
 ---
 
 ## Bookkeeping counters — standing scoreboard
@@ -686,7 +755,7 @@ Adopted 2026-12-23. Legacy bookkeeping cost is a core concept: state and prices 
 4. **Rule lookups / teach pauses** — book consulted or rule re-taught mid-resolution.
 5. **Owed items carried** — banked complications, questions, deferred creation slots still open at episode end.
 
-Counting rules: one count per distinct timestamped instance; recurring recitation of the same price in one decision counts once. Scores below for already-mined episodes are **lower bounds (≥)** reconstructed from the timestamped evidence recorded in gaps 1–58, not a recount of the transcripts; future episodes are scored during extraction. "—" means no instance recorded in the evidence, not proven absence.
+Counting rules: one count per distinct timestamped instance; recurring recitation of the same price in one decision counts once. Scores below for already-mined episodes are **lower bounds (≥)** reconstructed from the timestamped evidence recorded in gaps 1–58, not a recount of the transcripts; Shifting Sands rows are scored during extraction from edited audio, so they are floors. "—" means no instance recorded in the evidence, not proven absence.
 
 | Episode | Audits | Retro | Prices | Teach | Owed | Note |
 |---|---:|---:|---:|---:|---:|---|
@@ -700,5 +769,10 @@ Counting rules: one count per distinct timestamped instance; recurring recitatio
 | Inherit the Sand ep0 | — | — | ≥1 | ≥3 | ≥2 | Mandatory-talent choices; ambition/hand-off deferred (gaps 47–52) |
 | Inherit the Sand ep9 | ≥3 | — | ≥3 | ≥1 | ≥1 | Verbal audit before nearly every roll; prices negotiated aloud (gaps 53–55) |
 | Garblag Kanly ep7 (finale) | — | — | ≥2 | ≥1 | ≥1 | Conflict machinery present and working; costs are price divergence, wound state, refresh lifecycle (gaps 56–58) |
+
+| Shifting Sands E01 | 5 | 2 | 6 | 6 | 3 | Supporting-character prices; trait on a card; Kathan talent deferred (gaps 59–61) |
+| Shifting Sands E02 | 6 | 2 | 8 | 7 | 2 | Skirmish unresolved into E03; buy-off menu; decay discovered after the fact (gaps 60/62/63) |
+| Shifting Sands E04 | 5 | 2 | 6 | 5 | 2 | Difficulty ledger re-derived aloud; blackmail asset still owed (gaps 59/63/64) |
+| Shifting Sands E05 | 5 | 3 | 7 | 4 | 2 | Spy reduction forgotten; keep-initiative price corrected 1 → 2 (gaps 60/64) |
 
 Falsification shape: a conflict- or delve-heavy episode with low counters weakens the thesis that bookkeeping, not missing machinery, is the legacy cost; high counters in an episode whose machinery is fully present strengthen it. Kanly ep7 is the first such data point. The counters also give the pool-ledger build a before/after measure: same counters, app-assisted table, per `docs/gm-usability-test.md`.

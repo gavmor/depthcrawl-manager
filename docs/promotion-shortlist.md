@@ -1,8 +1,8 @@
 # Promotion Shortlist — Triage Episodes → Acceptance Suite
 
-Ranked selection of episodes/moments to promote from cheap triage (keyword grep) to deep mining (timestamped moments → `ap/*` scenarios + numbered gaps + bookkeeping counters), per `podcast-to-acceptance-suite.md`. Sources: `mechanics-inventory.md` (67 episodes, four series) and the triage notes. This doc is a selection only; no scenarios are implemented by it.
+Ranked selection of episodes/moments to promote from cheap triage (keyword grep) to deep mining (timestamped moments → `ap/*` scenarios + numbered gaps + bookkeeping counters), per `podcast-to-acceptance-suite.md`. Sources: `mechanics-inventory.md` (67 episodes, four series) and the triage notes. Batch A was promoted 2026-12-23 (21 scenarios, gaps 59–64); the rest remains selection only.
 
-Current suite: 86 `ap/*` scenarios — Apostates ep0, 1–5, 16; Inherit the Sand ep0, 9; Kanly ep7. Everything below is judged against that baseline: a moment already pinned by an existing scenario earns no credit for recurring.
+Baseline suite at ranking: 86 `ap/*` scenarios — Apostates ep0, 1–5, 16; Inherit the Sand ep0, 9; Kanly ep7. After Batch A: 107. Everything below was judged against the 86 baseline: a moment already pinned by an existing scenario earns no credit for recurring.
 
 ## Ranking criteria
 
@@ -87,7 +87,7 @@ Advancement point earned in play (0:31:13), Voice used at full strength with buy
 
 ## Suggested batching
 
-- **Batch A (Shifting Sands conflict forms):** E01, E02, E04+E05 — est. 17–22 scenarios. Closes the supporting-character, zone-trait, abstract-zone, buy-off, and NPC-conversion blind spots in one series pass; notes are already detailed.
+- **Batch A (Shifting Sands conflict forms): PROMOTED 2026-12-23** — E01, E02, E04+E05, 21 scenarios (`ap/ss-*`), gaps 59–64, counters scored. Supporting-character, zone-trait, abstract-zone, buy-off, and NPC-conversion blind spots are now pinned as gap assertions.
 - **Batch B (Inherit conflict + advancement):** ep2, ep5, ep4, ep6 segment — est. 20–26 scenarios. Second-table conflict validation plus the only AP-spend candidate.
 - **Batch C (finale/price forms + Garblag):** SS E15+E18, Kanly ep2, Garblag b1-s4 — est. 13–17 scenarios. Pins Keep Initiative and Determination price/lifecycle divergences across tables.
 
