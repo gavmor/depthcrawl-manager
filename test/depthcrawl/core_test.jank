@@ -9,6 +9,7 @@
             [depthcrawl.gen :as gen]
             [depthcrawl.scenarios :as scenarios]
             [depthcrawl.naive-pilot :as naive-pilot]
+            [depthcrawl.naive-ledger :as naive-ledger]
             [studio.labels :as labels]
             [studio.projections :as projections]
             [ui.theme :as theme]))
@@ -2228,7 +2229,10 @@
                     ;; the scenario is promoted or reclassified.
                     [(check "naive pilot expected-red (raw+adapted)"
                             true
-                            (naive-pilot/all-red? dataset))])]
+                            (naive-pilot/all-red? dataset))
+                     (check "naive ledger expected-red (42, raw+adapted)"
+                            true
+                            (naive-ledger/all-red? dataset))])]
       (println (if (every? true? all) "ALL PASS" "FAILURES"))
       (when-not (every? true? all)
       (throw (ex-info "test failures" {}))))))

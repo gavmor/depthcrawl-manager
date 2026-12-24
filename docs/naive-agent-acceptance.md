@@ -85,3 +85,35 @@ Proposed mutations, in judged order: (1) automatic-successes as a general test i
 5. Classify affordances A–E; cross-reference numbered gaps.
 6. Propose mutations with bookkeeping-cost rationale; record rejections with reasons.
 7. On mutation landing: real `ap/*` scenario, ledger entry removed, gap closed.
+
+## Scaled run: seven packets, 42 scenarios (2026-12-23)
+
+Packets were extracted from the local transcripts (stated values only, unstated marked, no app vocabulary) for Inherit the Sand ep5, ep4, and the ep6 advancement segment; Shifting Sands E15 and E18; Kanly ep2; and Garblag Book 1 Session 4. Seven fresh naive authors, each given only the API text above plus one packet and forbidden tools, wrote 5–7 scenarios per packet: 42 total, preserved in `src/depthcrawl/naive_ledger.jank` (names/contexts/init/cmds verbatim; `:expect` condensed only where it echoed init values; ep5's bare expect expressions wrapped in `(fn [s] ...)` so they compile, disclosed in the namespace). All 42 are asserted red at R0 and R1 in `core_test`, alongside the pilot's 7.
+
+First procedural finding, class E at scale: five of seven authors put a map or string in `:context` instead of a key, three wrote `:expect` as `true`, a vector assertion DSL, or a bare expression, and one wrote cmds as vectors. The API text alone does not pin the shape. Fix for the next run: include one skeleton scenario with invented names (`{:name "x" :context :somewhere :init {} :cmds [{:type :do-thing}] :expect (fn [s] true)}`) in the brief — shape without vocabulary. R1 adaptation for this run is mechanical and disclosed in the ledger namespace: non-fn expects become `(fn [_] false)`, non-map cmds become unparseable markers, guessed contexts map to conflict (ep6 to character).
+
+### Classification by cluster, with recurrence
+
+Counting clusters across the seven packets plus the ep2 pilot (8 packets, 49 scenarios), recurrence is the new evidence: a shape guessed independently at several tables is a surface, not an idiosyncrasy.
+
+| Cluster | Packets guessing it | Class | Judgement |
+|---|---|---|---|
+| Pending-test sequence: declare/open test, buy dice, type dice, resolve, bank excess | 8/8 | B | Every author clicked through a pending test; the app resolves in one command. This is now the strongest shape-mismatch signal in the corpus. Judged mutation candidate: a pending-test roller surface (teach-as-you-go, difficulty provenance, price menu in one place), not literal `:gui/*` commands. |
+| Pool history: ledger, log, flags, keep-history, audit | 6/8 | B/C | Authors independently invented `:ledger`, `:log`, `:flags`, `:keep-history` to assert pool arithmetic. Confirms pilot finding at scale: pool ledger with reason/audit (gaps 9/17) is the top bookkeeping surface. |
+| Automatic successes from priced sources | 6/8 | C | Voice for 3 Threat (ep5), Determination auto-success (E18, Kanly, Garblag), Other Memory 3 auto-successes (ep6), Mask of Power false asset (Garblag). General test input with priced sources remains mutation 1; talent effects (Master at Arms quality raise at double Threat, Pranabindu/Advisor rerolls) ride the same surface. |
+| Difficulty provenance and modifiers | 6/8 | B/C | Asset-in-zone + quality (ep5), bodkin reduces-not-adds (Garblag), crysknife lowers (E18), siech dweller lowers (ep4), fractured leg +1 (ep4), warning adds difficulty (E18), Threat raises (pilot). Difficulty needs a provenance list the GM can see and edit, not a bare number. |
+| Keep/seize price forms in Threat | 5/8 | B/C | Seize for 2 Threat (ep5, twice, once declined), keep for 2 Threat when Momentum empty (E15), keep cost raised +2 (E18), extra move for 2 Threat (ep4). The Threat price form is missing; small mutation, high recurrence. Failed subtle/bold consequences (enemy moves one asset, no extra movement, E15) belong with it. |
+| Asset carrier/attachment, zone traits, zone grid | 3/8 | C | Attach/detach free in same zone and zone traits (E15), 5×3 grid with cave and worm sign (ep4), captives become assets for 2+2 Momentum (E18). Cross-references gaps 59–64; grid geometry is presentation, carrier state is not. |
+| Advancement surface | 2/8 | B/C | AP grant/spend with talent catalog and requirement acknowledgement, drive-rating rearrangement chips, statement history, ambition outcome (ep6); ambition = experience confusion (Garblag). App advancement exists; the naive form is a character-sheet surface with history, which the app lacks. Drive rearrangement after timeskip is unrepresentable. |
+| Opposed/contested/help arithmetic | 5/8 | B/C | Opposed standstill 5v5 and commanded-unit Discipline-as-HP (E15), contested Voice resist (Kanly), defence successes set difficulty (E18), assist lowers difficulty (ep4). Opposed/group surface (gaps 22/26/27) recurs; commanded-unit defeat math is a new C. |
+| Extended task / defeat totals | 3/8 | A/B | Major totals 8/7/7/8 (ep5) match the canonical defeat-track ruling blind, as in the pilot; architect team extended task (Kanly) is shape only. Extant machinery validated again. |
+| Complication bank/held/exposure | 3/8 | C | Held complication for later (ep4), acute-hearing complication state (Garblag), bluff exposed on creator defeat (Garblag), complication avoided by converting a 20 (Kanly). Complications need state with lifecycle, not narration. |
+| Declaration/proposal/hypothetical | 2/8 | D | Sandworm-hooks proposal passed without effect, hypothetical defeat preview (ep4), Determination declaration option (Kanly). At most a generic note/banked-item affordance; do not build preview machinery. |
+| Mixed conflict type switching | 1/8 | C | Skirmish/espionage/intrigue with breakdown transition (Garblag). Real, single-table; defer until a second table guesses it. |
+| API-shape deviation | 5/8 authors | E | See above; fix the brief with a skeleton scenario. |
+
+### Mutation order after scaling
+
+Recurrence reorders the pilot list only slightly, which is itself confirmation: (1) automatic successes as a general test input with priced sources, absorbing talent effects; (2) pending-test roller surface carrying pool ledger, price menu, and difficulty provenance — three clusters (8/8, 6/8, 6/8) that are one surface, not three features; (3) keep/seize Threat price forms plus failed-move consequences; (4) asset carrier state and zone traits; (5) advancement/statement-history surface; (6) opposed/group tests and commanded-unit defeat. Explicitly not proposed, again: literal guessed vocabulary, token-drag state, hypothetical-preview machinery, per-ruling buttons, mixed-conflict switching on one table's evidence.
+
+The ledger is the plan's memory: 49 naive scenarios asserted red. Each mutation above, when it lands, should turn its cluster's scenarios green in R1 or force their reclassification and promotion into real `ap/*` scenarios asserting the table outcomes.
