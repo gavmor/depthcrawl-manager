@@ -445,8 +445,8 @@
             {:do :gui/configure-movement-rules :plain {:test :none} :subtle {:difficulty 2}
              :bold {:difficulty 2 :may-move-enemy-asset {:zones 1}}
              :extra-move {:pay [{:momentum 2} {:give-threat 2}]}
-             :retain-subtle {:cost :free :next-check-difficulty +1} :worm {:actions-per-round 1}}
-            {:do :gui/add-check-modifier :actor :faris :source :fractured-leg :difficulty +1}
+             :retain-subtle {:cost :free :next-check-difficulty 1} :worm {:actions-per-round 1}}
+            {:do :gui/add-check-modifier :actor :faris :source :fractured-leg :difficulty 1}
             {:do :gui/gm-spend-threat :amount 2 :create {:kind :worm-sign}}]
      :expect [:and [:= [:grid] {:cols 5 :rows 3}] [:includes? [:grid :zone-kinds] :cave]
               [:= [:rules :movement :subtle :difficulty] 2] [:= [:momentum] 3] [:= [:threat] 2]]}
