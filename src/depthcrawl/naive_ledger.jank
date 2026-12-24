@@ -567,7 +567,17 @@
    become unparseable markers."
   [scenario]
   (-> scenario
-      (update :expect (fn [e] (if (fn? e) e (fn [_] false))))
+      (update :expect (fn [e]
+                        (if (fn? e)
+                          ;; Naive expects assume a valid final
+                          ;; state; the runner hands them the
+                          ;; [:invalid ...] result, and arithmetic
+                          ;; on nil paths throws. A throw is red.
+                          (fn [state]
+                            (try (boolean (e state))
+                                 (catch cpp/std.exception _ false)
+                                 (catch cpp/jank.runtime.object_ref _ false)))
+                          (fn [_] false))))
       (update :cmds (fn [cmds]
                       (mapv (fn [cmd]
                               (if (map? cmd)
