@@ -22,7 +22,8 @@ gaps ([acceptance](docs/actual-play-acceptance.md),
 [mechanics inventory](docs/mechanics-inventory.md),
 [promotion shortlist](docs/promotion-shortlist.md),
 [strictness audit](docs/strictness-audit.md),
-[naive-agent acceptance](docs/naive-agent-acceptance.md)).
+[naive-agent acceptance](docs/naive-agent-acceptance.md),
+[blog draft](docs/naive-agent-blog-draft.md)).
 
 ## Architecture
 
