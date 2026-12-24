@@ -1268,7 +1268,7 @@
             (ui-set :theme
                     (if (= :ibad (:theme slice))
                       :parchment :ibad)))]
-          emit! (:confirm-armed slice))))))
+          emit! (:confirm-armed slice)))))))
 
 (defn- draw-abstract! [slice emit!]
   (let [{:keys [btn]} (controls emit!)
