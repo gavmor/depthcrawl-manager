@@ -771,13 +771,13 @@
                    (nth house-cycle (mod (inc i) (count house-cycle))))
      ;; launchpad (no active campaign): live tabs hidden
      :tabs-visible? active?
-     :tabs [{:id :setup :label "1 SETUP & PARTY"
+     :tabs [{:id :setup :kind :mode :label "1 SETUP & PARTY"
              :active? (= :setup view)
              :current? (= :setup view) :tone :state/current}
-            {:id :delve :label "2 DELVE"
+            {:id :delve :kind :mode :label "2 DELVE"
              :active? (= :delve view)
              :current? (= :delve view) :tone :state/current}
-            {:id :conflict :label "3 CONFLICT"
+            {:id :conflict :kind :mode :label "3 CONFLICT"
              :active? (= :conflict view)
              :current? (= :conflict view)
              :tone :state/current}]
@@ -787,17 +787,17 @@
                  ;; launchpad: theme only; Save/End Scene/New
                  ;; Session are live-play utilities (law 3)
                  :items (into (if active?
-                                [{:id :save :label "Save"}
-                                 {:id :end-scene
+                                [{:id :save :kind :action :consequence :benign :label "Save"}
+                                 {:id :end-scene :kind :action :consequence :state-changing
                                   :label "End Scene (-1 Momentum, min 0)"}
-                                 {:id :new-session
+                                 {:id :new-session :kind :action :consequence :state-changing
                                   :label "New Session (advancement only; pools carry)"
                                   :micro-label "Advancement only; Momentum/Threat/Determination carry over."}
-                                 {:id :new-adventure
+                                 {:id :new-adventure :kind :action :consequence :destructive
                                   :label "New Adventure (Threat reset, Determination refresh)"
                                   :micro-label "Threat = 2 x player count; Determination resets to 1."}]
                                 [])
-                              [{:id :theme
+                              [{:id :theme :kind :action :consequence :benign
                                 :label (if (= :ibad (:theme ui))
                                          "Parchment"
                                          "Ibad Night")}])}

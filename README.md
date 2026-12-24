@@ -24,7 +24,8 @@ gaps ([acceptance](docs/actual-play-acceptance.md),
 [strictness audit](docs/strictness-audit.md),
 [naive-agent acceptance](docs/naive-agent-acceptance.md),
 [blog draft](docs/naive-agent-blog-draft.md),
-[pending-test RFC](docs/rfc-pending-test.md)).
+[pending-test RFC](docs/rfc-pending-test.md),
+[design language](docs/design-language.md)).
 
 ## Architecture
 

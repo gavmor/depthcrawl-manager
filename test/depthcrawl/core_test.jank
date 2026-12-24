@@ -2080,6 +2080,33 @@
                                   [:header :tabs-visible?]))
                    (contains? ids :end-scene)
                    (contains? ids :new-session))))
+     ;; Law 5: form matches consequence (design-language.md).
+     ;; Tabs are modes only; utilities are actions, never tabs;
+     ;; every utility declares its consequence class, and no
+     ;; tab id is also a utility id.
+     (check "law5 tabs are modes, utilities are actions"
+            true
+            (every? (fn [active?]
+                      (let [c (router/new-campaign dataset)
+                            view (projections/project-all
+                                  dataset (:session c)
+                                  (:party c)
+                                  {:view :setup
+                                   :campaign-active? active?})
+                            tabs (get-in view [:header :tabs])
+                            utils (get-in view
+                                          [:header :utilities
+                                           :items])]
+                        (and (every? #(= :mode (:kind %)) tabs)
+                             (every? #(= :action (:kind %)) utils)
+                             (every? #(contains?
+                                       #{:benign :state-changing
+                                         :destructive}
+                                       (:consequence %))
+                                     utils)
+                             (empty? (filter (set (map :id tabs))
+                                             (map :id utils))))))
+                    [true false]))
      ;; Law 4: distinguishability. States differing in
      ;; actionable GM truth never project to identical
      ;; visual-state tokens.

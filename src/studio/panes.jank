@@ -70,7 +70,7 @@
     (btn (labels/label :new-in-play)
          (char-cmd {:type :party/new :mode :in-play}))
     (when ch
-      (btn (labels/label :remove-active)
+      (components/danger-btn! (labels/label :remove-active) emit!
            (char-cmd {:type :party/remove :id (:id ch)})))
     (separator)
     (components/row!
@@ -888,7 +888,7 @@
                                    :path (:path option)})))
                     (:move-options conf)))
         (separator)
-        (btn "End conflict" {:cmd :conflict :op :end}))
+        (components/danger-btn! "End conflict" emit! {:cmd :conflict :op :end}))
       (do
         (text "Start a conflict (demo zones guard-mid-core):")
         (apply components/row!
@@ -1254,7 +1254,8 @@
             (char-cmd {:type :advancement/new-session})]
            ["New Adventure (Threat reset, Determination refresh)"
             (char-cmd {:type :pool/new-adventure
-                       :player-count (max 1 (:player-count slice 1))})]
+                       :player-count (max 1 (:player-count slice 1))})
+            :destructive]
            [(if (= :ibad (:theme slice)) "Parchment" "Ibad Night")
             (ui-set :theme
                     (if (= :ibad (:theme slice))
@@ -1453,18 +1454,17 @@
            #(components/primary-btn! "Go deeper" 150.0 emit!
                                      {:cmd :action
                                       :action :go-deeper})
-           #(components/primary-btn! "Go around" 150.0 emit!
-                                     {:cmd :action
-                                      :action :go-around}))
+           #(btn "Go around" {:cmd :action
+                              :action :go-around}))
           (components/row!
            #(btn "Stay" {:cmd :action :action :stay})
            #(btn "Getting Lost (-1 Progress)"
                  {:cmd :action :action :getting-lost}))
           (components/muted! "Reset:")
           (components/row!
-           #(btn "Entrance (reset)"
+           #(components/danger-btn! "Entrance (reset)" emit!
                  {:cmd :action :action :entrance})
-           #(btn "Reset" (eng-cmd {:type :reset})))))
+           #(components/danger-btn! "Reset delve" emit! (eng-cmd {:type :reset})))))
     (draw-abstract! slice emit!)
     (when (:pending-confirm slice)
       (separator)
@@ -1536,8 +1536,7 @@
     (when-let [b (:encounter-builder slice)]
       (components/ink! (str "ENCOUNTER BUILDER: " (:title b)))
       (components/row!
-       #(components/primary-btn! "PIN SCENE CARD" 220.0 emit!
-                                 (eng-cmd {:type :builder/pin}))
+       #(btn "PIN SCENE CARD" (eng-cmd {:type :builder/pin}))
        #(components/escalation-btn! "RUN CONFLICT" 220.0 emit!
                                  {:cmd :run-conflict
                                   :source :builder}))
