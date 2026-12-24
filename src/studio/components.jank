@@ -251,9 +251,12 @@
   (theme/with-tab-bar "mode-tabs"
     (doseq [tab (filter (fn [t] (= :mode (:kind t)))
                         (facade/valid-descriptors tabs))]
-      (theme/with-tab-item [selected? (:label tab) (:active? tab)]
-        (when (and selected? (not (:active? tab)))
-          (emit! {:cmd :view :view (:id tab)}))))))
+      ;; descriptor :id on the ImGui ID stack: identical
+      ;; labels can never collide / steal clicks
+      (theme/with-id (:id tab)
+        (theme/with-tab-item [selected? (:label tab) (:active? tab)]
+          (when (and selected? (not (:active? tab)))
+            (emit! {:cmd :view :view (:id tab)})))))))
 
 (defn- now-ms [] (* 1000.0 (elapsed-seconds)))
 
@@ -266,10 +269,17 @@
    friction for campaign-wiping blast radius until a kit
    modal bridge exists. now-ms explicit via frame clock."
   ([label emit! cmd confirm-armed]
-   (danger-btn! label emit! cmd confirm-armed :arm-relabel))
+   (danger-btn! label emit! cmd confirm-armed :arm-relabel
+                :unspecified-surface))
   ([label emit! cmd confirm-armed gravity]
+   (danger-btn! label emit! cmd confirm-armed gravity
+                :unspecified-surface))
+  ([label emit! cmd confirm-armed gravity surface-id]
    (let [col (c :threat)
-         id (str label "|" (pr-str cmd))
+         ;; confirm scope: [surface-id action-id], so arming
+         ;; on one pane cannot confirm a same-labelled action
+         ;; on another; shell also clears on view change
+         id [surface-id (str label "|" (pr-str cmd))]
          now (now-ms)
          armed? (facade/confirm-armed? confirm-armed id now)
          set-armed! (fn [v]
@@ -304,19 +314,21 @@
   [utilities emit! confirm-armed]
   (invalid-badge! (facade/check-surface utilities))
   (apply row!
-         (map (fn [{:keys [label cmd consequence confirm
+         (map (fn [{:keys [id label cmd consequence confirm
                            disabled-reason]}]
-                (fn [] (cond disabled-reason
-                             (muted! (str label " ("
-                                          disabled-reason ")"))
-                             (= :destructive consequence)
-                             (danger-btn! label emit! cmd
-                                          confirm-armed
-                                          (or confirm
-                                              :arm-relabel))
-                             :else
-                             (when (button label)
-                               (emit! cmd)))))
+                (fn [] (theme/with-id id
+                         (cond disabled-reason
+                               (muted! (str label " ("
+                                            disabled-reason ")"))
+                               (= :destructive consequence)
+                               (danger-btn! label emit! cmd
+                                            confirm-armed
+                                            (or confirm
+                                                :arm-relabel)
+                                            :header)
+                               :else
+                               (when (button label)
+                                 (emit! cmd))))))
               (filter (fn [u] (= :action (:kind u)))
                       (facade/valid-descriptors utilities)))))
 
@@ -415,7 +427,11 @@
   [emit!]
   (fn [id value lo hi width on-change]
     (set-item-width width)
-    (let [v (slider-double id (double value) lo hi)
+    ;; kit slider_double lacks ImGuiSliderFlags_AlwaysClamp,
+    ;; so Ctrl+Click typing can exceed bounds: clamp here,
+    ;; at the renderer, before anything emits
+    (let [v (max lo (min hi (slider-double id (double value)
+                                           lo hi)))
           r (long (+ v 0.5))]
       (when (not= r value)
         (emit! (on-change r))))))

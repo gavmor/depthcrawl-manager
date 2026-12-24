@@ -94,6 +94,11 @@
        :msg ":value must satisfy min <= value <= max"}
       (fn [d] (and (number? (:value d))
                    (<= (:min d) (:value d) (:max d))))]
+     [{:code :ui/invalid-range
+       :msg ":min must be < :max; :step must be positive"}
+      (fn [d] (and (< (:min d) (:max d))
+                   (or (nil? (:step d))
+                       (pos? (:step d)))))]
      [{:code :ui/silent-lock
        :msg ":locked? requires :locked-reason"}
       (fn [d] (or (not (:locked? d))
@@ -175,9 +180,18 @@
                           (:prominence primary)))))
         (conj {:code :ui/primary-slot-not-primary
                :descriptor primary})
-        (some (fn [d] (= :primary (:prominence d)))
+        (some (fn [d] (and (= :action (:kind d))
+                           (not (contains?
+                                 #{:standard :quiet}
+                                 (:prominence d :standard)))))
               controls)
-        (conj {:code :ui/primary-in-controls})))
+        (conj {:code :ui/primary-in-controls})
+        (not= (count (keep :id (cond-> controls
+                                 primary (conj primary))))
+              (count (distinct
+                      (keep :id (cond-> controls
+                                  primary (conj primary))))))
+        (conj {:code :ui/duplicate-control-id})))
     (let [descs surface-or-descs
           item-errs (vec (keep check-descriptor descs))
           primaries (count
@@ -189,7 +203,10 @@
       (cond-> item-errs
         (> primaries 1)
         (conj {:code :ui/multiple-primaries
-               :count primaries})))))
+               :count primaries})
+        (not= (count (keep :id descs))
+              (count (distinct (keep :id descs))))
+        (conj {:code :ui/duplicate-control-id})))))
 
 (defn valid-descriptors
   "The subset renderers may draw; invalid ones become a
@@ -286,6 +303,40 @@
   ([label] {:kind :display :label label})
   ([id label tone]
    {:kind :display :id id :label label :tone tone}))
+
+;; ---------- simulation (observation laws 6-7) ----------
+;; Pure: what selecting this control would emit. Destructive
+;; actions NEVER simulate to a bare cmd -- one unconfirmed
+;; click yields a confirmation intent, mirroring danger-btn!.
+
+(defn clamp-bounded [desc next-val]
+  (max (:min desc) (min (:max desc) next-val)))
+
+(defn simulate-select
+  "cmd that selecting desc with next-val would emit, nil for
+   no-op-on-current / disabled / display / disclosure, or
+   {:confirm-required mode :cmd cmd} for destructive."
+  [desc next-val]
+  (case (:kind desc)
+    :action (cond (:disabled-reason desc) nil
+                  (= :destructive (:consequence desc))
+                  {:confirm-required
+                   (or (:confirm desc) :arm-relabel)
+                   :cmd (:cmd desc)}
+                  :else (:cmd desc))
+    :toggle (when (not= (boolean next-val) (:on? desc))
+              (:cmd desc))
+    :selection (when (and (contains? (set (:options desc))
+                                     next-val)
+                          (not= next-val (:selected desc)))
+                 (:cmd desc))
+    :bounded-numeric (let [v (clamp-bounded desc next-val)]
+                       (when (not= v (:value desc))
+                         {:cmd (:cmd desc) :value v}))
+    :text-input (when (and (not (:locked? desc))
+                           (not= next-val (:value desc)))
+                  {:cmd (:cmd desc) :value next-val})
+    nil))
 
 ;; ---------- destructive confirm state machine ----------
 ;; Pure: armed is nil or {:id k :expires-at-ms ms} (shell

@@ -2163,6 +2163,26 @@
             (let [[armed o1] (facade/confirm-click nil :k 0)
                   [_ o2] (facade/confirm-click armed :k 1000)]
               [o1 o2]))
+     (check "law6 primary in controls + duplicate ids rejected"
+            [[:ui/primary-in-controls]
+             [:ui/duplicate-control-id]]
+            [(mapv :code (facade/check-surface
+                          (facade/surface nil
+                           [(facade/primary :a "A" :benign {})])))
+             (mapv :code (facade/check-surface
+                          [(facade/benign :a "A" {})
+                           (facade/benign :a "A again" {})]))])
+     (check "law7 simulate-select: destructive confirms, current no-ops"
+            [{:confirm-required :arm-relabel :cmd {:x 1}}
+             nil nil {:cmd {} :value 8}]
+            [(facade/simulate-select
+              (facade/destructive :rm "Remove" {:x 1}) nil)
+             (facade/simulate-select
+              (facade/toggle :t "T" true {:x 2}) true)
+             (facade/simulate-select
+              (facade/nav-tab :delve "Delve" true) nil)
+             (facade/simulate-select
+              (facade/bounded-numeric :s "S" 6 4 8 {}) 99)])
      (check "facade confirm expiry re-arms (ms)"
             :armed
             (let [[armed _] (facade/confirm-click nil :k 0)

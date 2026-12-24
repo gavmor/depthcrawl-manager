@@ -445,7 +445,10 @@
     :view (swap! app-state
                  (fn [app]
                    (refresh-projections
-                    (cond-> (assoc app :view (:view cmd))
+                    ;; navigation disarms any pending confirm:
+                    ;; armed state never crosses surfaces
+                    (cond-> (assoc app :view (:view cmd)
+                                   :confirm-armed nil)
                       (contains? #{:delve :conflict} (:view cmd))
                       (assoc :return-view (:view cmd))))))
     :campaign/start
