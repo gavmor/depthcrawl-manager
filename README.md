@@ -18,7 +18,8 @@ advancement, CLI, dataset authoring, troubleshooting.
 **[Podcast → acceptance suite](docs/podcast-to-acceptance-suite.md)**
 — how actual-play episodes become `ap/*` scenarios and numbered
 gaps ([acceptance](docs/actual-play-acceptance.md),
-[gaps](docs/actual-play-gaps.md)).
+[gaps](docs/actual-play-gaps.md),
+[mechanics inventory](docs/mechanics-inventory.md)).
 
 ## Architecture
 
