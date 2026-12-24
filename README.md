@@ -19,7 +19,8 @@ advancement, CLI, dataset authoring, troubleshooting.
 — how actual-play episodes become `ap/*` scenarios and numbered
 gaps ([acceptance](docs/actual-play-acceptance.md),
 [gaps](docs/actual-play-gaps.md),
-[mechanics inventory](docs/mechanics-inventory.md)).
+[mechanics inventory](docs/mechanics-inventory.md),
+[promotion shortlist](docs/promotion-shortlist.md)).
 
 ## Architecture
 
