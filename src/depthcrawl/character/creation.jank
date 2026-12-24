@@ -659,6 +659,7 @@
                       :contradicted-drive nil
                       :challenge-override-drive nil}
    :extended-tests {} :conflict nil :scene-traits []
+   :pending-test nil :pool-ledger [] :next-ledger-seq 1 :next-test-id 1
    :last-result nil :last-skill-test nil})
 
 (defn- hydrate-conflict
@@ -719,6 +720,16 @@
                                         (:skill-test-setup party))
                :extended-tests (or (:extended-tests party) {})
                :scene-traits (vec (:scene-traits party))
+               :pending-test (let [pt (:pending-test party)]
+                               (if (and (vector? pt) (= 2 (count pt))
+                                        (contains? #{:declared :contradicted :resolved} (first pt))
+                                        (map? (second pt))
+                                        (contains? (:characters party) (:actor-id (second pt)))
+                                        (= (= :resolved (first pt)) (contains? (second pt) :result)))
+                                 pt nil))
+               :pool-ledger (vec (:pool-ledger party))
+               :next-ledger-seq (or (:next-ledger-seq party) 1)
+               :next-test-id (or (:next-test-id party) 1)
                :conflict (hydrate-conflict (:conflict party))))))
 
 (defn validate-party [dataset party]

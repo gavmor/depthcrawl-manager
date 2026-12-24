@@ -11,9 +11,14 @@
    Depends downward only: depthcrawl.kernel (GraphNode protocol
    node-id/neighbors, adjacent?/valid-path?/move-token,
    result-bind) and
-   depthcrawl.character's public resolution API
-   (resolve-skill-test, roll-skill-test, test-blocker,
-   adjust-momentum). character.jank has zero knowledge of zones
+   depthcrawl.character's public API (pending-test declare/resolve
+   via step-with-deps, test-blocker, ledger-apply). Conflict
+   actions declare a pending test with provenance-bearing
+   difficulty contributions and complete through the exported
+   continue-* continuations (RFC pending-test section 7); atomic
+   commands compose declare+resolve. Every pool movement routes
+   through character/ledger-apply (surplus banking inside test
+   resolution). character.jank has zero knowledge of zones
    or conflict domains; the one key it writes here,
    [:conflict :extra-action-granted?], is owned by this shape and
    set by plain assoc-in (ADR-003 extra-action spend).
@@ -245,51 +250,517 @@
                          (map (fn [n] [n (conj path n)]) fresh))
                    (into seen fresh)))))))))
 
+;; ---------- difficulty provenance builders (RFC section 7.1) ----------
+;; Pure; shared verbatim by the atomic commands and the Phase 2
+;; :conflict/declare-* forms. Attack is base 0 plus contributions,
+;; move and unwielded target-asset are base 2, wielded
+;; target-asset is base 0 plus the defence contribution.
+;; Effective difficulty is floored at 0, never clamped above
+;; (ruling four): a Contest total is counted, not declared on
+;; the 0-5 task scale.
+
+(defn- initiative-contribution [initiative-mod]
+  (when (and initiative-mod (not (zero? initiative-mod)))
+    {:id :dc-initiative :delta initiative-mod
+     :kind :initiative
+     :label "Extra action after Keep the Initiative (+1)"
+     :source {:kind :keep-initiative}}))
+
+(defn attack-difficulty-contributions
+  "Ordered provenance for an attack's difficulty."
+  [{:keys [defense-successes defensive-assets initiative-mod]}]
+  (cond-> []
+    (pos? (or defense-successes 0))
+    (conj {:id :dc-defence :delta defense-successes :kind :defence
+           :label (str "Defence successes (+" defense-successes ")")
+           :source {:kind :contest}})
+    (seq defensive-assets)
+    (into (map-indexed
+           (fn [idx asset]
+             {:id (keyword (str "dc-zone-" idx))
+              :delta 1
+              :kind :zone
+              :label (str (or (:label asset)
+                              (when (:id asset) (name (:id asset)))
+                              "Defensive asset")
+                          " in zone (+1)")
+              :source {:kind :asset :asset-id (:id asset)}})
+           defensive-assets))
+    (initiative-contribution initiative-mod)
+    (conj (initiative-contribution initiative-mod))))
+
+(defn move-difficulty-contributions
+  "Move is base Difficulty 2; only legacy modifiers contribute."
+  [_spec]
+  [])
+
+(defn target-asset-difficulty-contributions
+  "Wielded target-asset is a Contest (base 0 + defence);
+   unwielded is base 2. Either may carry the initiative
+   modifier, as the atomic form always added it."
+  [{:keys [wielded? defense-successes initiative-mod]}]
+  (cond-> []
+    (and wielded? (pos? (or defense-successes 0)))
+    (conj {:id :dc-defence :delta defense-successes :kind :defence
+           :label (str "Defence successes (+" defense-successes ")")
+           :source {:kind :contest}})
+    (initiative-contribution initiative-mod)
+    (conj (initiative-contribution initiative-mod))))
+
+(defn modifier-difficulty-contributions
+  "Legacy test-spec :modifiers as contributions, translated as
+   in RFC section 8.1: :reduce-diff -1, :increase-diff +1; :enable is
+   feasibility, not a delta (see modifier-enablers). Appended
+   after conflict contributions so the list sums to the
+   difficulty actually rolled against."
+  [modifiers]
+  (vec (keep-indexed
+        (fn [idx m]
+          (case (:effect m)
+            :reduce-diff {:id (keyword (str "dc-modifier-" idx))
+                          :delta -1 :kind :trait
+                          :label (or (:label m) "Modifier (-1)")
+                          :source {:kind :legacy-modifier}}
+            :increase-diff {:id (keyword (str "dc-modifier-" idx))
+                            :delta 1 :kind :trait
+                            :label (or (:label m) "Modifier (+1)")
+                            :source {:kind :legacy-modifier}}
+            nil))
+        modifiers)))
+
+(defn- modifier-enablers [modifiers]
+  (mapv (fn [m] {:label (or (:label m) "Enabler")
+                 :source {:kind :legacy-modifier}})
+        (filter (fn [m] (= :enable (:effect m))) modifiers)))
+
+(defn difficulty-provenance
+  "Assemble base + contributions into the recorded shape.
+   :raw is base plus the sum of deltas, :effective is what
+   resolution scores (floor 0 only, never clamped above),
+   :clamped? records only the floor binding at 0."
+  [base contributions]
+  (let [raw (+ base (reduce + 0 (map :delta contributions)))]
+    {:base base
+     :contributions (vec contributions)
+     :raw raw
+     :effective (max 0 raw)
+     :clamped? (neg? raw)}))
+
 (defn- apply-extra-zone-momentum
-  "Spend 2 Momentum for an extra zone step, only when requested
-   and affordable. Called after a successful test, so failure
-   never charges it (ADR-004)."
-  [state extra-zone?]
+  "Spend 2 Momentum for an extra zone step through the ledger,
+   only when requested. Called after a successful test, so
+   failure never charges it (ADR-004); affordability is the
+   ledger's job (:momentum/insufficient, nothing moves)."
+  [state extra-zone? asset-id actor-id test-id]
   (if-not extra-zone?
     [:valid state]
-    (if (>= (get-in state [:pools :momentum] 0) 2)
-      [:valid (character/adjust-momentum state -2)]
-      [:invalid {:code :momentum/insufficient
-                 :msg "Need 2 Momentum to move an additional Zone."}])))
+    (character/ledger-apply
+     state {:pool :momentum :delta -2 :reason :extra-zone
+            :label "Move an additional zone"
+            :source {:kind :conflict-move :asset-id asset-id
+                     :test-id test-id}
+            :actor-id actor-id})))
 
-(defn move-asset
-  "Resolve a Difficulty 2 skill test to move asset-id across
-   zones (ADR-004 mechanics, ADR-005 placement).
-   spec {:asset-id :path [zone ...] :approach :subtly|:boldly
-         :extra-zone? bool
-         :test-spec {:char-id :skill :drive :focus? :comp-level
-                     :modifiers :impossible? :bonus-dice
-                     :dice [explicit d20]}}.
-   Path length is 1 zone, or 2 with :extra-zone? (+2 Momentum,
-   charged only on success). The graph path is validated via
-   kernel/move-token and the test gate via
-   character/test-blocker BEFORE character/resolve-skill-test, so
-   an illegal path or blocked test consumes no RNG or Momentum.
-   Without explicit :dice, dice draw from state :rng.
-   Success: asset moves, approach effect applies, surplus banks.
-   Failure: asset stays, extra-zone Momentum untouched, cannot
-   Keep the Initiative, enemy shift pending.
+;; ---------- declared conflict tests (RFC section 7.2) ----------
+;; Declare runs every atomic guard, rolls defence dice (attack /
+;; wielded target-asset) and snapshots them into :intent, then
+;; opens the shared pending test. Nothing else moves at
+;; declaration: no asset, track, initiative, pool, or ledger
+;; entry. :test/resolve (core's baked continuations, or the
+;; atomic composition below) banks surplus through the ledger
+;; and dispatches to continue-* by intent kind. Continuations
+;; revalidate at resolve time; failure invalidates the whole
+;; resolve, leaving the declared test in place.
+
+(defn- id-label [id] (if (keyword? id) (name id) (str id)))
+
+(defn- prepaid-bonus-dice [state test-spec]
+  (or (:bonus-dice test-spec) (:bonus-dice state) 0))
+
+(defn- prepaid-auto-ones [state test-spec]
+  (or (:auto-ones test-spec)
+      (get-in state [:skill-test-setup :auto-ones] 0)))
+
+(defn- test-allies [test-spec]
+  (vec (or (:allies test-spec)
+           (when (:ally test-spec) [(:ally test-spec)]))))
+
+(defn- valid-die? [d] (and (integer? d) (<= 1 d 20)))
+
+(defn- test-guard
+  "Pre-declaration guard: acting character exists with rated
+   skill/drive, explicit dice (when supplied) are a legal pool,
+   and character/test-blocker passes (crossed drive / unenabled
+   impossible). Runs before defence dice, pools, or ledger, so a
+   refused declaration consumes nothing."
+  [state test-spec]
+  (let [ch (get (:characters state)
+                (or (:char-id test-spec) (:active-id state)))]
+    (cond
+      (nil? ch)
+      {:code :conflict/unknown-character
+       :msg "Action test needs a character."}
+      (not (and (integer? (get (:skills ch) (:skill test-spec)))
+                (integer? (get-in ch [:drives (:drive test-spec)
+                                      :rating]))))
+      {:code :skill-test-invalid
+       :msg "Need rated skill and drive."}
+      (and (some? (:dice test-spec))
+           (not (and (every? valid-die? (:dice test-spec))
+                     (<= 2 (+ (count (:dice test-spec))
+                              (prepaid-auto-ones state test-spec))
+                         5)
+                     (every? (fn [a]
+                               (and (integer? (:target a))
+                                    (or (nil? (:die a))
+                                        (valid-die? (:die a)))))
+                             (test-allies test-spec)))))
+      {:code :skill-test-invalid
+       :msg "Explicit dice must be 2-5 d20 (auto-ones included), allies need a target and d20."}
+      :else (character/test-blocker ch test-spec))))
+
+(defn- defense-successes
+  "Score the defender's opposed Contest dice. Explicit
+   :defense-dice, else draw 2d20 from state :rng (threaded).
+   Target defaults to combatant :target, else Skill + 5.
+   Returns [successes dice state]; dice are snapshotted into
+   the declared test's intent so the negotiated difficulty is
+   frozen and inspectable."
+  [state {:keys [defense-dice defense-target defense-focus?
+                 test-spec]}
+   combatant]
+  (let [[dice seed] (if defense-dice
+                      [defense-dice (:rng state)]
+                      ((v/draw-n-d20 2) (:rng state)))
+        target (or defense-target (:target combatant)
+                   (+ (or (:skill combatant) 0) 5))
+        crit (if defense-focus? (or (:skill combatant) 1) 1)
+        comp-level (or (:comp-level test-spec) 1)]
+    [(reduce + 0 (map (fn [d]
+                        (:successes
+                         (character/score-die d target crit
+                                              comp-level)))
+                      dice))
+     (vec dice)
+     (assoc state :rng seed)]))
+
+(defn- after-action
+  "Bookkeeping shared by attack/target-asset: consume the
+   Keep-the-Initiative extra-action Difficulty modifier, record
+   whether the acting side may Keep the Initiative (successful
+   actions only), and clear the initiative lock when the side
+   opposing the last keeper has acted."
+  [state side success?]
+  (let [last-kept (get-in state [:conflict :last-kept-side])
+        cleared? (and last-kept (not= side last-kept))]
+    (-> state
+        (assoc-in [:conflict :next-action-diff-mod] 0)
+        (assoc-in [:conflict :can-keep-initiative?] success?)
+        (assoc-in [:conflict :last-kept-side]
+                  (if cleared? nil last-kept)))))
+
+(defn- cleanup-prepaid
+  "Prepaid legacy bonus dice / auto-ones were carried into the
+   declared test at declaration; clear the party counters when
+   it resolves, exactly as the atomic commands always did.
+   Cancelling a declared test leaves them intact."
+  [state]
+  (-> state
+      (assoc :bonus-dice 0)
+      (update :skill-test-setup
+              (fn [setup] (assoc (or setup {}) :auto-ones 0)))))
+
+(def ^:private attack-outcomes
+  "Closed dispatch: how a won attack lands, by target tier.
+   Total transitions [:valid state] | [:invalid err]; the
+   attack-bonus point is a ledgered 2-Momentum spend, charged
+   only on a scoring (track) win."
+  {:minor
+   (fn [state {:keys [target-id]} _points _quality _test-id]
+     [:valid (assoc-in state [:conflict :combatants target-id
+                              :status]
+                       :defeated)])
+   :track
+   (fn [state {:keys [target-id bonus-momentum? asset-id
+                      actor-id]}
+        points quality test-id]
+     (let [target (get-in state [:conflict :combatants target-id])
+           track (get-in state [:conflict :defeat-tracks target-id]
+                         {:progress 0 :requirement 0})
+           requirement (defeat-requirement (:conflict state) target)
+           progress (+ (:progress track) points)
+           eligible? (contains? #{:pc :notable :major}
+                                (:tier target))
+           status (cond
+                    (< progress requirement) :active
+                    (and eligible?
+                         (not (:resisted-defeat? target)))
+                    :pending-defeat
+                    :else :defeated)
+           s1 (-> state
+                  (assoc-in [:conflict :defeat-tracks target-id]
+                            {:progress progress
+                             :requirement requirement})
+                  (assoc-in [:conflict :combatants target-id
+                             :status]
+                            status)
+                  (assoc-in [:conflict :combatants target-id
+                             :pending-defeat-quality]
+                            quality))]
+       (if bonus-momentum?
+         (character/ledger-apply
+          s1 {:pool :momentum :delta -2 :reason :attack-bonus
+              :label "+1 defeat point (attack bonus)"
+              :source {:kind :conflict-attack
+                       :target-id target-id :asset-id asset-id
+                       :test-id test-id}
+              :actor-id actor-id})
+         [:valid s1])))})
+
+(defn continue-move
+  "Continuation for {:kind :conflict-move} intents:
+   [dataset party resolved-test] -> [:valid party] |
+   [:invalid err]. Surplus already banked by :test/resolve.
+   Success revalidates the path against current asset zones,
+   charges the extra-zone ledger spend, moves the asset, and
+   applies the approach effect; failure cannot Keep the
+   Initiative and leaves an enemy shift pending."
+  [_dataset party resolved-test]
+  (let [intent (:intent resolved-test)
+        result (:result resolved-test)
+        {:keys [asset-id path approach extra-zone?]} intent
+        approach-fn (get movement-approaches approach)
+        conflict (:conflict party)]
+    (cond
+      (nil? conflict)
+      [:invalid {:code :conflict/none :msg "No active Conflict."}]
+      (nil? approach-fn)
+      [:invalid {:code :conflict/unknown-approach
+                 :msg "Choose :subtly or :boldly."}]
+      (not (:passed? result))
+      [:valid (-> (cleanup-prepaid party)
+                  (assoc-in [:conflict :can-keep-initiative?] false)
+                  (assoc-in [:conflict :pending-enemy-shift?]
+                            true))]
+      :else
+      (v/result-bind
+       (v/move-token (:zones conflict) (:asset-zones conflict)
+                     asset-id path)
+       (fn [next-asset-zones]
+         (v/result-bind
+          (apply-extra-zone-momentum (cleanup-prepaid party)
+                                     extra-zone? asset-id
+                                     (:actor-id resolved-test)
+                                     (:id resolved-test))
+          (fn [p]
+            [:valid (-> p
+                        (assoc-in [:conflict :asset-zones]
+                                  next-asset-zones)
+                        (assoc-in [:conflict
+                                   :can-keep-initiative?]
+                                  true)
+                        (approach-fn))])))))))
+
+(defn continue-attack
+  "Continuation for {:kind :conflict-attack} intents. Won-ness
+   is passed and successes strictly greater than the
+   snapshotted defence successes. Records :last-attack with
+   :difficulty = provenance :raw (unclamped) plus the full
+   :difficulty-provenance, charges :attack-bonus only on a
+   scoring win, applies the tier outcome and after-action
+   bookkeeping. Target/asset revalidated at resolve time."
+  [_dataset party resolved-test]
+  (let [intent (:intent resolved-test)
+        result (:result resolved-test)
+        {:keys [attacker-id target-id asset-id side
+                bonus-momentum? defense-successes defense-dice]}
+        intent
+        conflict (:conflict party)
+        target (get (:combatants conflict) target-id)
+        asset (get (:assets conflict) asset-id)]
+    (cond
+      (nil? conflict)
+      [:invalid {:code :conflict/none :msg "No active Conflict."}]
+      (nil? target)
+      [:invalid {:code :conflict/unknown-target
+                 :msg "Attack needs a known target combatant."}]
+      (not= :active (:status target))
+      [:invalid {:code :conflict/target-not-active
+                 :msg "Target is not active in the Conflict."}]
+      (nil? asset)
+      [:invalid {:code :conflict/unknown-asset
+                 :msg "Attack needs a known Asset."}]
+      :else
+      (let [won? (and (:passed? result)
+                      (> (:successes result)
+                         (or defense-successes 0)))
+            quality (or (:quality asset) 0)
+            minor? (= :minor (:tier target))
+            points (if (and won? (not minor?))
+                     (+ 2 quality (if bonus-momentum? 1 0))
+                     0)
+            prov (or (:difficulty-provenance result)
+                     {:base 0 :contributions []
+                      :raw (:difficulty result)
+                      :effective (:difficulty result)
+                      :clamped? false})
+            party1 (-> (after-action party side won?)
+                       (cleanup-prepaid)
+                       (assoc-in [:conflict
+                                  :last-attacking-quality]
+                                 quality)
+                       (assoc-in [:conflict :last-attack]
+                                 {:attacker-id attacker-id
+                                  :target-id target-id
+                                  :asset-id asset-id
+                                  :quality quality
+                                  :points points
+                                  :won? won?
+                                  :defense-successes
+                                  defense-successes
+                                  :defense-dice defense-dice
+                                  :difficulty (:raw prov)
+                                  :difficulty-provenance prov}))]
+        (if won?
+          ((get attack-outcomes (if minor? :minor :track))
+           party1 intent points quality (:id resolved-test))
+          [:valid party1])))))
+
+(defn continue-target-asset
+  "Continuation for {:kind :conflict-target-asset} intents.
+   Won-ness uses the wielded?/defence snapshot from
+   declaration; a win removes the asset and refreshes defeat
+   tracks. Asset revalidated at resolve time."
+  [_dataset party resolved-test]
+  (let [intent (:intent resolved-test)
+        result (:result resolved-test)
+        {:keys [target-asset-id side wielded? defense-successes]}
+        intent
+        conflict (:conflict party)
+        asset (get (:assets conflict) target-asset-id)]
+    (cond
+      (nil? conflict)
+      [:invalid {:code :conflict/none :msg "No active Conflict."}]
+      (nil? asset)
+      [:invalid {:code :conflict/unknown-asset
+                 :msg "No such Asset in the Conflict."}]
+      :else
+      (let [won? (and (:passed? result)
+                      (or (not wielded?)
+                          (> (:successes result)
+                             (or defense-successes 0))))
+            party1 (cleanup-prepaid
+                    (after-action party side won?))]
+        [:valid (if won?
+                  (refresh-defeat-tracks
+                   (-> party1
+                       (update-in [:conflict :assets]
+                                  dissoc target-asset-id)
+                       (update-in [:conflict :asset-zones]
+                                  dissoc target-asset-id)))
+                  party1)]))))
+
+(def continuations
+  "Conflict continuations by intent kind, for the composition
+   root (core/campaign-continuations) to inject into
+   character/step-with-deps."
+  {:conflict-attack continue-attack
+   :conflict-move continue-move
+   :conflict-target-asset continue-target-asset})
+
+(defn- resolve-deps []
+  {:continuations (merge character/default-continuations
+                         continuations)})
+
+(defn- restore-last-result [orig party]
+  (if (contains? orig :last-result)
+    (assoc party :last-result (:last-result orig))
+    (dissoc party :last-result)))
+
+(defn- normalize-step-result
+  "character/step-with-deps result -> conflict contract
+   [:valid state] | [:invalid {:code :msg ...}], preserving
+   the caller's :last-result (conflict commands do not set it;
+   the shell does)."
+  [orig result]
+  (if (= :valid (first result))
+    [:valid (restore-last-result orig (second result))]
+    (let [errors (or (:errors (second result)) (second result))]
+      [:invalid (cond
+                  (:code errors) errors
+                  (map? errors)
+                  {:code :skill-test-invalid
+                   :msg "Skill test is invalid."
+                   :errors errors}
+                  :else {:code :skill-test-invalid
+                         :msg "Skill test is invalid."})])))
+
+(defn- declare-conflict-test
+  "Open the pending test for a conflict action: base difficulty
+   plus conflict contributions plus legacy-modifier
+   contributions, feasibility from :enable modifiers, prepaid
+   bonus dice / auto-ones / allies carried in uncharged."
+  [dataset state {:keys [base contributions intent test-spec]}]
+  (let [char-id (or (:char-id test-spec) (:active-id state))
+        result (character/step-with-deps
+                (resolve-deps) dataset state
+                {:type :test/declare
+                 :actor-id char-id
+                 :skill (:skill test-spec)
+                 :drive (:drive test-spec)
+                 :base-difficulty base
+                 :contributions
+                 (into (vec contributions)
+                       (modifier-difficulty-contributions
+                        (:modifiers test-spec)))
+                 :impossible? (:impossible? test-spec)
+                 :enablers (modifier-enablers
+                            (:modifiers test-spec))
+                 :focus? (:focus? test-spec)
+                 :focus-label (:focus-label test-spec)
+                 :comp-level (:comp-level test-spec)
+                 :intent intent})]
+    (if (= :valid (first result))
+      [:valid (restore-last-result
+               state
+               (character/configure-pending-test
+                (second result)
+                {:bonus-bought (prepaid-bonus-dice
+                                state test-spec)
+                 :auto-ones (prepaid-auto-ones state test-spec)
+                 :allies (test-allies test-spec)
+                 :allow-crossed-drive?
+                 (boolean (:allow-crossed-drive? test-spec))}))]
+      (normalize-step-result state result))))
+
+(defn- resolve-declared
+  "Resolve the just-declared test with the atomic command's
+   explicit dice (nil :dice draws from state :rng, lead pool
+   then allies, preserving draw order)."
+  [dataset state test-spec]
+  (normalize-step-result
+   state
+   (character/step-with-deps
+    (resolve-deps) dataset state
+    {:type :test/resolve
+     :dice (:dice test-spec)
+     :ally-dice (:ally-dice test-spec)})))
+
+(defn declare-move
+  "Declare a Difficulty 2 movement test (Phase 2 form of
+   move-asset). spec as move-asset. Guards (conflict, approach,
+   path length, graph path, test gate) all run before the
+   pending test opens; declaration itself moves no asset, pool,
+   or ledger entry. Resolve via :test/resolve; cancel refunds
+   any priced additions and leaves the conflict untouched.
    [:valid state] / [:invalid {:code :msg}]."
-  [dataset state {:keys [asset-id path approach extra-zone? test-spec]}]
+  [dataset state {:keys [asset-id path approach extra-zone?
+                         test-spec]
+                  :as spec}]
   (let [conflict (:conflict state)
         approach-fn (get movement-approaches approach)
         steps (if extra-zone? 2 1)
-        char-id (or (:char-id test-spec) (:active-id state))
-        ch (get (:characters state) char-id)
-        test-opts (assoc test-spec
-                         :difficulty 2
-                         :momentum (get-in state [:pools :momentum] 0)
-                         :bonus-dice (or (:bonus-dice test-spec)
-                                         (:bonus-dice state) 0)
-                         :auto-ones (or (:auto-ones test-spec)
-                                        (get-in state
-                                                [:skill-test-setup
-                                                 :auto-ones] 0)))]
+        char-id (or (:char-id test-spec) (:active-id state))]
     (-> [:valid state]
         (v/result-bind
          (v/require-pred (fn [_] (some? conflict))
@@ -304,60 +775,58 @@
                          {:code :conflict/invalid-path
                           :msg "Path length must match 1 Zone (or 2 with Momentum)."}))
         (v/result-bind
-         (v/require-pred (fn [_] (some? ch))
-                         {:code :conflict/unknown-character
-                          :msg "Movement test needs a character."}))
-        (v/result-bind
          (fn [s]
-           ;; Validate graph path + test gate before spending
-           ;; RNG or Momentum (ADR-005).
            (v/result-bind
-            (v/move-token (:zones conflict) (:asset-zones conflict)
+            (v/move-token (:zones conflict)
+                          (:asset-zones conflict)
                           asset-id path)
-            (fn [next-asset-zones]
-              (let [blocker (character/test-blocker ch test-opts)]
+            (fn [_next-asset-zones]
+              (let [blocker (test-guard s test-spec)]
                 (if blocker
                   [:invalid blocker]
-                  (let [[result seed]
-                        (if (:dice test-opts)
-                          [(character/resolve-skill-test
-                            dataset ch test-opts)
-                           (:rng s)]
-                          (character/roll-skill-test
-                           dataset ch test-opts (:rng s)))]
-                    (if-not (:valid? result)
-                      [:invalid {:code (or (:code result)
-                                           :skill-test-invalid)
-                                 :msg "Movement skill test is invalid."}]
-                      (let [s1 (-> s
-                                   (assoc :rng seed
-                                          :last-skill-test result
-                                          :bonus-dice 0)
-                                   (assoc-in [:pools :momentum]
-                                             (:momentum-after result))
-                                   (update :skill-test-setup
-                                           (fn [setup]
-                                             (assoc (or setup {})
-                                                    :auto-ones 0))))]
-                        (if (:passed? result)
-                          (v/result-bind
-                           (apply-extra-zone-momentum s1 extra-zone?)
-                           (fn [s2]
-                             [:valid (-> s2
-                                         (assoc-in [:conflict
-                                                    :asset-zones]
-                                                   next-asset-zones)
-                                         (assoc-in [:conflict
-                                                    :can-keep-initiative?]
-                                                   true)
-                                         (approach-fn))]))
-                          [:valid (-> s1
-                                      (assoc-in [:conflict
-                                                 :can-keep-initiative?]
-                                                false)
-                                      (assoc-in [:conflict
-                                                 :pending-enemy-shift?]
-                                                true))])))))))))))))
+                  (declare-conflict-test
+                   dataset s
+                   {:base 2
+                    :contributions
+                    (move-difficulty-contributions spec)
+                    :intent {:kind :conflict-move
+                             :label (str "Move asset "
+                                         (id-label asset-id))
+                             :asset-id asset-id
+                             :path (vec path)
+                             :approach approach
+                             :extra-zone? (boolean extra-zone?)
+                             :side (or (:side spec) :pc)
+                             :actor-id char-id}
+                    :test-spec test-spec}))))))))))
+
+(defn move-asset
+  "Resolve a Difficulty 2 skill test to move asset-id across
+   zones (ADR-004 mechanics, ADR-005 placement), as
+   declare-move composed with :test/resolve through
+   kernel/result-bind, so atomic and negotiated movement share
+   guards, provenance, surplus banking, and the extra-zone
+   ledger spend. spec {:asset-id :path [zone ...]
+   :approach :subtly|:boldly :extra-zone? bool
+   :test-spec {:char-id :skill :drive :focus? :comp-level
+               :modifiers :impossible? :bonus-dice
+               :dice [explicit d20]}}.
+   Path length is 1 zone, or 2 with :extra-zone? (+2 Momentum
+   ledgered :extra-zone, charged only on success; if it cannot
+   be afforded after surplus banking the whole command is
+   invalid, preserving atomic semantics). Illegal path or
+   blocked test consumes no RNG, Momentum, or ledger entries.
+   Without explicit :dice, dice draw from state :rng.
+   Success: asset moves, approach effect applies, surplus
+   banks (:surplus-banked). Failure: asset stays, extra-zone
+   Momentum untouched, cannot Keep the Initiative, enemy shift
+   pending. :last-skill-test carries :difficulty-provenance;
+   the resolved pending test remains for post-roll spends.
+   [:valid state] / [:invalid {:code :msg}]."
+  [dataset state spec]
+  (v/result-bind (declare-move dataset state spec)
+                 (fn [s] (resolve-declared dataset s
+                                           (:test-spec spec)))))
 
 (defn shift-asset-one-zone
   "Resolve a pending 1-zone asset shift (ADR-004): :opposing from
@@ -393,156 +862,23 @@
                      (assoc-in [:conflict flag] false))])))))
 
 
-;; ---------- section 3.3: attack sequence ----------
+;; ---------- section 3.3: attack / target-asset ----------
 ;; Idiom: guards are kernel/result-bind + require-pred chains
-;; (short-circuit before pools/RNG), closed sub-branches are
-;; dispatch maps, step is a defmulti on :type (below).
+;; (short-circuit before pools/RNG/ledger), closed sub-branches
+;; are dispatch maps, step is a defmulti on :type (below).
+;; Atomic forms compose declare + resolve; declared forms roll
+;; defence dice at declaration and snapshot them into :intent.
 
-(defn- run-attacker-test
-  "Shared skill-test plumbing for attack/target-asset, mirroring
-   move-asset: blocker gate before dice, explicit :dice or draw
-   from state :rng, surplus banks into Momentum. Difficulty is
-   supplied by the caller (contest math lives there).
-   [:valid {:state s :result r}] / [:invalid err]."
-  [dataset state test-spec difficulty]
-  (let [char-id (or (:char-id test-spec) (:active-id state))
-        ch (get (:characters state) char-id)
-        test-opts (assoc test-spec
-                         :difficulty difficulty
-                         :momentum (get-in state [:pools :momentum] 0)
-                         :bonus-dice (or (:bonus-dice test-spec)
-                                         (:bonus-dice state) 0)
-                         :auto-ones (or (:auto-ones test-spec)
-                                        (get-in state
-                                                [:skill-test-setup
-                                                 :auto-ones] 0)))]
-    (cond
-      (nil? ch)
-      [:invalid {:code :conflict/unknown-character
-                 :msg "Action test needs a character."}]
-      (character/test-blocker ch test-opts)
-      [:invalid (character/test-blocker ch test-opts)]
-      :else
-      (let [[result seed]
-            (if (:dice test-opts)
-              [(character/resolve-skill-test dataset ch test-opts)
-               (:rng state)]
-              (character/roll-skill-test dataset ch test-opts
-                                         (:rng state)))]
-        (if-not (:valid? result)
-          [:invalid {:code (or (:code result) :skill-test-invalid)
-                     :msg "Action skill test is invalid."}]
-          [:valid {:result result
-                   :state (-> state
-                              (assoc :rng seed
-                                     :last-skill-test result
-                                     :bonus-dice 0)
-                              (assoc-in [:pools :momentum]
-                                        (:momentum-after result))
-                              (update :skill-test-setup
-                                      (fn [setup]
-                                        (assoc (or setup {})
-                                               :auto-ones 0))))}])))))
-
-(defn- test-guard
-  "Pre-roll guard: acting character exists and is not blocked
-   (crossed drive / impossible), so a refused action consumes
-   no RNG (defense dice included) or pools."
-  [state test-spec]
-  (let [ch (get (:characters state)
-                (or (:char-id test-spec) (:active-id state)))]
-    (cond
-      (nil? ch) {:code :conflict/unknown-character
-                 :msg "Action test needs a character."}
-      :else (character/test-blocker ch test-spec))))
-
-(defn- defense-successes
-  "Score the defender's opposed Contest dice. Explicit
-   :defense-dice, else draw 2d20 from state :rng (threaded).
-   Target defaults to combatant :target, else Skill + 5.
-   Returns [successes state]."
-  [state {:keys [defense-dice defense-target defense-focus?
-                 test-spec]}
-   combatant]
-  (let [[dice seed] (if defense-dice
-                      [defense-dice (:rng state)]
-                      ((v/draw-n-d20 2) (:rng state)))
-        target (or defense-target (:target combatant)
-                   (+ (or (:skill combatant) 0) 5))
-        crit (if defense-focus? (or (:skill combatant) 1) 1)
-        comp-level (or (:comp-level test-spec) 1)]
-    [(reduce + 0 (map (fn [d]
-                        (:successes
-                         (character/score-die d target crit
-                                              comp-level)))
-                      dice))
-     (assoc state :rng seed)]))
-
-(defn- after-action
-  "Bookkeeping shared by attack/target-asset: consume the
-   Keep-the-Initiative extra-action Difficulty modifier, record
-   whether the acting side may Keep the Initiative (successful
-   actions only), and clear the initiative lock when the side
-   opposing the last keeper has acted."
-  [state side success?]
-  (let [last-kept (get-in state [:conflict :last-kept-side])
-        cleared? (and last-kept (not= side last-kept))]
-    (-> state
-        (assoc-in [:conflict :next-action-diff-mod] 0)
-        (assoc-in [:conflict :can-keep-initiative?] success?)
-        (assoc-in [:conflict :last-kept-side]
-                  (if cleared? nil last-kept)))))
-
-(def ^:private attack-outcomes
-  "Closed dispatch: how a won attack lands, by target tier."
-  {:minor
-   (fn [state {:keys [target-id]} _points _quality]
-     (assoc-in state [:conflict :combatants target-id :status]
-               :defeated))
-   :track
-   (fn [state {:keys [target-id bonus-momentum?]} points quality]
-     (let [target (get-in state [:conflict :combatants target-id])
-           track (get-in state [:conflict :defeat-tracks target-id]
-                         {:progress 0 :requirement 0})
-           requirement (defeat-requirement (:conflict state) target)
-           progress (+ (:progress track) points)
-           eligible? (contains? #{:pc :notable :major}
-                                (:tier target))
-           status (cond
-                    (< progress requirement) :active
-                    (and eligible?
-                         (not (:resisted-defeat? target)))
-                    :pending-defeat
-                    :else :defeated)
-           s1 (-> state
-                  (assoc-in [:conflict :defeat-tracks target-id]
-                            {:progress progress
-                             :requirement requirement})
-                  (assoc-in [:conflict :combatants target-id
-                             :status]
-                            status)
-                  (assoc-in [:conflict :combatants target-id
-                             :pending-defeat-quality]
-                            quality))]
-       (if bonus-momentum?
-         (character/adjust-momentum s1 -2)
-         s1)))})
-
-(defn attack
-  "Section 3.3 opposed Contest attack.
-   spec {:attacker-id :target-id :asset-id :bonus-momentum?
-         :defense-dice [d d] :defense-target n :defense-focus?
-         :test-spec {:char-id :skill :drive :focus? :dice ...}}.
-   Difficulty = defender successes + 1 per defensive asset in
-   the target zone + next-action modifier. Win needs successes
-   >= Difficulty and strictly more than the defender (ties do
-   not win). Minor NPC: defeated immediately. Notable/Major/PC
-   (or Warfare military asset): 2 + attacking Asset Quality
-   points toward the defeat track (Skill + defensive Quality),
-   +1 more for 2 Momentum when :bonus-momentum? (charged only
-   on a scoring win). Track full: :pending-defeat when the
-   target may Resist Defeat, else :defeated.
-   [:valid state] / [:invalid err]; guards consume no RNG/pools."
+(defn declare-attack
+  "Declare a section 3.3 opposed Contest attack (Phase 2 form
+   of attack). spec as attack. Every atomic guard runs first
+   (active conflict, known/active target, known asset,
+   bonus-Momentum affordability, test gate), then defence dice
+   roll (explicit :defense-dice supported) and the pending
+   test opens at base 0 plus defence/zone/initiative/modifier
+   contributions, intent {:kind :conflict-attack ...} carrying
+   the defence snapshot. No track, initiative, pool, or ledger
+   movement at declaration. [:valid state] / [:invalid err]."
   [dataset state {:keys [attacker-id target-id asset-id
                          bonus-momentum? test-spec]
                   :as spec}]
@@ -550,7 +886,8 @@
         target (get (:combatants conflict) target-id)
         attacker (get (:combatants conflict) attacker-id)
         asset (get (:assets conflict) asset-id)
-        side (or (:side attacker) (:side spec) :pc)]
+        side (or (:side attacker) (:side spec) :pc)
+        char-id (or (:char-id test-spec) (:active-id state))]
     (-> [:valid state]
         (v/result-bind
          (v/require-pred (fn [_] (some? conflict))
@@ -575,7 +912,8 @@
           {:code :momentum/insufficient
            :msg "Need 2 Momentum for +1 attack point."}))
         (v/result-bind
-         (v/require-pred (fn [_] (nil? (test-guard state test-spec)))
+         (v/require-pred (fn [_] (nil? (test-guard state
+                                                   test-spec)))
                          (or (test-guard state test-spec)
                              {:code :conflict/blocked
                               :msg "Action test is blocked."})))
@@ -583,56 +921,71 @@
          (fn [s]
            (let [defense (defensive-assets conflict
                                            (:zone target))
-                 [def-succ s1] (defense-successes s spec target)
-                 difficulty (+ def-succ (count defense)
-                               (or (:next-action-diff-mod conflict)
-                                   0))
-                 outcome (run-attacker-test dataset s1 test-spec
-                                            difficulty)]
-             (v/result-bind
-              outcome
-              (fn [{:keys [result] s2 :state}]
-                (let [won? (and (:passed? result)
-                                (> (:successes result) def-succ))
-                      quality (or (:quality asset) 0)
-                      minor? (= :minor (:tier target))
-                      points (if (and won? (not minor?))
-                               (+ 2 quality
-                                  (if bonus-momentum? 1 0))
-                               0)
-                      s3 (-> (after-action s2 side won?)
-                             (assoc-in [:conflict
-                                        :last-attacking-quality]
-                                       quality)
-                             (assoc-in [:conflict :last-attack]
-                                       {:attacker-id attacker-id
-                                        :target-id target-id
-                                        :asset-id asset-id
-                                        :quality quality
-                                        :points points
-                                        :won? won?
-                                        :defense-successes
-                                        def-succ
-                                        :difficulty difficulty}))]
-                  [:valid (if won?
-                            ((get attack-outcomes
-                                  (if minor? :minor :track))
-                             s3 spec points quality)
-                            s3)])))))))))
+                 [def-succ def-dice s1]
+                 (defense-successes s spec target)]
+             (declare-conflict-test
+              dataset s1
+              {:base 0
+               :contributions
+               (attack-difficulty-contributions
+                {:defense-successes def-succ
+                 :defensive-assets defense
+                 :initiative-mod
+                 (or (:next-action-diff-mod conflict) 0)})
+               :intent {:kind :conflict-attack
+                        :label (str "Attack "
+                                    (id-label target-id))
+                        :attacker-id attacker-id
+                        :target-id target-id
+                        :asset-id asset-id
+                        :side side
+                        :actor-id char-id
+                        :bonus-momentum?
+                        (boolean bonus-momentum?)
+                        :defense-successes def-succ
+                        :defense-dice def-dice}
+               :test-spec test-spec})))))))
 
-(defn target-asset
-  "Section 3.3 Target Assets directly: unwielded Asset is a
-   Difficulty 2 Skill Test, wielded-in-hand is an opposed
-   Contest against its owner. Success removes the Asset (its
-   defensive Difficulty/Quality bonuses vanish immediately and
-   defeat tracks refresh). spec {:attacker-id :target-asset-id
-   :defense-dice :defense-target :test-spec}."
+(defn attack
+  "Section 3.3 opposed Contest attack, as declare-attack
+   composed with :test/resolve through kernel/result-bind.
+   spec {:attacker-id :target-id :asset-id :bonus-momentum?
+         :defense-dice [d d] :defense-target n :defense-focus?
+         :test-spec {:char-id :skill :drive :focus? :dice ...}}.
+   Difficulty = defender successes + 1 per defensive asset in
+   the target zone + next-action modifier + legacy modifiers,
+   recorded as :difficulty-provenance on :last-skill-test and
+   :last-attack (:difficulty = raw total, never clamped above;
+   floor 0 only). Win needs successes >= Difficulty and
+   strictly more than the defender (ties do not win). Minor
+   NPC: defeated immediately. Notable/Major/PC: 2 + attacking
+   Asset Quality points toward the defeat track (Skill +
+   defensive Quality), +1 more for 2 Momentum ledgered
+   :attack-bonus when :bonus-momentum? (charged only on a
+   scoring win). Surplus banks :surplus-banked. Track full:
+   :pending-defeat when the target may Resist Defeat, else
+   :defeated. Defence dice draw before attacker dice, as
+   before. [:valid state] / [:invalid err]; guards consume no
+   RNG, pools, or ledger entries."
+  [dataset state spec]
+  (v/result-bind (declare-attack dataset state spec)
+                 (fn [s] (resolve-declared dataset s
+                                           (:test-spec spec)))))
+
+(defn declare-target-asset
+  "Declare a section 3.3 Target Assets test (Phase 2 form of
+   target-asset). spec as target-asset. Guards run first;
+   wielded assets roll defence dice at declaration (snapshotted
+   into intent), unwielded declare at base Difficulty 2, both
+   plus initiative/modifier contributions.
+   [:valid state] / [:invalid err]."
   [dataset state {:keys [attacker-id target-asset-id test-spec]
                   :as spec}]
   (let [conflict (:conflict state)
         asset (get (:assets conflict) target-asset-id)
         attacker (get (:combatants conflict) attacker-id)
-        side (or (:side attacker) (:side spec) :pc)]
+        side (or (:side attacker) (:side spec) :pc)
+        char-id (or (:char-id test-spec) (:active-id state))]
     (-> [:valid state]
         (v/result-bind
          (v/require-pred (fn [_] (some? conflict))
@@ -643,53 +996,84 @@
                          {:code :conflict/unknown-asset
                           :msg "No such Asset in the Conflict."}))
         (v/result-bind
-         (v/require-pred (fn [_] (nil? (test-guard state test-spec)))
+         (v/require-pred (fn [_] (nil? (test-guard state
+                                                   test-spec)))
                          (or (test-guard state test-spec)
                              {:code :conflict/blocked
                               :msg "Action test is blocked."})))
         (v/result-bind
          (fn [s]
-           (let [owner (get (:combatants conflict) (:owner asset))
-                 [def-succ s1] (if (:wielded? asset)
-                                 (defense-successes
-                                  s spec (or owner {}))
-                                 [0 s])
-                 difficulty (+ (if (:wielded? asset) def-succ 2)
-                               (or (:next-action-diff-mod conflict)
-                                   0))
-                 outcome (run-attacker-test dataset s1 test-spec
-                                            difficulty)]
-             (v/result-bind
-              outcome
-              (fn [{:keys [result] s2 :state}]
-                (let [won? (and (:passed? result)
-                                (or (not (:wielded? asset))
-                                    (> (:successes result)
-                                       def-succ)))
-                      s3 (after-action s2 side won?)]
-                  [:valid (if won?
-                            (refresh-defeat-tracks
-                             (-> s3
-                                 (update-in [:conflict :assets]
-                                            dissoc target-asset-id)
-                                 (update-in [:conflict
-                                             :asset-zones]
-                                            dissoc
-                                            target-asset-id)))
-                            s3)])))))))))
+           (let [owner (get (:combatants conflict)
+                            (:owner asset))
+                 wielded? (boolean (:wielded? asset))
+                 [def-succ def-dice s1]
+                 (if wielded?
+                   (defense-successes s spec (or owner {}))
+                   [0 [] s])]
+             (declare-conflict-test
+              dataset s1
+              {:base (if wielded? 0 2)
+               :contributions
+               (target-asset-difficulty-contributions
+                {:wielded? wielded?
+                 :defense-successes def-succ
+                 :initiative-mod
+                 (or (:next-action-diff-mod conflict) 0)})
+               :intent {:kind :conflict-target-asset
+                        :label (str "Target asset "
+                                    (id-label target-asset-id))
+                        :attacker-id attacker-id
+                        :target-asset-id target-asset-id
+                        :side side
+                        :actor-id char-id
+                        :wielded? wielded?
+                        :defense-successes def-succ
+                        :defense-dice def-dice}
+               :test-spec test-spec})))))))
+
+(defn target-asset
+  "Section 3.3 Target Assets directly, as
+   declare-target-asset composed with :test/resolve:
+   unwielded Asset is a Difficulty 2 Skill Test, wielded-in-
+   hand is an opposed Contest against its owner (both plus
+   initiative/modifier contributions, provenance on
+   :last-skill-test, unclamped above). Success removes the
+   Asset (its defensive Difficulty/Quality bonuses vanish
+   immediately and defeat tracks refresh). spec
+   {:attacker-id :target-asset-id :defense-dice
+    :defense-target :test-spec}."
+  [dataset state spec]
+  (v/result-bind (declare-target-asset dataset state spec)
+                 (fn [s] (resolve-declared dataset s
+                                           (:test-spec spec)))))
 
 (def ^:private resist-payments
-  "Closed dispatch: Resist Defeat payment by type."
-  {:momentum (fn [state cost]
-               (character/adjust-momentum state (- cost)))
-   :threat (fn [state cost]
-             (character/adjust-threat state cost))})
+  "Closed dispatch: Resist Defeat payment by type, ledgered
+   :resist-defeat (Threat branch is a gain, not a negative
+   spend). Total transitions [:valid state] | [:invalid err]."
+  {:momentum (fn [state cost target-id]
+               (character/ledger-apply
+                state {:pool :momentum :delta (- cost)
+                       :reason :resist-defeat
+                       :label "Resist Defeat"
+                       :source {:kind :conflict
+                                :target-id target-id}
+                       :actor-id target-id}))
+   :threat (fn [state cost target-id]
+             (character/ledger-apply
+              state {:pool :threat :delta cost
+                     :reason :resist-defeat
+                     :label "Resist Defeat (add Threat)"
+                     :source {:kind :conflict
+                              :target-id target-id}
+                     :actor-id target-id}))})
 
 (defn resist-defeat
   "Section 3.3 Resist Defeat, once per scene: PC/Notable/Major
    at :pending-defeat pays 1 + attacking Asset Quality, either
    spending Momentum (:payment-type :momentum, default) or
-   adding Threat (:threat), and suffers a Complication."
+   adding Threat (:threat), ledgered :resist-defeat, and
+   suffers a Complication."
   [state {:keys [target-id payment-type]
           :or {payment-type :momentum}}]
   (let [conflict (:conflict state)
@@ -733,28 +1117,35 @@
         (v/result-bind
          (fn [s]
            (let [pay (get resist-payments payment-type
-                          (:momentum resist-payments))
-                 s1 (-> (pay s cost)
-                        (assoc-in [:conflict :combatants target-id
-                                   :status]
-                                  :active)
-                        (assoc-in [:conflict :combatants target-id
-                                   :resisted-defeat?]
-                                  true)
-                        (update-in [:conflict :combatants target-id
-                                    :complications]
-                                   inc))]
-             [:valid (if (contains? (:characters s1) target-id)
-                       (update-in s1 [:characters target-id
-                                      :active-complications]
-                                  (fn [n] (inc (or n 0))))
-                       s1)]))))))
+                          (:momentum resist-payments))]
+             (v/result-bind
+              (pay s cost target-id)
+              (fn [paid]
+                (let [s1 (-> paid
+                             (assoc-in [:conflict :combatants
+                                        target-id :status]
+                                       :active)
+                             (assoc-in [:conflict :combatants
+                                        target-id
+                                        :resisted-defeat?]
+                                       true)
+                             (update-in [:conflict :combatants
+                                         target-id
+                                         :complications]
+                                        inc))]
+                  [:valid
+                   (if (contains? (:characters s1) target-id)
+                     (update-in s1 [:characters target-id
+                                    :active-complications]
+                                (fn [n] (inc (or n 0))))
+                     s1)])))))))))
 
 (defn inflict-lasting-defeat
-  "Section 3.3 Lasting Defeat: victor spends 2 Momentum; the
-   defeated combatant gains a lasting Trait (injury, disgrace,
-   capture). spec {:victor-id :target-id :trait}."
-  [state {:keys [target-id trait]
+  "Section 3.3 Lasting Defeat: victor spends 2 Momentum
+   (ledgered :lasting-defeat); the defeated combatant gains a
+   lasting Trait (injury, disgrace, capture).
+   spec {:victor-id :target-id :trait}."
+  [state {:keys [victor-id target-id trait]
           :or {trait "Lasting defeat"}}]
   (let [conflict (:conflict state)
         target (get (:combatants conflict) target-id)]
@@ -778,16 +1169,26 @@
            :msg "Need 2 Momentum for Lasting Defeat."}))
         (v/result-bind
          (fn [s]
-           (let [s1 (-> (character/adjust-momentum s -2)
-                        (update-in [:conflict :combatants target-id
-                                    :lasting-traits]
-                                   conj trait))]
-             [:valid (if (contains? (:characters s1) target-id)
-                       (update-in s1 [:characters target-id
-                                      :declared-traits]
-                                  (fn [traits]
-                                    (conj (vec traits) trait)))
-                       s1)]))))))
+           (v/result-bind
+            (character/ledger-apply
+             s {:pool :momentum :delta -2
+                :reason :lasting-defeat
+                :label (str "Lasting defeat: " trait)
+                :source {:kind :conflict :target-id target-id
+                         :victor-id victor-id}
+                :actor-id victor-id})
+            (fn [paid]
+              (let [s1 (update-in paid [:conflict :combatants
+                                        target-id
+                                        :lasting-traits]
+                                  conj trait)]
+                [:valid
+                 (if (contains? (:characters s1) target-id)
+                   (update-in s1 [:characters target-id
+                                  :declared-traits]
+                              (fn [traits]
+                                (conj (vec traits) trait)))
+                   s1)]))))))))
 
 (defn- clear-opposing-initiative-lock
   "ADR-009: acting side clears the lock only when the other
@@ -861,8 +1262,10 @@
    turn to an ally (:mode :pass-to-ally, :ally-id). A side may
    not Keep twice before the opposing side acts
    (:last-kept-side lock, cleared by end-turn/enemy-turn or an
-   opposing attack/target-asset). Legacy (keep-initiative state)
-   is the PC extra-action form."
+   opposing attack/target-asset). The payment is ledgered
+   :keep-initiative, including the zero-cost subtly case
+   (delta/applied 0: why it was free is the audit question).
+   Legacy (keep-initiative state) is the PC extra-action form."
   ([state] (keep-initiative state {}))
   ([state {:keys [side mode] :or {side :pc mode :extra-action}
            :as spec}]
@@ -899,16 +1302,34 @@
          (v/result-bind
           (fn [s]
             (let [mode-fn (get initiative-modes mode)]
-              [:valid (-> (if (= side :enemy)
-                            (character/adjust-threat s cost)
-                            (character/adjust-momentum s (- cost)))
-                          (assoc-in [:conflict
-                                     :keep-initiative-cost] 2)
-                          (assoc-in [:conflict
-                                     :can-keep-initiative?] false)
-                          (assoc-in [:conflict :last-kept-side]
-                                    side)
-                          (mode-fn spec))])))))))
+              (v/result-bind
+               (character/ledger-apply
+                s (if (= side :enemy)
+                    {:pool :threat :delta cost
+                     :reason :keep-initiative
+                     :label "Keep the Initiative (enemy)"
+                     :source {:kind :keep-initiative
+                              :side side :mode mode}
+                     :actor-id (:actor-id spec)}
+                    {:pool :momentum :delta (- cost)
+                     :reason :keep-initiative
+                     :label (if (zero? cost)
+                              "Keep the Initiative (free after subtly move)"
+                              "Keep the Initiative")
+                     :source {:kind :keep-initiative
+                              :side side :mode mode}
+                     :actor-id (:actor-id spec)}))
+               (fn [paid]
+                 [:valid (-> paid
+                             (assoc-in [:conflict
+                                        :keep-initiative-cost] 2)
+                             (assoc-in [:conflict
+                                        :can-keep-initiative?]
+                                       false)
+                             (assoc-in [:conflict
+                                        :last-kept-side]
+                                       side)
+                             (mode-fn spec))])))))))))
 
 ;; ---------- unified step (ADR-006): defmulti on :type ----------
 
@@ -917,11 +1338,15 @@
 (defmulti step
   "ADR-006 unified contract over party/conflict state.
    Commands: :conflict/start, :conflict/end, :conflict/move-asset,
-   :conflict/shift-asset, :conflict/keep-initiative,
-   :conflict/attack, :conflict/target-asset,
-   :conflict/resist-defeat, :conflict/inflict-lasting-defeat,
-   :conflict/end-turn, :conflict/enemy-turn, :conflict/pc-turn.
-   Specs ride in :spec; unknown commands are :invalid."
+   :conflict/declare-move, :conflict/shift-asset,
+   :conflict/keep-initiative, :conflict/attack,
+   :conflict/declare-attack, :conflict/target-asset,
+   :conflict/declare-target-asset, :conflict/resist-defeat,
+   :conflict/inflict-lasting-defeat, :conflict/end-turn,
+   :conflict/enemy-turn, :conflict/pc-turn. Declared forms open
+   a pending test completed by :test/resolve through the
+   continue-* continuations. Specs ride in :spec; unknown
+   commands are :invalid."
   #'step-dispatch)
 
 (defmethod step :conflict/start [_dataset state cmd]
@@ -933,6 +1358,9 @@
 (defmethod step :conflict/move-asset [dataset state cmd]
   (move-asset dataset state (:spec cmd)))
 
+(defmethod step :conflict/declare-move [dataset state cmd]
+  (declare-move dataset state (:spec cmd)))
+
 (defmethod step :conflict/shift-asset [_dataset state cmd]
   (shift-asset-one-zone state (:spec cmd)))
 
@@ -942,8 +1370,15 @@
 (defmethod step :conflict/attack [dataset state cmd]
   (attack dataset state (:spec cmd)))
 
+(defmethod step :conflict/declare-attack [dataset state cmd]
+  (declare-attack dataset state (:spec cmd)))
+
 (defmethod step :conflict/target-asset [dataset state cmd]
   (target-asset dataset state (:spec cmd)))
+
+(defmethod step :conflict/declare-target-asset
+  [dataset state cmd]
+  (declare-target-asset dataset state (:spec cmd)))
 
 (defmethod step :conflict/resist-defeat [_dataset state cmd]
   (resist-defeat state (:spec cmd)))

@@ -9,7 +9,8 @@
             [depthcrawl.conflict :as conflict]
             [depthcrawl.engine :as engine]
             [depthcrawl.kernel :as kernel]
-            [depthcrawl.macro :as macro]))
+            [depthcrawl.macro :as macro]
+            [depthcrawl.character.test :as ptest]))
 
 ;; ---------- defaults (placeholder shapes owned by read side) ----------
 
@@ -410,6 +411,122 @@
                       :passed? (:passed? last-test)
                       :momentum-gained (or (:momentum-generated last-test) 0)})})))
 
+
+(def reason-labels
+  {:opening-balance "Opening balance" :bonus-die "Bonus die"
+   :difficulty-raise "Difficulty raise" :automatic-successes "Automatic successes"
+   :surplus-banked "Surplus banked" :surplus-overflow "Surplus overflow"
+   :obtain-information "Obtain information" :create-asset "Create asset"
+   :create-trait "Create trait" :narrative-purchase "Narrative purchase"
+   :award "Award" :complication-buyoff "Complication buy-off"
+   :keep-initiative "Keep initiative" :seize-initiative "Seize initiative"
+   :resist-defeat "Resist defeat" :lasting-defeat "Lasting defeat"
+   :extra-zone "Extra zone" :attack-bonus "Attack bonus"
+   :determination-spend "Determination spend" :determination-gain "Determination gain"
+   :scene-decay "Scene decay" :session-lifecycle "Session lifecycle"
+   :adventure-start "Adventure start" :gm-adjustment "GM adjustment"
+   :reroll "Re-roll"})
+
+(defn pool-ledger [party]
+  (let [ledger (vec (:pool-ledger party))
+        summary (fn [pool actor-id label current cap]
+                  (let [es (filter #(and (= pool (:pool %))
+                                         (= actor-id (:actor-id %))) ledger)
+                        opening (reduce + 0 (map :applied (filter #(= :opening-balance (:reason %)) es)))
+                        gained (reduce + 0 (map :applied (filter #(and (pos? (:applied %))
+                                                                      (not= :opening-balance (:reason %))) es)))
+                        spent (reduce + 0 (map (fn [e] (- (:applied e)))
+                                               (filter #(neg? (:applied %)) es)))
+                        overflowed (reduce + 0 (map (fn [e] (- (:delta e) (:applied e)))
+                                                    (filter #(> (:delta %) (:applied %)) es)))]
+                    {:pool pool :actor-id actor-id :label label
+                     :current current :cap cap :opening opening
+                     :gained gained :spent spent :overflowed overflowed}))
+        det-rows (mapv (fn [[id ch]]
+                         (summary :determination id
+                                  "Determination (personal, statement)"
+                                  (or (:determination ch) 0) 3))
+                       (:characters party))]
+    {:pools (vec (concat [(summary :momentum nil "Momentum (group)"
+                                   (get-in party [:pools :momentum] 0) 6)
+                          (summary :threat nil "Threat (GM)"
+                                   (get-in party [:pools :threat] 0) nil)]
+                         det-rows))
+     :recent (mapv (fn [e]
+                     (assoc e :reason-label (get reason-labels (:reason e)
+                                                 (name (:reason e)))
+                            :overflow? (not= (:delta e) (:applied e))
+                            :movement-line
+                            (str (when (pos? (:applied e)) "+") (:applied e)
+                                 " " (name (:pool e)) "  "
+                                 (:before e) "->" (:after e) "  "
+                                 (:label e)
+                                 (when (not= (:delta e) (:applied e))
+                                   (str " (" (- (:delta e) (:applied e))
+                                        " overflowed)")))))
+                   (take 12 (reverse ledger)))
+     :entry-count (count ledger)
+     :invariants-hold? (character/ledger-invariants-hold? party)}))
+
+(defn pending-test [dataset party ui]
+  (let [pt (:pending-test party)
+        tg (when (vector? pt) (first pt))
+        t (second pt)
+        ch (when t (get (:characters party) (:actor-id t)))
+        seen (or (:seen-teach-keys ui) #{})]
+    (if (nil? t)
+      {:state :none :can-declare? (some? (:active-id party))}
+      {:state tg
+       :test t
+       :actor-id (:actor-id t) :skill (:skill t) :drive (:drive t)
+       :statement (:statement t)
+       :target-number (+ (or (get (:skills ch) (:skill t)) 0)
+                         (or (get-in ch [:drives (:drive t) :rating]) 0))
+       :crit-line (str "Crit <= Skill " (or (get (:skills ch) (:skill t)) 0)
+                       " - Complication >= "
+                       (character/comp-min-for-level (:comp-level t)))
+       :difficulty (ptest/provenance t)
+       :effective-difficulty (ptest/effective t)
+       :roll-enabled? (= :declared tg)
+       :roll-locked-reason (when (= :contradicted tg)
+                             "Roll locked: resolve the Drive contradiction first (Refuse, Comply, or Challenge).")
+       :difficulty-breakdown
+       (let [prov (ptest/provenance t)]
+         {:base (:base prov) :raw (:raw prov) :effective (:effective prov)
+          :lines (vec (concat [(str "Base " (:base prov))]
+                              (map (fn [c] (str (when (pos? (:delta c)) "+")
+                                                (:delta c) " " (:label c)))
+                                   (:contributions prov))
+                              [(str "= Difficulty " (:effective prov))]))})
+       :feasibility (get-in t [:difficulty :feasibility])
+       :bonus-bought (get-in t [:dice :bonus-bought] 0)
+       :allies (get-in t [:dice :allies])
+       :automatic-successes (:automatic-successes t)
+       :price-menu (when (= :declared tg)
+                     (vec (keep (fn [d]
+                                  (when ((:relevant? d) dataset party t)
+                                    (let [block ((:guard-fn d) dataset party t)]
+                                      {:id (:id d) :label (:label d)
+                                       :price ((:price-fn d) party t)
+                                       :enabled? (nil? block)
+                                       :disabled-reason (:msg block)
+                                       :teach-copy (when-not (contains? seen (:teach-key d))
+                                                     (:teach-copy d))
+                                       :cmd ((:to-cmd d) party t)})))
+                                ptest/declared-price-menu)))
+       :spend-menu (when (= :resolved tg)
+                     (mapv (fn [item]
+                             {:id (:id item) :label (:label item)
+                              :amount (:amount item)
+                              :enabled? (>= (get-in party [:pools :momentum] 0)
+                                            (or (:amount item) 0))
+                              :cmd {:type :test/spend-surplus
+                                    :on (:id item) :amount (:amount item)
+                                    :label (:label item)}})
+                           (ptest/spend-menu dataset)))
+       :result (:result t)
+       :surplus-spends (:surplus-spends t)})))
+
 (defn conflict-pane
   ([party] (conflict-pane party {}))
   ([party ui]
@@ -676,7 +793,11 @@
                                  {:id :end-scene
                                   :label "End Scene (-1 Momentum, min 0)"}
                                  {:id :new-session
-                                  :label "New Session"}]
+                                  :label "New Session (advancement only; pools carry)"
+                                  :micro-label "Advancement only; Momentum/Threat/Determination carry over."}
+                                 {:id :new-adventure
+                                  :label "New Adventure (Threat reset, Determination refresh)"
+                                  :micro-label "Threat = 2 x player count; Determination resets to 1."}]
                                 [])
                               [{:id :theme
                                 :label (if (= :ibad (:theme ui))
@@ -1115,6 +1236,8 @@
            :resource-bar (resource-bar party)
            :character-sheet (character-sheet dataset party)
            :skill-roller (skill-roller party ui)
+           :pending-test (pending-test dataset party ui)
+           :pool-ledger (pool-ledger party)
            :conflict (conflict-pane party ui)
            :character (character-pane dataset party ui)
            ;; observation law 1: pinned strip carries the same
@@ -1186,6 +1309,8 @@
                              :map/route-loop}}
            :resource-bar (resource-bar party)
             :skill-roller (skill-roller party ui)
+            :pending-test (pending-test dataset party ui)
+            :pool-ledger (pool-ledger party)
             :options (or (:character dataset) {})
             :active-name (let [ch (active-char party)]
                            (when ch
@@ -1229,4 +1354,6 @@
                          (= [4 5 6 7 8] (vec (sort ratings))))))
                  (vals (:characters party)))
          (every? character/advancement-invariants-hold?
-                 (vals (:characters party))))))
+                 (vals (:characters party)))
+         (character/ledger-invariants-hold? party)))
+)

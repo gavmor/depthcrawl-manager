@@ -457,6 +457,104 @@
            (char-cmd {:type :pool/buy-bonus-die
                       :payment :threat})))))
 
+
+(defn- draw-pending-test! [slice emit!]
+  (let [{:keys [btn]} (controls emit!)
+        pt (:pending-test slice)
+        ledger (:pool-ledger slice)
+        ui (:ui slice)]
+    (separator)
+    (text "Pending test")
+    (case (:state pt)
+      :none
+      (btn "Declare test (negotiate before rolling)"
+           (char-cmd {:type :test/declare
+                      :skill (:roll-skill ui) :drive (:roll-drive ui)
+                      :base-difficulty (:roll-difficulty ui)
+                      :comp-level (:roll-comp-level ui)
+                      :focus? (:roll-focus? ui)}))
+      :contradicted
+      (do (components/amber! (or (:roll-locked-reason pt)
+                                 "Roll locked: resolve the Drive contradiction first."))
+          (btn "Roll declared test" false (char-cmd {:type :test/resolve}))
+          (text "Drive statement contradicts: choose before rolling")
+          (apply components/row!
+                 (map (fn [[choice lbl]]
+                        (fn [] (btn lbl (char-cmd {:type :test/resolve-contradiction
+                                                   :choice choice}))))
+                      [[:refuse "Refuse"] [:comply "Comply (+1 Determination, complication)"]
+                       [:challenge "Challenge (+1 Determination, cross out)"]]))
+          (btn "Cancel test (refund prices)"
+               (char-cmd {:type :test/cancel})))
+      :declared
+      (do (text (str "Difficulty " (:effective-difficulty pt)
+                     "  target " (:target-number pt) "  " (:crit-line pt)))
+          (btn (if (:show-difficulty-breakdown? ui)
+                 "Hide difficulty breakdown" "Show difficulty breakdown")
+               (ui-set :show-difficulty-breakdown?
+                       (not (:show-difficulty-breakdown? ui))))
+          (when (:show-difficulty-breakdown? ui)
+            (doseq [line (get-in pt [:difficulty-breakdown :lines])]
+              (components/muted! (str "  " line))))
+          (when (get-in pt [:statement :text])
+            (text (str "Statement: " (get-in pt [:statement :text]))))
+          (apply components/row!
+                 (map (fn [[ruling lbl]]
+                        (fn [] (btn (labels/bracket
+                                     (= ruling (get-in pt [:statement :ruling])) lbl)
+                                    (char-cmd {:type :test/rule-statement
+                                               :ruling ruling}))))
+                      [[:applies "Applies"] [:neither "Neither"]
+                       [:contradicts "Contradicts"]]))
+          (doseq [item (:price-menu pt)]
+            (btn (str (:label item)
+                      (when (:price item)
+                        (str " (" (if (= :gain (get-in item [:price :direction])) "+" "-")
+                             (get-in item [:price :amount]) " "
+                             (name (get-in item [:price :pool])) ")"))
+                      (when (:disabled-reason item)
+                        (str " [" (:disabled-reason item) "]")))
+                 (:enabled? item)
+                 (char-cmd (:cmd item)))
+            (when (:teach-copy item)
+              (components/muted! (:teach-copy item))))
+          (components/row!
+           #(btn "Roll declared test" (char-cmd {:type :test/resolve}))
+           #(btn "Cancel test (refund prices)" (char-cmd {:type :test/cancel}))))
+      :resolved
+      (do (text (str "Resolved: " (if (get-in pt [:result :passed?]) "PASSED" "failed")
+                     " successes " (get-in pt [:result :successes])
+                     " difficulty " (get-in pt [:result :difficulty])
+                     " surplus " (get-in pt [:result :excess-successes])))
+          (doseq [item (:spend-menu pt)]
+            (btn (str (:label item) " (" (:amount item) " Momentum)")
+                 (:enabled? item) (char-cmd (:cmd item))))
+          (doseq [spend (:surplus-spends pt)]
+            (when (and (= :obtain-information (:on spend)) (not (:refunded? spend)))
+              (btn "Refund obtain information (GM cannot answer)"
+                   (char-cmd {:type :test/refund-obtain-info
+                              :ledger-seq (:seq spend)}))))
+          (btn "Clear resolved test" (char-cmd {:type :test/clear})))
+      nil)
+    (when ledger
+      (separator)
+      (text (str "Pool ledger (" (:entry-count ledger) " entries)"))
+      (doseq [pool (:pools ledger)]
+        (text (str (:label pool) " " (:current pool)
+                   (when (:cap pool) (str "/" (:cap pool)))
+                   "  opening " (:opening pool) " gained " (:gained pool)
+                   " spent " (:spent pool)
+                   (when (pos? (:overflowed pool))
+                     (str " overflowed " (:overflowed pool))))))
+      (doseq [e (take 3 (:recent ledger))]
+        (components/muted! (:movement-line e)))
+      (components/muted! "New Session: advancement only; Momentum/Threat/Determination carry over.")
+      (components/muted! "New Adventure: Threat = 2 x player count; Determination resets to 1.")
+      (btn "New Adventure (Threat reset, Determination refresh)"
+           (char-cmd {:type :pool/new-adventure
+                      :player-count (max 1 (count (filter #(= :determination (:pool %))
+                                                          (:pools ledger))))})))))
+
 (defn- draw-roller! [slice emit!]
   (let [{:keys [btn combo check tog]} (controls emit!)
         ch (:active slice) cdata (:options slice) ui (:ui slice)
@@ -464,6 +562,7 @@
     (separator)
     (text (labels/label :skill-roller))
     (draw-resource-bar! (:resource-bar slice) emit!)
+    (draw-pending-test! slice emit!)
     (components/row!
      #(combo "##roll-skill" (:roll-skill ui) (:skills cdata)
              200.0 (fn [v] (ui-set :roll-skill v)))
@@ -1154,9 +1253,8 @@
           (:tabs slice)
           [["Save" {:cmd :campaign/save}]
            ["End Scene (-1 Momentum, min 0)"
-            (char-cmd {:type :pool/adjust
-                       :pool :momentum :delta -1})]
-           ["New Session"
+            (char-cmd {:type :pool/end-scene})]
+           ["New Session (advancement only; pools carry)"
             (char-cmd {:type :advancement/new-session})]
            [(if (= :ibad (:theme slice)) "Parchment" "Ibad Night")
             (ui-set :theme

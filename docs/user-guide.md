@@ -321,8 +321,10 @@ to both).
 - **Succeed at a Cost**: a failed Difficulty 1–5 test becomes a
   bare pass — no Momentum generated, +1 complication on the lead.
 - Trait/asset modifiers (enable, reduce/increase difficulty) shift
-  effective Difficulty, clamped 0–5. An impossible action without
+  effective Difficulty, floored at 0 and never clamped above. An impossible action without
   an enabling modifier is blocked before dice or pools move.
+- **Pending test**: Declare a test to negotiate before rolling — statement ruling (Applies/Neither/Contradicts, with the contradiction gate resolved before any roll), difficulty contributions with provenance, price menu (bonus dice, GM Threat raise before dice are bought, Determination +2 automatic successes, Voice where the talent exists), allies, then Roll. Automatic successes count as lead successes for the ally gate. Cancelling refunds priced items by compensating ledger entries.
+- **Pool ledger**: every Momentum, Threat, and Determination movement is recorded with reason and label; the roller shows per-pool opening/gained/spent/overflowed and recent movements. End Scene decays Momentum by 1 (floor 0); New Adventure resets Threat to 2× player count and Determination to 1.
 - **Extended Tests** accumulate progress toward a requirement;
   complete at ≥ requirement.
 

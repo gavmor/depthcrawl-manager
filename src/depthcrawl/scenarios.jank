@@ -1302,15 +1302,16 @@
                       (and (= 2 (:successes r)) (:passed? r)
                            (= 1 (:complications r))
                            (nil? (:banked-items p)))))}
-   {:name "ap/ep5-determination-bennie-award-gap"
+   {:name "ap/ep5-determination-bennie-award"
     :context :character :init (fn [_] (ap-party))
-    :cmds []
-    ;; narrated (0:54:45): GM awards Determination as bennie for
-    ;; disguise detail, explicitly house rule. GAP: no award
-    ;; command/reason; gain-determination is internal only
-    :expect (fn [p] (and (= 1 (get-in p [:characters :cassandra
+    :cmds [{:type :pool/award :pool :determination :amount 1
+            :actor-id :cassandra :label "Bennie: disguise detail"}]
+    ;; narrated (0:54:45): GM awards Determination as bennie.
+    ;; Promoted: :pool/award ledgers the gain with reason :award
+    :expect (fn [p] (and (= 2 (get-in p [:characters :cassandra
                                          :determination]))
-                         (nil? (:pool-ledger p))))}
+                         (boolean (some #(= :award (:reason %))
+                                        (:pool-ledger p)))))}
    {:name "ap/ep5-statement-auto-one-difficulty-two"
     :context :character
     :init (fn [_] (assoc-in (ap-party) [:characters :cassandra
@@ -1553,7 +1554,7 @@
                       (and (not (:passed? r))
                            (= 1 (:successes r))
                            (= 0 (:complications r))
-                           (nil? (:automatic-successes r))
+                           (= 0 (:automatic-successes r))
                            (= 0 (get-in p [:characters :cassandra
                                            :determination])))))}
    {:name "ap/ep16-password-secret-languages-complication"
@@ -1618,8 +1619,10 @@
    {:name "ap/ep16-threat-problem-momentum-video-gap"
     :context :character
     :init (fn [_] (ap-party {:pools {:momentum 3 :threat 2}}))
-    :cmds [{:type :pool/adjust :pool :threat :delta -1}
-           {:type :pool/adjust :pool :momentum :delta -1}]
+    :cmds [{:type :pool/adjust :pool :threat :delta -1
+            :reason :narrative-purchase :label "Sardaukar broadcast"}
+           {:type :pool/adjust :pool :momentum :delta -1
+            :reason :narrative-purchase :label "Make it a video message"}]
     ;; narrated (1:41:20, 1:44:00): GM spends 1 Threat to
     ;; create a very big problem (Sardaukar broadcast);
     ;; player spends Momentum to make it a video message.
@@ -1627,7 +1630,8 @@
     ;; or ledger entry (gaps 9/17)
     :expect (fn [p] (and (= 2 (get-in p [:pools :momentum]))
                          (= 1 (get-in p [:pools :threat]))
-                         (nil? (:pool-ledger p))
+                         (boolean (some #(= :narrative-purchase (:reason %))
+                                        (:pool-ledger p)))
                          (nil? (:banked-items p))))}
    {:name "ap/ep16-parallel-code-rolls-complication"
     :context :character
@@ -1935,13 +1939,15 @@
    {:name "ap/its-ep9-threat-four-narrative-purchase-gap"
     :context :character
     :init (fn [_] (ap-party {:pools {:momentum 4 :threat 11}}))
-    :cmds [{:type :pool/adjust :pool :threat :delta -4}]
+    :cmds [{:type :pool/adjust :pool :threat :delta -4
+            :reason :narrative-purchase :label "Sky fills with ornithopters"}]
     ;; narrated (0:46:19): GM spends 4 Threat from giant pile
     ;; to fill sky with Atreides ornithopters. GAP: narrative
     ;; purchase unrecorded (gap 44 reconfirmed, priced)
     :expect (fn [p] (and (= 7 (get-in p [:pools :threat]))
                          (nil? (:banked-items p))
-                         (nil? (:pool-ledger p))))}
+                         (boolean (some #(= :narrative-purchase (:reason %))
+                                        (:pool-ledger p)))))}
    {:name "ap/its-ep9-determination-two-auto-successes-gap"
     :context :character
     :init (fn [_] (ap-party {:pools {:momentum 4 :threat 7}}))
@@ -1986,16 +1992,16 @@
                          (= 1 (:complications (:last-skill-test p)))
                          (nil? (:traits p))
                          (nil? (:banked-items p))))}
-   {:name "ap/its-ep9-scene-momentum-decay-gap"
+   {:name "ap/its-ep9-scene-momentum-decay"
     :context :character
     :init (fn [_] (ap-party {:pools {:momentum 2 :threat 8}}))
-    :cmds [{:type :pool/adjust :pool :momentum :delta -1}]
-    ;; narrated (1:26:29): new scene, GM takes 1 Momentum
-    ;; (2->1) against his 8 Threat. GAP: scene-boundary
-    ;; decay manual, no ledger/lifecycle (gap 17/53)
+    :cmds [{:type :pool/end-scene}]
+    ;; narrated (1:26:29): new scene, GM takes 1 Momentum (2->1).
+    ;; Promoted: :pool/end-scene ledgers :scene-decay
     :expect (fn [p] (and (= 1 (get-in p [:pools :momentum]))
                          (= 8 (get-in p [:pools :threat]))
-                         (nil? (:pool-ledger p))))}
+                         (boolean (some #(= :scene-decay (:reason %))
+                                        (:pool-ledger p)))))}
    {:name "ap/its-ep9-talent-minus-two-complication"
     :context :character
     :init (fn [_] (assoc (ap-party) :active-id :pyrrha))
@@ -2645,6 +2651,78 @@
                                        :patrol :zone]))
                          (nil? (get-in s [:conflict
                                           :complications]))))}
+
+   {:name "ap/pending-declare-price-resolve-ledger"
+    :context :character
+    :provenance {:dice :reconstructed :prices :stated}
+    :init (fn [_] (ap-party {:pools {:momentum 3 :threat 2}}))
+    :cmds [{:type :test/declare :skill :communicate :drive :duty
+            :base-difficulty 2}
+           {:type :test/add-difficulty :delta 1 :kind :threat-spend
+            :label "GM spends Threat"}
+           {:type :test/buy-die :payment :momentum}
+           {:type :test/resolve :dice [2 3 4]}]
+    :expect (fn [p] (and (= :resolved (first (:pending-test p)))
+                         (= 3 (get-in p [:last-skill-test :difficulty]))
+                         (projections/invariants-hold? p)
+                         (boolean (some #(= :difficulty-raise (:reason %))
+                                        (:pool-ledger p)))
+                         (boolean (some #(= :bonus-die (:reason %))
+                                        (:pool-ledger p)))))}
+   {:name "ap/pending-contradicted-gate-comply"
+    :context :character
+    :provenance {:choice :stated}
+    :init (fn [_] (ap-party {:pools {:momentum 0 :threat 0}}))
+    :cmds [{:type :test/declare :skill :communicate :drive :duty
+            :base-difficulty 1}
+           {:type :test/rule-statement :ruling :contradicts}
+           {:cmd {:type :test/resolve :dice [2 3]} :expect-invalid? true}
+           {:type :test/resolve-contradiction :choice :comply}
+           {:type :test/resolve :dice [2 3]}]
+    :expect (fn [p] (and (= :resolved (first (:pending-test p)))
+                         (= 2 (get-in p [:characters :cassandra :determination]))
+                         (projections/invariants-hold? p)))}
+   {:name "ap/pending-automatic-successes-open-ally-gate"
+    :context :character
+    :provenance {:prices :stated :dice :reconstructed}
+    :init (fn [_] (ap-party {:pools {:momentum 0 :threat 0}}))
+    :cmds [{:type :test/declare :skill :communicate :drive :duty
+            :base-difficulty 2}
+           {:type :test/rule-statement :ruling :applies}
+           {:type :test/add-automatic-successes :successes 2
+            :kind :determination :label "Determination"}
+           {:type :test/add-ally :ally-id :pyrrha}
+           {:type :test/resolve :dice [19 20] :ally-dice {:pyrrha 2}}]
+    :expect (fn [p] (and (:passed? (:last-skill-test p))
+                         (pos? (:ally-successes (:last-skill-test p)))
+                         (= 0 (get-in p [:characters :cassandra :determination]))))}
+   {:name "ap/pool-lifecycle-end-scene-new-adventure"
+    :context :character
+    :init (fn [_] (ap-party {:pools {:momentum 3 :threat 9}}))
+    :cmds [{:type :pool/end-scene}
+           {:type :pool/new-adventure :player-count 3}]
+    :expect (fn [p] (and (= 2 (get-in p [:pools :momentum]))
+                         (= 6 (get-in p [:pools :threat]))
+                         (= 1 (get-in p [:characters :cassandra :determination]))
+                         (projections/invariants-hold? p)))}
+   {:name "ap/pending-surplus-spend-and-obtain-refund"
+    :context :character
+    :init (fn [_] (ap-party {:pools {:momentum 2 :threat 0}}))
+    :cmds [{:type :test/declare :skill :communicate :drive :duty
+            :base-difficulty 1}
+           {:type :test/resolve :dice [2 3]}
+           {:type :test/spend-surplus :on :obtain-information
+            :amount 1 :label "Where is the harbourmaster?"}]
+    :expect (fn [p] (and (= 1 (count (get-in p [:pending-test 1 :surplus-spends])))
+                         (projections/invariants-hold? p)))}
+   {:name "ap/pending-difficulty-above-five-unclamped"
+    :context :character
+    :init (fn [_] (ap-party {:pools {:momentum 0 :threat 0}}))
+    :cmds [{:type :test/declare :skill :battle :drive :duty
+            :base-difficulty 7}
+           {:type :test/resolve :dice [2 3 4]}]
+    :expect (fn [p] (and (= 7 (:difficulty (:last-skill-test p)))
+                         (not (:passed? (:last-skill-test p)))))}
 
 ])
 

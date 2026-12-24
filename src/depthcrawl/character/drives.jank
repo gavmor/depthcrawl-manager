@@ -102,7 +102,15 @@
                      (:excess-successes last-test))
             momentum (v/clamp (+ (get-in party [:pools :momentum] 0)
                                  delta)
-                              0 pools/momentum-cap)]
+                              0 pools/momentum-cap)
+            ledgered (pools/ledger-apply
+                      party {:pool :momentum
+                             :delta (- momentum
+                                       (get-in party [:pools :momentum] 0))
+                             :reason :reroll :label "Re-roll surplus adjustment"
+                             :source {:kind :determination :char-id (:id ch)}
+                             :actor-id (:id ch) :clamp? true})
+            party (if (= :valid (first ledgered)) (second ledgered) party)]
         [:valid (-> party
                     (assoc :rng rng
                            :last-skill-test
@@ -113,7 +121,7 @@
                                   :momentum-generated
                                   (- momentum
                                      (:momentum-before last-test))))
-                    (assoc-in [:pools :momentum] momentum))]))))
+                    )]))))
 
 (defn spend-determination
   "Spend 1 Determination on an aligned drive statement (ADR-003).
@@ -182,9 +190,12 @@
         (v/result-bind
          applied
          (fn [party]
-           [:valid (update-in party [:characters char-id :determination]
-                              (fn [d] (v/clamp (dec (or d 0))
-                                               0 creation/determination-cap)))]))))))
+           (pools/ledger-apply party {:pool :determination :delta -1
+                                      :actor-id char-id
+                                      :reason :determination-spend
+                                      :label (str "Determination: " (name effect))
+                                      :source {:kind :determination
+                                               :effect effect}})))))))
 
 ;; ---------- contradiction + recovery (ADR-003) ----------
 
@@ -221,27 +232,37 @@
                               :contradicted-drive drive
                               :challenge-override-drive nil))]
         :comply
-        [:valid (-> party
-                    (assoc-in [:characters char-id]
-                              (-> ch (creation/gain-determination 1)
-                                  (update :active-complications
-                                          (fn [n] (inc (or n 0))))))
-                    (assoc :skill-test-setup
-                           (assoc setup :drive drive
-                                  :must-change-drive? false
-                                  :contradicted-drive nil
-                                  :challenge-override-drive nil)))]
+        (v/result-bind
+         (pools/ledger-apply party {:pool :determination :delta 1
+                                    :actor-id char-id
+                                    :reason :determination-gain
+                                    :label "Complied with contradicted Drive"
+                                    :source {:kind :contradiction} :clamp? true})
+         (fn [p]
+           [:valid (-> p
+                       (update-in [:characters char-id :active-complications]
+                                  (fn [n] (inc (or n 0))))
+                       (assoc :skill-test-setup
+                              (assoc setup :drive drive
+                                     :must-change-drive? false
+                                     :contradicted-drive nil
+                                     :challenge-override-drive nil)))]))
         :challenge
-        [:valid (-> party
-                    (assoc-in [:characters char-id]
-                              (-> ch (creation/gain-determination 1)
-                                  (assoc-in [:drives drive :status]
-                                            :crossed-out)))
-                    (assoc :skill-test-setup
-                           (assoc setup :drive drive
-                                  :must-change-drive? false
-                                  :contradicted-drive nil
-                                  :challenge-override-drive drive)))]
+        (v/result-bind
+         (pools/ledger-apply party {:pool :determination :delta 1
+                                    :actor-id char-id
+                                    :reason :determination-gain
+                                    :label "Challenged Drive statement"
+                                    :source {:kind :contradiction} :clamp? true})
+         (fn [p]
+           [:valid (-> p
+                       (assoc-in [:characters char-id :drives drive :status]
+                                 :crossed-out)
+                       (assoc :skill-test-setup
+                              (assoc setup :drive drive
+                                     :must-change-drive? false
+                                     :contradicted-drive nil
+                                     :challenge-override-drive drive)))]))
         (invalid :contradiction/unknown-choice
                  "Choice must be :refuse, :comply, or :challenge.")))))
 

@@ -24,6 +24,22 @@
             [depthcrawl.conflict :as conflict]
             [depthcrawl.kernel :as kernel]))
 
+;; Composition root for pending-test continuations (RFC section 7.2):
+;; character owns the identity :skill-test continuation, conflict
+;; exports its three, core assembles the table and bakes it into
+;; the character step by partial application. Dependency graph
+;; stays one-way: core -> {conflict, character},
+;; conflict -> character.
+(def campaign-continuations
+  (merge character/default-continuations
+         {:conflict-attack conflict/continue-attack
+          :conflict-move conflict/continue-move
+          :conflict-target-asset conflict/continue-target-asset}))
+
+(def ^:private character-step*
+  (partial character/step-with-deps
+           {:continuations campaign-continuations}))
+
 (defn step
   "Session router: (step dataset session cmd) ->
    [:valid next-session] | [:invalid error]."
@@ -205,8 +221,10 @@
   "Fold one command into a campaign:
    :campaign/load {:payload save | :state/snapshot-self}
    :campaign/start {:world :seeking-preset} (launchpad -> hub)
-   party/char/pool/advancement -> character, conflict/* ->
-   conflict, everything else -> session router. Returns
+   party/char/pool/advancement/test -> character (with the
+   campaign continuations baked in, so :test/resolve completes
+   declared conflict actions), conflict/* -> conflict,
+   everything else -> session router. Returns
    [:valid campaign] | [:invalid error]."
   [dataset campaign cmd]
   (cond
@@ -243,9 +261,9 @@
       [:valid (assoc campaign :campaign/active? true
                      :session s2)])
 
-    (contains? #{"party" "char" "pool" "advancement"}
+    (contains? #{"party" "char" "pool" "advancement" "test"}
                (namespace (:type cmd)))
-    (let [r (character/step dataset (:party campaign) cmd)]
+    (let [r (character-step* dataset (:party campaign) cmd)]
       (if (= :valid (first r))
         [:valid (assoc campaign :party (second r))]
         r))

@@ -1,0 +1,701 @@
+(ns depthcrawl.character.test
+  "Pending-test roller (RFC): tagged union nil|[:declared t]|[:contradicted t]|[:resolved t],
+   priced descriptors shared by projection+validator, ledgered prices."
+  (:require [depthcrawl.kernel :as v]
+            [depthcrawl.character.creation :as creation]
+            [depthcrawl.character.resolution :as resolution]
+            [depthcrawl.character.pools :as pools]))
+
+(defn invalid [code msg] [:invalid {:code code :msg msg}])
+(defn tag [party] (let [pt (:pending-test party)]
+                    (when (vector? pt) (first pt))))
+(defn test-data [party] (second (:pending-test party)))
+(defn- put [party tg t] (assoc party :pending-test [tg t]))
+(defn effective [t]
+  (max 0 (+ (get-in t [:difficulty :base] 1)
+            (reduce + 0 (map :delta (get-in t [:difficulty :contributions]))))))
+(defn provenance [t]
+  (let [raw (+ (get-in t [:difficulty :base] 1)
+               (reduce + 0 (map :delta (get-in t [:difficulty :contributions]))))]
+    {:base (get-in t [:difficulty :base] 1)
+     :contributions (vec (get-in t [:difficulty :contributions]))
+     :raw raw :effective (max 0 raw) :clamped? (neg? raw)}))
+
+;; ---------- priced-op helpers ----------
+(defn apply-priced-op [party movement attach-fn]
+  (if (nil? movement)
+    (attach-fn party nil)
+    (v/result-bind (pools/ledger-apply party movement)
+                   (fn [p] (attach-fn p (:seq (peek (:pool-ledger p))))))))
+
+(defn refund-priced-op [party ledger-seq reason label source detach-fn]
+  (if (nil? ledger-seq)
+    (detach-fn party)
+    (let [orig (first (filter #(= ledger-seq (:seq %)) (:pool-ledger party)))]
+      (if (nil? orig)
+        (detach-fn party)
+        (v/result-bind
+         (pools/ledger-apply party {:pool (:pool orig)
+                                    :delta (- (:applied orig))
+                                    :reason (or reason (:reason orig))
+                                    :label label :source source
+                                    :actor-id (:actor-id orig)
+                                    :refund-of ledger-seq :clamp? true})
+         detach-fn)))))
+
+(defn collect-ledger-seqs [t]
+  (vec (concat (keep :ledger-seq (get-in t [:difficulty :contributions]))
+               (keep :ledger-seq (:automatic-successes t))
+               (get-in t [:dice :bonus-ledger-seqs]))))
+
+(defn refund-all [party t label]
+  (reduce (fn [acc seq-id]
+            (v/result-bind acc
+                           (fn [p] (refund-priced-op
+                                    p seq-id nil label
+                                    {:kind :pending-test :test-id (:id t)}
+                                    (fn [p2] [:valid p2])))))
+          [:valid party]
+          (reverse (collect-ledger-seqs t))))
+
+;; ---------- descriptors ----------
+(defn- actor [party t] (get (:characters party) (:actor-id t)))
+(defn- auto-total [t] (reduce + 0 (map :successes (:automatic-successes t))))
+
+(def declared-price-menu
+  [{:id :buy-die-momentum :label "Buy Bonus Die (Momentum)"
+    :teach-key :teach/bonus-die
+    :teach-copy "Bonus dice cost 1, then 2, then 3 Momentum (max 3)."
+    :relevant? (fn [_ _ _] true)
+    :price-fn (fn [_ t] (let [b (get-in t [:dice :bonus-bought] 0)]
+                          (when (< b 3) {:pool :momentum :direction :spend
+                                         :amount (nth pools/bonus-die-costs b)})))
+    :guard-fn (fn [_ party t]
+                (let [b (get-in t [:dice :bonus-bought] 0)]
+                  (cond (>= b 3) {:code :bonus-cap :msg "Max 3 bonus dice already bought."}
+                        (< (get-in party [:pools :momentum] 0)
+                           (nth pools/bonus-die-costs b))
+                        {:code :bonus-momentum :msg "Insufficient Momentum."}
+                        :else nil)))
+    :to-cmd (fn [_ _] {:type :test/buy-die :payment :momentum})}
+   {:id :buy-die-threat :label "Buy Bonus Die (+Threat)"
+    :teach-key :teach/bonus-die-threat
+    :teach-copy "Pay the escalating 1/2/3 die cost by adding Threat."
+    :relevant? (fn [_ _ _] true)
+    :price-fn (fn [_ t] (let [b (get-in t [:dice :bonus-bought] 0)]
+                          (when (< b 3) {:pool :threat :direction :gain
+                                         :amount (nth pools/bonus-die-costs b)})))
+    :guard-fn (fn [_ _ t] (when (>= (get-in t [:dice :bonus-bought] 0) 3)
+                            {:code :bonus-cap :msg "Max 3 bonus dice already bought."}))
+    :to-cmd (fn [_ _] {:type :test/buy-die :payment :threat})}
+   {:id :raise-difficulty-threat :label "Raise Difficulty (+1)"
+    :teach-key :teach/difficulty-raise
+    :teach-copy "GM spends 1 Threat to raise Difficulty by +1, before dice are bought."
+    :relevant? (fn [_ _ _] true)
+    :price-fn (fn [_ _] {:pool :threat :direction :spend :amount 1})
+    :guard-fn (fn [_ party t]
+                (cond (pos? (get-in t [:dice :bonus-bought] 0))
+                      {:code :test/difficulty-after-dice
+                       :msg "GM Difficulty raises happen before bonus dice are bought."}
+                      (< (get-in party [:pools :threat] 0) 1)
+                      {:code :pool/insufficient :msg "Need 1 Threat."}
+                      :else nil))
+    :to-cmd (fn [_ _] {:type :test/add-difficulty :delta 1 :kind :threat-spend
+                       :label "GM spends Threat"})}
+   {:id :auto-determination :label "Automatic Successes +2 (Determination)"
+    :teach-key :teach/auto-determination
+    :teach-copy "Spend 1 Determination when your Drive Statement applies: +2 successes."
+    :relevant? (fn [_ _ _] true)
+    :price-fn (fn [_ _] {:pool :determination :direction :spend :amount 1})
+    :guard-fn (fn [_ party t]
+                (let [a (actor party t)]
+                  (cond (not= :applies (get-in t [:statement :ruling]))
+                        {:code :test/statement-not-applies
+                         :msg "Statement must be ruled Applies first."}
+                        (= :crossed-out (creation/drive-status a (:drive t)))
+                        {:code :drive/locked :msg "Drive is crossed out."}
+                        (creation/blank? (get-in a [:drives (:drive t) :statement]))
+                        {:code :determination/unaligned :msg "No drive statement."}
+                        (< (or (:determination a) 0) 1)
+                        {:code :determination/insufficient :msg "No Determination remaining."}
+                        (> (+ (auto-total t) 2) 5)
+                        {:code :test/auto-cap :msg "Automatic successes capped at 5."}
+                        :else nil)))
+    :to-cmd (fn [_ _] {:type :test/add-automatic-successes :successes 2
+                       :kind :determination :label "Determination"})}
+   {:id :auto-voice :label "Voice (automatic Communicate successes)"
+    :teach-key :teach/auto-voice
+    :teach-copy "Add 1-3 Threat for that many automatic Communicate successes."
+    :relevant? (fn [_ party t]
+                 (boolean (some #(= :voice (:id %)) (:talents (actor party t)))))
+    :price-fn (fn [_ _] {:pool :threat :direction :gain :amount 1})
+    :guard-fn (fn [_ _ t]
+                (cond (not= :communicate (:skill t))
+                      {:code :test/skill-mismatch :msg "Voice applies to Communicate tests."}
+                      (>= (auto-total t) 5)
+                      {:code :test/auto-cap :msg "Automatic successes capped at 5."}
+                      :else nil))
+    :to-cmd (fn [_ _] {:type :test/add-automatic-successes :successes 1
+                       :kind :voice :label "Voice"})}])
+
+(defn descriptor [id] (first (filter #(= id (:id %)) declared-price-menu)))
+
+(def core-spend-menu
+  [{:id :obtain-information :label "Obtain Information" :amount 1
+    :reason :obtain-information :teach-copy "1 Momentum per question; refunded if GM cannot answer."}
+   {:id :create-trait :label "Create a Trait" :amount 2
+    :reason :create-trait :teach-copy "2 Momentum."}
+   {:id :create-asset :label "Create an Asset" :amount 2
+    :reason :create-asset :teach-copy "2 Momentum, +2 more to make permanent."}])
+
+(defn spend-menu [dataset]
+  (concat core-spend-menu
+          (map (fn [d] (assoc d :reason :narrative-purchase :dataset? true))
+               (:spend-menu dataset))))
+
+;; ---------- handlers ----------
+(defn- statement-snapshot [party actor-id drive]
+  {:text (get-in party [:characters actor-id :drives drive :statement])
+   :ruling nil})
+
+(defn handle-declare [_dataset party cmd]
+  (let [actor-id (or (:actor-id cmd) (:active-id party))
+        ch (get (:characters party) actor-id)
+        skill (or (:skill cmd) :communicate)
+        drive (or (:drive cmd) :duty)]
+    (cond
+      (nil? ch) (invalid :party/no-active-character "No such actor.")
+      (not (and (integer? (get (:skills ch) skill))
+                (integer? (get-in ch [:drives drive :rating]))))
+      (invalid :skill-test-invalid "Need rated skill and drive.")
+      :else
+      (let [id (keyword (str "test-" (or (:next-test-id party) 1)))
+            t {:id id :actor-id actor-id :skill skill :drive drive
+               :statement (statement-snapshot party actor-id drive)
+               :focus? (boolean (:focus? cmd)) :focus-label (:focus-label cmd)
+               :comp-level (or (:comp-level cmd) 1)
+               :difficulty {:base (max 0 (or (:base-difficulty cmd)
+                                             (:difficulty cmd) 1))
+                            :contributions (vec (:contributions cmd))
+                            :feasibility {:impossible? (boolean (:impossible? cmd))
+                                          :enablers (vec (:enablers cmd))}}
+               :dice {:bonus-bought 0 :bonus-ledger-seqs [] :auto-ones 0
+                      :allies []}
+               :automatic-successes []
+               :intent (or (:intent cmd) {:label "Skill test" :kind :skill-test})
+               :declared-at {:scene (:scene party) :session (:session party)}}]
+        [:valid (-> party (pools/ensure-ledger) (put :declared t)
+                    (update :next-test-id (fn [n] (inc (or n 1)))))]))))
+
+(defn handle-amend [_dataset party t cmd]
+  (let [drive (or (:drive cmd) (:drive t))
+        ch (actor party t)
+        skill (or (:skill cmd) (:skill t))]
+    (if (not (and (integer? (get (:skills ch) skill))
+                  (integer? (get-in ch [:drives drive :rating]))))
+      (invalid :skill-test-invalid "Need rated skill and drive.")
+      [:valid (put party :declared
+                   (cond-> t
+                     true (assoc :skill skill :drive drive)
+                     (contains? cmd :base-difficulty)
+                     (assoc-in [:difficulty :base] (max 0 (:base-difficulty cmd)))
+                     (contains? cmd :focus?) (assoc :focus? (boolean (:focus? cmd)))
+                     (contains? cmd :focus-label) (assoc :focus-label (:focus-label cmd))
+                     (contains? cmd :comp-level) (assoc :comp-level (:comp-level cmd))
+                     (contains? cmd :intent) (assoc :intent (:intent cmd))
+                     (not= drive (:drive t))
+                     (assoc :statement (statement-snapshot party (:actor-id t) drive))))])))
+
+(defn handle-rule-statement [_dataset party t cmd]
+  (if (contains? #{:applies :contradicts :neither} (:ruling cmd))
+    (let [t2 (assoc-in t [:statement :ruling] (:ruling cmd))]
+      [:valid (put party (if (= :contradicts (:ruling cmd))
+                           :contradicted :declared) t2)])
+    (invalid :test/invalid-ruling "Ruling must be applies, contradicts, or neither.")))
+
+(defn handle-resolve-contradiction [_dataset party t cmd]
+  (let [actor-id (:actor-id t) ch (actor party t)]
+    (cond
+      (nil? ch) (invalid :party/no-active-character "No actor.")
+      (= :crossed-out (creation/drive-status ch (:drive t)))
+      (invalid :drive/locked "Drive already crossed out.")
+      (creation/blank? (get-in ch [:drives (:drive t) :statement]))
+      (invalid :determination/unaligned "Only a drive with a statement can be contradicted.")
+      :else
+      (case (:choice cmd)
+        :refuse
+        (v/result-bind (refund-all party t "Contradiction refused")
+                       (fn [p]
+                         [:valid (assoc (put p :resolved
+                                             (assoc t :contradiction-choice :refuse
+                                                    :result {:valid? true :passed? false
+                                                             :surplus 0 :excess-successes 0
+                                                             :dice [] :complications 0
+                                                             :successes 0
+                                                             :difficulty (effective t)}
+                                                    :surplus-spends []))
+                                        :last-skill-test
+                                        {:valid? true :passed? false :surplus 0
+                                         :excess-successes 0 :dice []
+                                         :complications 0 :successes 0
+                                         :difficulty (effective t)
+                                         :char-id actor-id})]))
+        :comply
+        (v/result-bind
+         (pools/ledger-apply party {:pool :determination :delta 1
+                                    :actor-id actor-id
+                                    :reason :determination-gain
+                                    :label "Complied with contradicted Drive"
+                                    :source {:kind :pending-test :test-id (:id t)}
+                                    :clamp? true})
+         (fn [p]
+           [:valid (put (update-in p [:characters actor-id :active-complications]
+                                   (fn [n] (inc (or n 0))))
+                        :declared
+                        (assoc t :contradiction-choice :comply
+                               :forced-complication? true))]))
+        :challenge
+        (v/result-bind
+         (pools/ledger-apply party {:pool :determination :delta 1
+                                    :actor-id actor-id
+                                    :reason :determination-gain
+                                    :label "Challenged Drive statement"
+                                    :source {:kind :pending-test :test-id (:id t)}
+                                    :clamp? true})
+         (fn [p]
+           [:valid (put (assoc-in p [:characters actor-id :drives (:drive t) :status]
+                                  :crossed-out)
+                        :declared
+                        (assoc t :contradiction-choice :challenge
+                               :allow-crossed-drive? true))]))
+        (invalid :contradiction/unknown-choice
+                 "Choice must be :refuse, :comply, or :challenge.")))))
+
+(defn handle-add-difficulty [dataset party t cmd]
+  (let [cid (keyword (str "dc-" (inc (count (get-in t [:difficulty :contributions])))))
+        priced? (= :threat-spend (:kind cmd))
+        desc (when priced? (descriptor :raise-difficulty-threat))
+        block (when desc ((:guard-fn desc) dataset party t))]
+    (cond
+      block [:invalid block]
+      (and (:price cmd) (not priced?))
+      (invalid :test/unknown-price "Priced contributions must match a descriptor.")
+      (not (integer? (:delta cmd)))
+      (invalid :test/bad-delta "Contribution delta must be an integer.")
+      :else
+      (apply-priced-op
+       party
+       (when priced?
+         {:pool :threat :delta -1 :reason :difficulty-raise
+          :label (or (:label cmd) "GM spends Threat")
+          :source {:kind :pending-test :test-id (:id t) :contribution-id cid}})
+       (fn [p seq-n]
+         (let [entry (cond-> {:id cid :delta (:delta cmd)
+                              :kind (or (:kind cmd) :gm-ruling)
+                              :label (or (:label cmd) "Difficulty contribution")
+                              :source (or (:source cmd) {:kind :gm})}
+                       priced? (assoc :price {:pool :threat :amount 1})
+                       seq-n (assoc :ledger-seq seq-n))]
+           [:valid (put p :declared
+                        (update-in t [:difficulty :contributions]
+                                   (fn [cs] (conj (vec cs) entry))))]))))))
+
+(defn handle-remove-difficulty [_dataset party t cmd]
+  (let [entry (first (filter #(= (:contribution-id cmd) (:id %))
+                             (get-in t [:difficulty :contributions])))]
+    (if (nil? entry)
+      (invalid :test/no-contribution "No such difficulty contribution.")
+      (refund-priced-op party (:ledger-seq entry) nil
+                        "Difficulty contribution withdrawn"
+                        {:kind :pending-test :test-id (:id t)}
+                        (fn [p]
+                          [:valid (put p :declared
+                                       (update-in t [:difficulty :contributions]
+                                                  (fn [cs] (vec (remove #(= (:id entry) (:id %)) cs)))))])))))
+
+(defn handle-set-feasibility [_dataset party t cmd]
+  [:valid (put party :declared
+               (assoc-in t [:difficulty :feasibility]
+                         {:impossible? (boolean (:impossible? cmd))
+                          :enablers (vec (:enablers cmd))}))])
+
+(defn handle-buy-die [dataset party t cmd]
+  (let [desc (descriptor (if (= :threat (:payment cmd))
+                           :buy-die-threat :buy-die-momentum))
+        block (if (contains? #{:momentum :threat} (:payment cmd))
+                ((:guard-fn desc) dataset party t)
+                {:code :bonus-payment :msg "Pay Momentum or add Threat."})]
+    (if block
+      [:invalid block]
+      (let [price ((:price-fn desc) party t)]
+        (apply-priced-op
+         party {:pool (:pool price)
+                :delta (if (= :spend (:direction price))
+                         (- (:amount price)) (:amount price))
+                :reason :bonus-die :label "Buy bonus die"
+                :source {:kind :pending-test :test-id (:id t)}
+                :actor-id (:actor-id t)}
+         (fn [p seq-n]
+           [:valid (put p :declared
+                        (-> t
+                            (update-in [:dice :bonus-bought] inc)
+                            (update-in [:dice :bonus-ledger-seqs]
+                                       (fn [s] (conj (vec s) seq-n)))))]))))))
+
+(defn handle-add-ally [_dataset party t cmd]
+  (let [ally (cond
+               (:target cmd) (select-keys cmd [:id :ally-id :target
+                                               :skill-rating :focus? :die])
+               (:ally-id cmd) (creation/ally-opts party (:ally-id cmd)
+                                                  (or (:skill cmd) (:skill t))
+                                                  (or (:drive cmd) (:drive t))
+                                                  (:focus? cmd))
+               :else nil)
+        ally (when ally (assoc ally :id (or (:id ally) (:ally-id ally)
+                                            (:ally-id cmd))))]
+    (if (and ally (:id ally) (integer? (:target ally)))
+      [:valid (put party :declared
+                   (update-in t [:dice :allies]
+                              (fn [as] (conj (vec (remove #(= (:id ally) (:id %)) as))
+                                             ally))))]
+      (invalid :test/bad-ally "Ally needs a rated target."))))
+
+(defn handle-remove-ally [_dataset party t cmd]
+  [:valid (put party :declared
+               (update-in t [:dice :allies]
+                          (fn [as] (vec (remove #(= (:ally-id cmd) (:id %)) as)))))])
+
+(defn handle-add-auto [dataset party t cmd]
+  (let [kind (:kind cmd) successes (:successes cmd)]
+    (cond
+      (not (and (integer? successes) (pos? successes)))
+      (invalid :test/bad-auto "Automatic successes must be a positive integer.")
+      (> (+ (auto-total t) successes) 5)
+      (invalid :test/auto-cap "Automatic successes capped at 5.")
+      (and (= kind :determination) (not= successes 2))
+      (invalid :test/bad-auto "Determination grants +2 automatic successes.")
+      (and (= kind :voice) (not (<= 1 successes 3)))
+      (invalid :test/bad-auto "Voice grants 1-3 automatic successes.")
+      (and (:price cmd) (not (contains? #{:determination :voice} kind)))
+      (invalid :test/unknown-price "Priced automatic successes must match a descriptor.")
+      :else
+      (let [desc (case kind :determination (descriptor :auto-determination)
+                       :voice (descriptor :auto-voice) nil)
+            block (when desc ((:guard-fn desc) dataset party t))]
+        (if block
+          [:invalid block]
+          (let [movement (case kind
+                           :determination
+                           {:pool :determination :delta -1
+                            :actor-id (:actor-id t)
+                            :reason :automatic-successes :label "Determination"
+                            :source {:kind :pending-test :test-id (:id t)}}
+                           :voice
+                           {:pool :threat :delta successes
+                            :reason :automatic-successes :label "Voice"
+                            :source {:kind :pending-test :test-id (:id t)}
+                            :actor-id (:actor-id t)}
+                           nil)
+                aid (keyword (str "as-" (inc (count (:automatic-successes t)))))]
+            (apply-priced-op
+             party movement
+             (fn [p seq-n]
+               (let [entry (cond-> {:id aid :successes successes :kind kind
+                                    :label (or (:label cmd) (name kind))
+                                    :timing :pre-roll
+                                    :source (or (:source cmd)
+                                                {:kind kind :char-id (:actor-id t)})}
+                             movement (assoc :price {:pool (:pool movement)
+                                                     :amount (if (neg? (:delta movement))
+                                                               (- (:delta movement))
+                                                               (:delta movement))})
+                             seq-n (assoc :ledger-seq seq-n))]
+                 [:valid (put p :declared
+                              (update t :automatic-successes
+                                      (fn [es] (conj (vec es) entry))))])))))))))
+
+(defn handle-remove-auto [_dataset party t cmd]
+  (let [entry (first (filter #(= (:entry-id cmd) (:id %))
+                             (:automatic-successes t)))]
+    (if (nil? entry)
+      (invalid :test/no-auto-entry "No such automatic-success entry.")
+      (refund-priced-op party (:ledger-seq entry) nil
+                        "Automatic successes withdrawn"
+                        {:kind :pending-test :test-id (:id t)}
+                        (fn [p]
+                          [:valid (put p :declared
+                                       (update t :automatic-successes
+                                               (fn [es] (vec (remove #(= (:id entry) (:id %)) es)))))])))))
+
+(defn handle-resolve [deps dataset party t cmd]
+  (let [intent-kind (get-in t [:intent :kind] :skill-test)
+        cont (get (:continuations deps) intent-kind)
+        ch (actor party t)
+        feas (get-in t [:difficulty :feasibility])]
+    (cond
+      (nil? cont) (invalid :test/unknown-intent
+                           (str "No continuation for intent " intent-kind))
+      (nil? ch) (invalid :party/no-active-character "No actor.")
+      (and (:impossible? feas) (empty? (:enablers feas)))
+      (invalid :test/impossible
+               "Action is impossible without an enabling Trait or Asset.")
+      (and (= :crossed-out (creation/drive-status ch (:drive t)))
+           (not (:allow-crossed-drive? t)))
+      (invalid :drive/locked "Drive is crossed out and locked until recovered.")
+      :else
+      (let [bonus (get-in t [:dice :bonus-bought] 0)
+            auto-ones (get-in t [:dice :auto-ones] 0)
+            allies0 (vec (get-in t [:dice :allies]))
+            explicit (:dice cmd)
+            pool-size (v/clamp (+ 2 bonus) 2 5)
+            ;; explicit dice = drawn dice (auto-ones prepended by resolution);
+            ;; RNG path draws pool-auto-ones lead dice then ally dice.
+            [drawn ally-dice rng]
+            (if explicit
+              [(vec explicit)
+               (mapv (fn [a] (or (get (:ally-dice cmd) (:id a)) (:die a))) allies0)
+               (:rng party)]
+              (let [need (max 0 (- pool-size auto-ones))
+                    [lead seed1] ((v/draw-n-d20 need) (:rng party))
+                    [ad seed2] ((v/draw-n-d20 (count allies0)) seed1)]
+                [lead ad seed2]))
+            allies (mapv (fn [a d] (assoc a :die d)) allies0 ally-dice)
+            prov (provenance t)
+            result (resolution/resolve-skill-test
+                    dataset ch
+                    {:skill (:skill t) :drive (:drive t)
+                     :difficulty (:effective prov) :modifiers []
+                     :focus? (:focus? t) :focus-label (:focus-label t)
+                     :comp-level (:comp-level t)
+                     :dice drawn :auto-ones auto-ones
+                     :automatic-successes (auto-total t)
+                     :automatic-success-entries (:automatic-successes t)
+                     :allies allies
+                     :momentum (get-in party [:pools :momentum] 0)
+                     :allow-crossed-drive? true})]
+        (if (not (:valid? result))
+          [:invalid (or (:errors result) {:code :skill-test-invalid})]
+          (let [result (assoc result
+                              :difficulty-provenance prov
+                              :intent (:intent t)
+                              :test-id (:id t)
+                              :surplus (:excess-successes result)
+                              :modifiers (vec (:modifiers t)))
+                party1 (assoc party :rng rng)]
+            (v/result-bind
+             (pools/bank-surplus party1 (:excess-successes result)
+                                 {:kind :pending-test :test-id (:id t)}
+                                 (:actor-id t)
+                                 (get-in t [:intent :label]))
+             (fn [p]
+               (let [resolved-t (assoc t :result result :surplus-spends [])
+                     p2 (assoc (put p :resolved resolved-t)
+                               :last-skill-test result)]
+                 (cont dataset p2 resolved-t))))))))))
+
+(defn handle-cancel [_dataset party t cmd]
+  (if (= false (:refund? cmd))
+    [:valid (assoc party :pending-test nil)]
+    (v/result-bind (refund-all party t (or (:reason cmd) "Test cancelled"))
+                   (fn [p] [:valid (assoc p :pending-test nil)]))))
+
+(defn handle-succeed-at-cost [_dataset party t _cmd]
+  (let [r (pools/succeed-at-cost party)]
+    (if (= :valid (first r))
+      (let [p (second r)]
+        [:valid (put p :resolved (assoc t :result (:last-skill-test p)))])
+      r)))
+
+(defn handle-spend-surplus [dataset party t cmd]
+  (let [item (first (filter #(= (:on cmd) (:id %)) (spend-menu dataset)))
+        amount (or (:amount cmd) (:amount item))]
+    (cond
+      (nil? item) (invalid :test/unknown-spend "Unknown surplus spend.")
+      (not (and (integer? amount) (pos? amount)))
+      (invalid :test/bad-amount "Spend amount must be a positive integer.")
+      (and (= :create-asset (:on cmd)) (not (contains? #{2 4} amount)))
+      (invalid :test/bad-amount "Create asset costs 2, or 4 permanent.")
+      (and (not (:dataset? item)) (not= :obtain-information (:on cmd))
+           (not= :create-asset (:on cmd)) (not= amount (:amount item)))
+      (invalid :test/bad-amount "Spend amount does not match the menu price.")
+      :else
+      (v/result-bind
+       (pools/ledger-apply party {:pool (or (:pool item) :momentum)
+                                  :delta (if (= :gain (:direction item))
+                                           amount (- amount))
+                                  :reason (:reason item)
+                                  :label (or (:label cmd) (:label item))
+                                  :source {:kind :pending-test
+                                           :test-id (:id t)
+                                           :menu-id (:id item)}
+                                  :actor-id (:actor-id t)})
+       (fn [p]
+         (let [seq-n (:seq (peek (:pool-ledger p)))
+               spend {:on (:on cmd) :amount amount :label (:label cmd)
+                      :seq seq-n}
+               p2 (cond
+                    (= :create-trait (:on cmd))
+                    (update p :scene-traits
+                            (fn [ts] (conj (vec ts)
+                                           {:label (or (:label cmd) "Trait")
+                                            :source (:id t)})))
+                    (= :create-asset (:on cmd))
+                    (update-in p [:characters (:actor-id t) :assets]
+                               (fn [as] (conj (vec as)
+                                              {:label (or (:label cmd) "Asset")
+                                               :tangible? true
+                                               :permanent? (= amount 4)})))
+                    :else p)]
+           [:valid (put p2 :resolved
+                        (update t :surplus-spends
+                                (fn [ss] (conj (vec ss) spend))))]))))))
+
+(defn handle-refund-obtain-info [_dataset party t cmd]
+  (let [spend (first (filter #(and (= :obtain-information (:on %))
+                                   (= (:ledger-seq cmd) (:seq %))
+                                   (not (:refunded? %)))
+                             (:surplus-spends t)))]
+    (if (nil? spend)
+      (invalid :test/no-obtain-info "No un-refunded obtain-information spend with that seq.")
+      (refund-priced-op party (:seq spend) :obtain-information
+                        "Obtain information refunded (GM cannot answer)"
+                        {:kind :pending-test :test-id (:id t)}
+                        (fn [p]
+                          [:valid (put p :resolved
+                                       (update t :surplus-spends
+                                               (fn [ss] (mapv (fn [s]
+                                                                (if (= (:seq s) (:seq spend))
+                                                                  (assoc s :refunded? true) s))
+                                                              ss))))])))))
+
+(defn handle-clear [_dataset party _t _cmd]
+  [:valid (assoc party :pending-test nil)])
+
+(defn- wrap [allowed handler]
+  (fn [deps dataset party cmd]
+    (let [tg (tag party)]
+      (if (contains? allowed tg)
+        (handler deps dataset party (test-data party) cmd)
+        [:invalid {:code :test/invalid-state :expected allowed :actual tg
+                   :msg "Pending test is in the wrong state for that command."}]))))
+
+(defn- simple [f] (fn [_deps dataset party t cmd] (f dataset party t cmd)))
+
+(def handlers
+  {:test/declare (wrap #{nil :resolved}
+                       (fn [_deps dataset party _t cmd]
+                         (handle-declare dataset party cmd)))
+   :test/amend (wrap #{:declared} (simple handle-amend))
+   :test/add-difficulty (wrap #{:declared} (simple handle-add-difficulty))
+   :test/remove-difficulty (wrap #{:declared} (simple handle-remove-difficulty))
+   :test/set-feasibility (wrap #{:declared} (simple handle-set-feasibility))
+   :test/buy-die (wrap #{:declared} (simple handle-buy-die))
+   :test/add-ally (wrap #{:declared} (simple handle-add-ally))
+   :test/remove-ally (wrap #{:declared} (simple handle-remove-ally))
+   :test/add-automatic-successes (wrap #{:declared} (simple handle-add-auto))
+   :test/remove-automatic-successes (wrap #{:declared} (simple handle-remove-auto))
+   :test/rule-statement (wrap #{:declared} (simple handle-rule-statement))
+   :test/resolve-contradiction (wrap #{:contradicted}
+                                     (simple handle-resolve-contradiction))
+   :test/resolve (wrap #{:declared} handle-resolve)
+   :test/cancel (wrap #{:declared :contradicted} (simple handle-cancel))
+   :test/succeed-at-cost (wrap #{:resolved} (simple handle-succeed-at-cost))
+   :test/spend-surplus (wrap #{:resolved} (simple handle-spend-surplus))
+   :test/refund-obtain-info (wrap #{:resolved} (simple handle-refund-obtain-info))
+   :test/clear (wrap #{:resolved} (simple handle-clear))})
+
+(defn step [deps dataset party cmd]
+  (let [h (get handlers (:type cmd))]
+    (if h
+      (h deps dataset party cmd)
+      (invalid :test/unknown-command "Unknown :test/* command."))))
+
+;; ---------- legacy shim ----------
+(defn legacy-skill-test
+  "Declare->configure->resolve composition; atomic failure restores party."
+  [deps dataset party cmd]
+  (let [setup (or (:skill-test-setup party) {})
+        ch (creation/active-character party)
+        skill (or (:skill cmd) (:skill setup))
+        drive (or (:drive cmd) (:drive setup))
+        difficulty (if (contains? cmd :difficulty) (:difficulty cmd)
+                       (or (:difficulty setup) 1))
+        modifiers (if (contains? cmd :modifiers) (:modifiers cmd)
+                      (:modifiers setup))
+        impossible? (if (contains? cmd :impossible?) (:impossible? cmd)
+                        (:impossible? setup))
+        auto-ones (+ (or (:auto-ones setup) 0) (or (:auto-ones cmd) 0))
+        bonus (or (:bonus-dice cmd) (:bonus-dice party) 0)
+        allies (or (:allies cmd)
+                   (when (:ally-id cmd)
+                     (let [a (creation/ally-opts party (:ally-id cmd) skill drive
+                                                 (:ally-focus? cmd))]
+                       (when a [a]))))
+        must-change? (and (:must-change-drive? setup)
+                          (= drive (:contradicted-drive setup)))
+        blocker (cond
+                  (nil? ch) {:code :party-active :msg "No active character"}
+                  must-change? {:code :drive/must-change
+                                :msg "Refused contradiction: choose a different drive."}
+                  :else (resolution/test-blocker
+                         ch {:drive drive :impossible? impossible?
+                             :modifiers modifiers
+                             :allow-crossed-drive?
+                             (= drive (:challenge-override-drive setup))}))]
+    (if blocker
+      [:invalid {:skill-test [(creation/err (:code blocker) (:msg blocker))]}]
+      (let [declared (handle-declare dataset party
+                                     {:actor-id (:active-id party)
+                                      :skill skill :drive drive
+                                      :base-difficulty difficulty
+                                      :focus? (:focus? cmd)
+                                      :focus-label (:focus-label cmd)
+                                      :comp-level (:comp-level cmd)
+                                      :intent {:label "Skill test" :kind :skill-test}})]
+        (if (not= :valid (first declared))
+          declared
+          (let [p1 (second declared)
+                ;; prepaid bonus/auto-ones + modifiers/feasibility/allies
+                t0 (test-data p1)
+                enablers (mapv (fn [m] {:label (or (:label m) "Enabler")
+                                        :source {:kind :legacy-modifier}})
+                               (filter #(= :enable (:effect %)) modifiers))
+                contribs (vec (keep-indexed (fn [idx m]
+                                      (case (:effect m)
+                                        :reduce-diff {:id (keyword (str "dc-legacy-" idx))
+                                                      :delta -1 :kind :trait
+                                                      :label (or (:label m) "Modifier (-1)")
+                                                      :source {:kind :legacy-modifier}}
+                                        :increase-diff {:id (keyword (str "dc-legacy-" idx))
+                                                        :delta 1 :kind :trait
+                                                        :label (or (:label m) "Modifier (+1)")
+                                                        :source {:kind :legacy-modifier}}
+                                        nil))
+                                    modifiers))
+                t1 (-> t0
+                       (assoc-in [:difficulty :contributions] contribs)
+                       (assoc-in [:difficulty :feasibility]
+                                 {:impossible? (boolean impossible?)
+                                  :enablers enablers})
+                       (assoc-in [:dice :bonus-bought] bonus)
+                       (assoc-in [:dice :auto-ones] auto-ones)
+                       (assoc-in [:dice :allies] (vec allies))
+                       (assoc :modifiers (vec modifiers)
+                              :allow-crossed-drive?
+                              (= drive (:challenge-override-drive setup))))
+                p2 (put p1 :declared t1)
+                resolved (handle-resolve deps dataset p2 t1
+                                         {:dice (:dice cmd)})]
+            (if (= :valid (first resolved))
+              [:valid (-> (second resolved)
+                          (assoc :bonus-dice 0
+                                 :skill-test-setup
+                                 (assoc setup :skill skill :drive drive
+                                        :difficulty difficulty
+                                        :modifiers modifiers
+                                        :impossible? impossible?
+                                        :auto-ones 0
+                                        :must-change-drive? false
+                                        :contradicted-drive nil
+                                        :challenge-override-drive nil)))]
+              resolved)))))))

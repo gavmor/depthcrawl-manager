@@ -87,12 +87,12 @@
    :enable 0})
 
 (defn effective-difficulty
-  "Base difficulty shifted by trait/asset modifiers, clamped 0..5."
+  "Base difficulty shifted by modifiers, floored at 0, never clamped above (ruling four)."
   [base-diff modifiers]
   (let [delta (reduce + 0 (map (fn [m] (get modifier-deltas
                                             (:effect m) 0))
                                modifiers))]
-    (v/clamp (+ (or base-diff 1) delta) 0 5)))
+    (max 0 (+ (or base-diff 1) delta))))
 
 (defn validate-test-feasibility
   "Impossible actions are blocked unless an :enable trait/asset
@@ -140,7 +140,7 @@
         drive-rating (get-in ch [:drives drive :rating])
         auto-ones (v/clamp (or (:auto-ones opts) 0) 0 5)
         dice (into (vec (repeat auto-ones 1)) (:dice opts))
-        base-difficulty (v/clamp (or (:difficulty opts) 1) 0 5)
+        base-difficulty (max 0 (or (:difficulty opts) 1))
         difficulty (effective-difficulty base-difficulty
                                          (:modifiers opts))
         comp-level (v/clamp (or (:comp-level opts) 1) 1 5)
@@ -170,12 +170,14 @@
                                   (resolve-ally-outcome (:id ch) a
                                                         comp-level))
                                 allies)
-            ally-succ (if (pos? (:successes lead))
+            auto-succ (max 0 (or (:automatic-successes opts) 0))
+            lead-total (+ (:successes lead) auto-succ)
+            ally-succ (if (pos? lead-total)
                         (reduce + 0 (map :successes ally-outcomes))
                         0)
             combined (reduce (:combine roll-outcome-monoid)
                              lead ally-outcomes)
-            successes (+ (:successes lead) ally-succ)
+            successes (+ lead-total ally-succ)
             passed? (>= successes difficulty)
             surplus (if passed? (- successes difficulty) 0)
             momentum (or (:momentum opts) 0)
@@ -191,7 +193,10 @@
          :comp-min (comp-min-for-level comp-level)
          :dice dice :per-die (vec (take (count dice)
                                         (:dice combined)))
-         :lead-successes (:successes lead)
+          :lead-successes lead-total
+         :rolled-successes (:successes lead)
+         :automatic-successes auto-succ
+         :automatic-success-entries (vec (:automatic-success-entries opts))
          :ally-successes ally-succ
          :allies allies
          :outcome combined

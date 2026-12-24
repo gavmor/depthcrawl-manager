@@ -1,62 +1,201 @@
 (ns depthcrawl.character.pools
-  "ADR-006: Momentum/Threat pools, bonus dice, succeed at a cost."
+  "Momentum/Threat/Determination pools + append-only pool ledger (RFC pending-test)."
   (:require [depthcrawl.kernel :as v]
             [depthcrawl.character.creation :as creation]))
 
-;; ---------- resource pools (ADR-002) ----------
-
 (def momentum-cap 6)
 (def bonus-die-costs [1 2 3])
+(def ledger-reasons
+  #{:opening-balance :bonus-die :difficulty-raise :automatic-successes
+    :surplus-banked :surplus-overflow :obtain-information :create-asset
+    :create-trait :narrative-purchase :award :complication-buyoff
+    :keep-initiative :seize-initiative :resist-defeat :lasting-defeat
+    :extra-zone :attack-bonus :determination-spend :determination-gain
+    :scene-decay :session-lifecycle :adventure-start :gm-adjustment :reroll})
+
+(defn- pool-value [party pool actor-id]
+  (case pool
+    :momentum (get-in party [:pools :momentum] 0)
+    :threat (get-in party [:pools :threat] 0)
+    :determination (or (get-in party [:characters actor-id :determination]) 0)
+    0))
+
+(defn- pool-bounds [pool]
+  (case pool :momentum [0 momentum-cap] :threat [0 1000000]
+        :determination [0 creation/determination-cap] [0 1000000]))
+
+(defn- set-pool-value [party pool actor-id value]
+  (case pool
+    :momentum (assoc-in party [:pools :momentum] value)
+    :threat (assoc-in party [:pools :threat] value)
+    :determination (assoc-in party [:characters actor-id :determination] value)
+    party))
+
+(defn- append-entry [party entry]
+  (let [seq-n (or (:next-ledger-seq party) 1)
+        e (assoc entry :seq seq-n)]
+    (-> party
+        (update :pool-ledger (fn [l] (conj (vec l) e)))
+        (assoc :next-ledger-seq (inc seq-n)))))
+
+(defn ensure-ledger
+  "Synthesise opening-balance entries for any pool stream without one."
+  [party]
+  (let [party (-> party
+                  (assoc :pools (merge {:momentum 0 :threat 0} (:pools party)))
+                  (assoc :pending-test (:pending-test party)
+                         :pool-ledger (vec (:pool-ledger party))
+                         :next-ledger-seq (or (:next-ledger-seq party) 1)
+                         :next-test-id (or (:next-test-id party) 1)))
+        has-stream? (fn [pool actor-id]
+                      (boolean (some #(and (= pool (:pool %))
+                                           (= actor-id (:actor-id %)))
+                                     (:pool-ledger party))))
+        mk (fn [p pool actor-id]
+             (if (boolean (some #(and (= pool (:pool %))
+                                      (= actor-id (:actor-id %)))
+                                (:pool-ledger p)))
+               p
+               (let [val (pool-value p pool actor-id)]
+                 (append-entry p {:pool pool :delta val :applied val
+                                  :before 0 :after val
+                                  :reason :opening-balance
+                                  :label "Balance carried from save"
+                                  :source {:kind :opening}
+                                  :actor-id actor-id}))))
+        p2 (mk (mk party :momentum nil) :threat nil)]
+    (reduce (fn [p [id ch]]
+              (if (integer? (:determination ch))
+                (mk p :determination id) p))
+            p2 (:characters party))))
+
+(defn ledger-apply
+  "Only pool writer. movement {:pool :delta :reason :label :source
+   :actor-id :refund-of :clamp?}. Spends that cannot be afforded are
+   invalid (unless :clamp?); gains cap with :applied recording fit."
+  [party movement]
+  (let [party (ensure-ledger party)
+        {:keys [pool delta reason label source actor-id refund-of clamp?]} movement
+        reason (or reason :gm-adjustment)]
+    (cond
+      (not (contains? #{:momentum :threat :determination} pool))
+      [:invalid {:code :pool/unknown :msg "Unknown pool."}]
+      (not (contains? ledger-reasons reason))
+      [:invalid {:code :ledger/unknown-reason :reason reason
+                 :msg "Ledger reason is not in the closed vocabulary."}]
+      (not (integer? delta))
+      [:invalid {:code :ledger/bad-delta :msg "Ledger delta must be an integer."}]
+      (and (= pool :determination) (nil? actor-id))
+      [:invalid {:code :ledger/det-missing-actor
+                 :msg "Determination entries need :actor-id."}]
+      (and (= pool :determination)
+           (not (contains? (:characters party) actor-id)))
+      [:invalid {:code :party/no-active-character
+                 :msg "Determination actor not in roster."}]
+      :else
+      (let [before (pool-value party pool actor-id)
+            [lo hi] (pool-bounds pool)
+            raw (+ before delta)]
+        (if (and (neg? delta) (< raw lo) (not clamp?))
+          [:invalid {:code (if (= pool :momentum)
+                             :momentum/insufficient :pool/insufficient)
+                     :pool pool :needed (- delta) :available before
+                     :msg "Insufficient pool."}]
+          (let [after (v/clamp raw lo hi)
+                applied (- after before)
+                entry {:pool pool :delta delta :applied applied
+                       :before before :after after :reason reason
+                       :label (or label (name reason))
+                       :source (or source {:kind :gm})
+                       :actor-id actor-id}
+                entry (if refund-of (assoc entry :refund-of refund-of) entry)
+                p (-> party
+                      (set-pool-value pool actor-id after)
+                      (append-entry entry))]
+            [:valid p]))))))
+
+(defn bank-surplus
+  "Bank surplus Momentum through ledger; overflow recorded separately."
+  [party surplus source actor-id label]
+  (if (or (nil? surplus) (not (pos? surplus)))
+    [:valid (ensure-ledger party)]
+    (v/result-bind
+     (ledger-apply party {:pool :momentum :delta surplus
+                          :reason :surplus-banked
+                          :label (or label "Surplus banked")
+                          :source (or source {:kind :skill-test})
+                          :actor-id actor-id})
+     (fn [p]
+       (let [e (peek (:pool-ledger p))
+             overflow (- surplus (:applied e))]
+         (if (pos? overflow)
+           (ledger-apply p {:pool :momentum :delta overflow
+                            :reason :surplus-overflow
+                            :label "Surplus overflowed Momentum cap"
+                            :source (or source {:kind :skill-test})
+                            :actor-id actor-id})
+           [:valid p]))))))
+
+(defn ledger-invariants-hold? [party]
+  (let [party (ensure-ledger party)
+        ledger (:pool-ledger party)
+        streams (group-by (fn [e] [(:pool e)
+                                   (when (= :determination (:pool e))
+                                     (:actor-id e))])
+                          ledger)]
+    (and (every? (fn [e] (and (contains? ledger-reasons (:reason e))
+                              (not (creation/blank? (:label e)))
+                              (map? (:source e))
+                              (= (:after e) (+ (:before e) (:applied e)))
+                              (<= (if (neg? (:applied e)) (- (:applied e)) (:applied e))
+                                  (if (neg? (:delta e)) (- (:delta e)) (:delta e)))
+                              (or (zero? (:applied e))
+                                  (= (pos? (:applied e)) (pos? (:delta e))))))
+                 ledger)
+         (apply < 0 (map :seq ledger))
+         (every? (fn [[[pool actor-id] entries]]
+                   (and (= :opening-balance (:reason (first entries)))
+                        (= 0 (:before (first entries)))
+                        (every? (fn [[a b]] (= (:after a) (:before b)))
+                                (partition 2 1 entries))
+                        (= (:after (last entries))
+                           (pool-value party pool actor-id))))
+                 streams))))
 
 (defn buy-bonus-die
-  "Pre-roll: purchase the next bonus die (pool 2->5d20 max) at
-   escalating cost 1/2/3, paid from Momentum or added to Threat.
-   Total transition: [:valid party] / [:invalid errors]."
   [party payment]
-  (let [bought (or (:bonus-dice party) 0)
-        pools (or (:pools party) {:momentum 0 :threat 0})]
+  (let [party (ensure-ledger party)
+        bought (or (:bonus-dice party) 0)]
     (cond
       (>= bought 3)
-      [:invalid {:bonus-dice [(creation/err :bonus-cap
-                                   "Pool capped at 5d20")]}]
+      [:invalid {:bonus-dice [(creation/err :bonus-cap "Pool capped at 5d20")]}]
       (not (contains? #{:momentum :threat} payment))
-      [:invalid {:bonus-dice [(creation/err :bonus-payment
-                                   "Pay Momentum or add Threat")]}]
+      [:invalid {:bonus-dice [(creation/err :bonus-payment "Pay Momentum or add Threat")]}]
       (and (= payment :momentum)
-           (< (:momentum pools) (nth bonus-die-costs bought)))
-      [:invalid {:bonus-dice [(creation/err :bonus-momentum
-                                   "Insufficient Momentum")]}]
+           (< (get-in party [:pools :momentum] 0) (nth bonus-die-costs bought)))
+      [:invalid {:bonus-dice [(creation/err :bonus-momentum "Insufficient Momentum")]}]
       :else
-      [:valid (-> party
-                  (assoc :pools
-                         (if (= payment :momentum)
-                           (update pools :momentum
-                                   - (nth bonus-die-costs bought))
-                           (update pools :threat
-                                   + (nth bonus-die-costs bought))))
-                  (assoc :bonus-dice (inc bought)))])))
+      (v/result-bind
+       (ledger-apply party {:pool payment
+                            :delta (if (= payment :momentum)
+                                     (- (nth bonus-die-costs bought))
+                                     (nth bonus-die-costs bought))
+                            :reason :bonus-die :label "Buy bonus die"
+                            :source {:kind :legacy-roller}})
+       (fn [p] [:valid (assoc p :bonus-dice (inc bought))])))))
 
 (defn adjust-pool
-  "GM adjustment: Momentum clamped 0-6, Threat floored at 0."
-  [party pool delta]
-  (let [pools (or (:pools party) {:momentum 0 :threat 0})]
-    (assoc party :pools
-           (case pool
-             :momentum (update pools :momentum
-                               (fn [m] (v/clamp (+ m delta)
-                                                0 momentum-cap)))
-             :threat (update pools :threat
-                             (fn [t] (max 0 (+ t delta))))
-             pools))))
+  "Ledgered GM adjustment (clamped). Legacy arity returns party."
+  ([party pool delta]
+   (adjust-pool party pool delta :gm-adjustment "GM adjustment" nil))
+  ([party pool delta reason label actor-id]
+   (let [r (ledger-apply party {:pool pool :delta delta :reason reason
+                                :label label :source {:kind :gm}
+                                :actor-id actor-id :clamp? true})]
+     (if (= :valid (first r)) (second r) (ensure-ledger party)))))
 
-(defn adjust-momentum
-  "Public pool API for upper layers (ADR-005: conflict.jank spends
-   Momentum through here, never by reaching into :pools)."
-  [party delta]
-  (adjust-pool party :momentum delta))
-
-(defn adjust-threat [party delta]
-  (adjust-pool party :threat delta))
+(defn adjust-momentum [party delta] (adjust-pool party :momentum delta))
+(defn adjust-threat [party delta] (adjust-pool party :threat delta))
 
 (defn succeed-at-cost
   "Convert a failed Difficulty 1-5 test to a bare pass: 0 Momentum

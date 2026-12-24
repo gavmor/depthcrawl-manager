@@ -8,7 +8,8 @@
             [depthcrawl.character.advancement :as advancement]
             [depthcrawl.character.resolution :as resolution]
             [depthcrawl.character.pools :as pools]
-            [depthcrawl.character.drives :as drives]))
+            [depthcrawl.character.drives :as drives]
+            [depthcrawl.character.test :as test]))
 
 (def char-data creation/char-data)
 (def skill-ids creation/skill-ids)
@@ -64,7 +65,8 @@
 (def gen-planned-character creation/gen-planned-character)
 (def random-planned-character creation/random-planned-character)
 (def new-party creation/new-party)
-(def normalize-party creation/normalize-party)
+(defn normalize-party [party]
+  (pools/ensure-ledger (creation/normalize-party party)))
 (def validate-party creation/validate-party)
 (def party->edn creation/party->edn)
 (def ally-opts creation/ally-opts)
@@ -87,6 +89,33 @@
 (def adjust-pool pools/adjust-pool)
 (def adjust-momentum pools/adjust-momentum)
 (def adjust-threat pools/adjust-threat)
+(def ledger-apply pools/ledger-apply)
+(def ensure-ledger pools/ensure-ledger)
+(def ledger-invariants-hold? pools/ledger-invariants-hold?)
+(def bank-surplus pools/bank-surplus)
+(def default-continuations
+  {:skill-test (fn [_dataset party _resolved] [:valid party])})
+(defn configure-pending-test
+  "Carry prepaid dice state into a declared pending test without
+   charging the ledger again: legacy bonus dice / auto-ones were
+   already paid for before declaration, allies are precomputed
+   resolution opts. No-op unless a test is [:declared ...].
+   opts {:bonus-bought n :auto-ones n :allies [...]
+         :allow-crossed-drive? bool} (nil values leave fields)."
+  [party {:keys [bonus-bought auto-ones allies
+                 allow-crossed-drive?]}]
+  (if (not= :declared (first (:pending-test party)))
+    party
+    (cond-> party
+      (some? bonus-bought)
+      (assoc-in [:pending-test 1 :dice :bonus-bought] bonus-bought)
+      (some? auto-ones)
+      (assoc-in [:pending-test 1 :dice :auto-ones] auto-ones)
+      (some? allies)
+      (assoc-in [:pending-test 1 :dice :allies] (vec allies))
+      (some? allow-crossed-drive?)
+      (assoc-in [:pending-test 1 :allow-crossed-drive?]
+                (boolean allow-crossed-drive?)))))
 (def succeed-at-cost pools/succeed-at-cost)
 (def momentum-cap pools/momentum-cap)
 (def bonus-die-costs pools/bonus-die-costs)
@@ -111,7 +140,9 @@
 
 (defn party-step
   "Pure roster transitions; shell renders and persists."
-  [dataset party event]
+  ([dataset party event]
+   (party-step {:continuations default-continuations} dataset party event))
+  ([deps dataset party event]
   (if (and (keyword? (:type event))
            (= "advancement" (namespace (:type event))))
     ;; ADR-008 commands (incl. unknown ones -> :invalid default)
@@ -168,7 +199,7 @@
       ;; unclamped Determination) migrate instead of failing load
       (let [loaded (if (and (map? (:party event))
                             (map? (:characters (:party event))))
-                     (creation/normalize-party (:party event))
+                     (normalize-party (:party event))
                      (:party event))
             check (creation/validate-party dataset loaded)]
         (if (:valid? check)
@@ -182,8 +213,67 @@
           (assoc party :last-result result)))
 
       :pool/adjust
-      (assoc (pools/adjust-pool party (:pool event) (or (:delta event) 0))
-             :last-result [:valid :pool])
+      (apply-party-result party
+                          (pools/ledger-apply
+                           party {:pool (:pool event)
+                                  :delta (or (:delta event) 0)
+                                  :reason (or (:reason event) :gm-adjustment)
+                                  :label (or (:label event) "GM adjustment")
+                                  :source {:kind :gm}
+                                  :actor-id (:actor-id event)
+                                  :clamp? true})
+                          :pool)
+
+      :pool/award
+      (apply-party-result party
+                          (pools/ledger-apply
+                           party {:pool (or (:pool event) :momentum)
+                                  :delta (or (:amount event) (:delta event) 0)
+                                  :reason :award
+                                  :label (or (:label event) "Award")
+                                  :source {:kind :gm}
+                                  :actor-id (:actor-id event)
+                                  :clamp? true})
+                          :award)
+
+      :pool/end-scene
+      (apply-party-result party
+                          (pools/ledger-apply
+                           party {:pool :momentum :delta -1
+                                  :reason :scene-decay :label "End of scene"
+                                  :source {:kind :scene} :clamp? true})
+                          :end-scene)
+
+      :pool/new-adventure
+      (let [pc (:player-count event)]
+        (if (not (and (integer? pc) (pos? pc)))
+          (assoc party :last-result
+                 [:invalid {:code :pool/bad-player-count
+                            :msg "New Adventure needs a positive :player-count."}])
+          (let [target (* 2 pc)
+                cur (get-in party [:pools :threat] 0)
+                r1 (pools/ledger-apply party {:pool :threat
+                                              :delta (- target cur)
+                                              :reason :adventure-start
+                                              :label "New adventure: Threat reset"
+                                              :source {:kind :adventure}
+                                              :clamp? true})]
+            (if (not= :valid (first r1))
+              (assoc party :last-result r1)
+              (let [r2 (reduce (fn [acc [id ch]]
+                                 (v/result-bind
+                                  acc
+                                  (fn [pp]
+                                    (pools/ledger-apply
+                                     pp {:pool :determination
+                                         :delta (- 1 (or (:determination ch) 0))
+                                         :actor-id id
+                                         :reason :adventure-start
+                                         :label "New adventure: Determination refresh"
+                                         :source {:kind :adventure}
+                                         :clamp? true}))))
+                               r1 (:characters party))]
+                (apply-party-result party r2 :new-adventure))))))
 
       :pool/succeed-at-cost
       (let [result (pools/succeed-at-cost party)]
@@ -215,6 +305,25 @@
               (assoc :last-result [:valid :drive-recovered]))
           (assoc party :last-result result)))
 
+
+      :test/declare (apply-party-result party (test/step deps dataset party event) :test)
+      :test/amend (apply-party-result party (test/step deps dataset party event) :test)
+      :test/add-difficulty (apply-party-result party (test/step deps dataset party event) :test)
+      :test/remove-difficulty (apply-party-result party (test/step deps dataset party event) :test)
+      :test/set-feasibility (apply-party-result party (test/step deps dataset party event) :test)
+      :test/buy-die (apply-party-result party (test/step deps dataset party event) :test)
+      :test/add-ally (apply-party-result party (test/step deps dataset party event) :test)
+      :test/remove-ally (apply-party-result party (test/step deps dataset party event) :test)
+      :test/add-automatic-successes (apply-party-result party (test/step deps dataset party event) :test)
+      :test/remove-automatic-successes (apply-party-result party (test/step deps dataset party event) :test)
+      :test/rule-statement (apply-party-result party (test/step deps dataset party event) :test)
+      :test/resolve-contradiction (apply-party-result party (test/step deps dataset party event) :test)
+      :test/resolve (apply-party-result party (test/step deps dataset party event) :test)
+      :test/cancel (apply-party-result party (test/step deps dataset party event) :test)
+      :test/succeed-at-cost (apply-party-result party (test/step deps dataset party event) :test)
+      :test/spend-surplus (apply-party-result party (test/step deps dataset party event) :test)
+      :test/refund-obtain-info (apply-party-result party (test/step deps dataset party event) :test)
+      :test/clear (apply-party-result party (test/step deps dataset party event) :test)
 
       :test/setup
       (assoc party
@@ -299,91 +408,19 @@
           (creation/with-result party (advancement/spend-points dataset ch
                                                 (:points event)))
           :char/skill-test
-          (let [setup (or (:skill-test-setup party) {})
-                skill (or (:skill event) (:skill setup))
-                drive (or (:drive event) (:drive setup))
-                event (assoc event
-                             :skill skill
-                             :drive drive
-                             :difficulty (if (contains? event :difficulty)
-                                           (:difficulty event)
-                                           (or (:difficulty setup) 1))
-                             :modifiers (if (contains? event :modifiers)
-                                          (:modifiers event)
-                                          (:modifiers setup))
-                             :impossible? (if (contains? event :impossible?)
-                                            (:impossible? event)
-                                            (:impossible? setup))
-                             :auto-ones (+ (or (:auto-ones setup) 0)
-                                           (or (:auto-ones event) 0))
-                             :allow-crossed-drive?
-                             (= drive
-                                (:challenge-override-drive setup))
-                             :bonus-dice (or (:bonus-dice event)
-                                             (:bonus-dice party) 0)
-                             :momentum (get-in party
-                                               [:pools :momentum] 0)
-                             :allies (or (:allies event)
-                                         (when (:ally-id event)
-                                           (let [a (creation/ally-opts
-                                                    party (:ally-id event)
-                                                    skill drive
-                                                    (:ally-focus? event))]
-                                             (when a [a])))))
-                must-change? (and (:must-change-drive? setup)
-                                  (= (:drive event)
-                                     (:contradicted-drive setup)))
-                blocker (if must-change?
-                          {:code :drive/must-change
-                           :msg "Refused contradiction: choose a different drive."}
-                          (resolution/test-blocker ch event))]
-            (if blocker
-              ;; blocked pre-roll: no RNG, Momentum, bonus dice, or
-              ;; auto-ones consumed
+          (let [result (test/legacy-skill-test deps dataset party event)]
+            (if (= :valid (first result))
+              (assoc (second result) :last-result [:valid :skill-test])
               (assoc party
-                     :last-skill-test
-                     {:valid? false :code (:code blocker)
-                      :errors {:skill-test
-                               [(creation/err (:code blocker)
-                                     (:msg blocker))]}}
-                     :last-result [:invalid {:skill-test
-                                             [(creation/err (:code blocker)
-                                                   (:msg blocker))]}])
-              (let [[result seed] (if (:dice event)
-                                    [(resolution/resolve-skill-test dataset ch
-                                                         event)
-                                     (:rng party)]
-                                    (resolution/roll-skill-test dataset ch event
-                                                     (:rng party)))]
-                (if (:valid? result)
-                  (-> party
-                      (assoc :rng seed :last-skill-test result
-                             :bonus-dice 0
-                             :skill-test-setup
-                             (assoc setup
-                                    :skill (:skill event)
-                                    :drive (:drive event)
-                                    :difficulty (:difficulty event)
-                                    :modifiers (:modifiers event)
-                                    :impossible? (:impossible? event)
-                                    :auto-ones 0
-                                    :must-change-drive? false
-                                    :contradicted-drive nil
-                                    :challenge-override-drive nil)
-                             :last-result [:valid :skill-test])
-                      (assoc-in [:pools :momentum]
-                                (:momentum-after result)))
-                  (assoc party :last-skill-test result
-                         :last-result [:invalid (:errors result)])))))
-          party))))))
+                     :last-skill-test {:valid? false
+                                       :errors (second result)}
+                     :last-result result)))
+          party)))))))
 
-(defn step
-  "ADR-006 unified contract over party state. Invalid commands
-   return [:invalid {:errors .. :state party}] with party intact
-   apart from :last-result (existing party-step semantics)."
-  [dataset party cmd]
+(defn step-with-deps
+  [deps dataset party cmd]
   (if (and (map? cmd) (keyword? (:type cmd)))
-    (let [next (party-step dataset party cmd)
+    (let [next (party-step deps dataset party cmd)
           result (:last-result next)]
       (if (= :invalid (first result))
         (let [errors (second result)]
@@ -393,3 +430,5 @@
         [:valid next]))
     [:invalid {:code :cmd/malformed :state party
                :msg "Command must be a map with keyword :type."}]))
+
+(def step (partial step-with-deps {:continuations default-continuations}))
