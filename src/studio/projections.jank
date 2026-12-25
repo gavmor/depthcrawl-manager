@@ -13,6 +13,7 @@
             [depthcrawl.descriptors :as descriptors]
             [depthcrawl.character.test :as ptest]
             [depthcrawl.character.banked :as banked]
+            [depthcrawl.character.house :as house]
             [depthcrawl.character.advancement :as advancement]
             [kit.ui-facade :as facade]))
 
@@ -392,8 +393,14 @@
         :ambition (:ambition ch)
         :ambition-drive (:ambition-drive ch)
         :declared-traits (:declared-traits ch)
+        :house-role (or (:house-role ch) "")
+        :family-relationship (or (:family-relationship ch) "")
+        :relationships (vec (:relationships ch))
+        :loyalties (vec (:loyalties ch))
+        :loyalty-history (vec (:loyalty-history ch))
         :traits (when dataset
-                  (character/effective-traits dataset ch))
+                  (character/effective-traits-with-house
+                   dataset party ch))
         :validation-errors
         (when dataset
           (let [errors (if (and (= :draft (:status ch))
@@ -501,7 +508,8 @@
    :scene-decay "Scene decay" :session-lifecycle "Session lifecycle"
    :adventure-start "Adventure start" :gm-adjustment "GM adjustment"
    :reroll "Re-roll" :complication-manifest "Complication manifested"
-   :extra-move "Extra move" :talent-effect "Talent effect"})
+   :extra-move "Extra move" :talent-effect "Talent effect"
+   :house-trait "House trait"})
 
 (defn pool-ledger [party & [dataset ui]]
   (let [ledger (vec (:pool-ledger party))
@@ -628,13 +636,13 @@
        :price-menu (when (= :declared tg)
                      (mapv facade-row
                            (descriptors/rows-for-phase
-                            (ptest/descriptor-registry dataset)
+                            (ptest/descriptor-registry dataset party)
                             :declared dataset party t seen)))
        :spend-menu (when (= :resolved tg)
                      (mapv facade-row
                            (concat
                             (descriptors/rows-for-phase
-                             (ptest/descriptor-registry dataset)
+                             (ptest/descriptor-registry dataset party)
                              :resolved dataset party t seen)
                             ;; failed subtle/bold consequence choice
                             (when (and (= :conflict-move
@@ -1307,6 +1315,72 @@
                      :triggered? true})]))
    })))
 
+(defn house-pane
+  "House creation slice for Setup & Party (RFC house-creation):
+   house first, above character creation. Checklist and owed
+   items derive from the record; actions declare consequence
+   through facade constructors; the header livery cycle is
+   presentation and lives in a separate key, never here."
+  [dataset party ui]
+  (let [h (:house party)
+        missing (house/missing-items dataset h)
+        owed (house/owed-items h)
+        ch (active-char party)]
+    {:exists? (some? h)
+     :status (house/status dataset h)
+     :house h
+     :name (or (:name h) "")
+     :type (:type h)
+     :types (house/types-or-fallback dataset)
+     :domain-fields (house/domain-fields dataset)
+     :domains (vec (:domains h))
+     :traits (:traits h)
+     :homeworld (:homeworld h)
+     :banner (:banner h)
+     :motto (or (:motto h) "") :ruler (or (:ruler h) "")
+     :consort (or (:consort h) "") :heir (or (:heir h) "")
+     :enemy-houses (vec (:enemy-houses h))
+     :missing-items missing
+     :owed-items owed
+     :complete? (and (some? h) (empty? missing))
+     :title-line (if (nil? h)
+                   "House (not created yet)"
+                   (str "House"
+                        (when (not= "" (:name h))
+                          (str " " (:name h)))
+                        (when (:type h)
+                          (str " (" (:label (house/type-or-fallback
+                                             dataset (:type h)))
+                               ")"))
+                        (if (empty? missing)
+                          " -- complete"
+                          (str " -- " (count missing)
+                               " required slot(s) remaining"))))
+     :actions
+     (vec (concat
+           (when (nil? h)
+             [(facade/state-changing :house-create
+                                     "Create the house"
+                                     {:type :house/create})])
+           (when (some? h)
+             [(facade/state-changing :house-add-domain
+                                     "Add domain slot"
+                                     {:type :house/add-domain})
+              (facade/state-changing :house-add-enemy
+                                     "Add enemy house"
+                                     {:type :house/add-enemy})
+              (facade/destructive :house-clear
+                                  "Clear house record"
+                                  {:type :house/clear})])))
+     :confirm-armed (:confirm-armed ui)
+     ;; per-character attachments for the active character
+     :active-char-id (:active-id party)
+     :house-role (or (:house-role ch) "")
+     :family-relationship (or (:family-relationship ch) "")
+     :relationships (vec (:relationships ch))
+     :loyalties (vec (:loyalties ch))
+     :loyalty-history-count (count (:loyalty-history ch))}))
+
 (defn setup-pane
   "Setup & Party two states (ADR-010): :launchpad before a
    campaign is active (New Campaign + Load Saved Campaign, no
@@ -1333,6 +1407,7 @@
      :return-view (or (:return-view ui) :delve)
      :depthcrawl dc
      :character ch
+     :house (house-pane dataset party ui)
      :dataset-missing? (nil? dataset)
      :dataset-error (when (nil? dataset)
                       "No dataset found. Put dune.edn beside depthcrawl-gm.com (or in datasets/), then Rescan.")

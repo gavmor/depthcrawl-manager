@@ -1248,6 +1248,207 @@
          (str "Last transit: " (pr-str tr))))
       (separator))))
 
+(defn- draw-house!
+  "House creation (RFC house-creation): house first, above
+   character creation. Checklist + owed items from the
+   projection; fields/combos edit values, priced application
+   lives in the pending test, clearing takes confirm gravity."
+  [slice emit!]
+  (let [{:keys [btn inp fld combo check]} (controls emit!)
+        h (:house slice)]
+    (components/ink! "House creation")
+    (text (:title-line slice))
+    (doseq [action (:actions slice)]
+      (if (= :destructive (:consequence action))
+        (components/danger-btn! (:label action) emit!
+                                (char-cmd (:cmd action))
+                                (:confirm-armed slice))
+        (btn (:label action) (char-cmd (:cmd action)))))
+    (when (:exists? slice)
+      (when (seq (:missing-items slice))
+        (components/amber! "Remaining Requirements")
+        (doseq [item (:missing-items slice)]
+          (components/amber! (str "- " (:label item)
+                                  "  [" (:cue item) "]"))))
+      (when (:complete? slice)
+        (components/teal! "House complete. Owed items may still be deferred."))
+      (fld "House name" "##house-name" (:name slice)
+           (fn [v] (char-cmd {:type :house/set-field
+                              :field :name :value v})))
+      (text "House type")
+      (combo "##house-type" (:type slice)
+             (into [{:id nil :label "None"}] (:types slice))
+             320.0
+             (fn [v] (char-cmd {:type :house/set-field
+                                :field :type :value v})))
+      (separator)
+      (text "Domains (broad field, then granular specialty)")
+      (doseq [[idx d] (map-indexed vector (:domains slice))]
+        (theme/with-id (str "house-domain-" idx)
+          (text (str (if (= :primary (:role d))
+                       "Primary" "Secondary")
+                     (when (:contested? d) " (contested)")))
+          (components/row!
+           #(combo (str "##house-domain-role-" idx) (:role d)
+                   [{:id :primary :label "Primary"}
+                    {:id :secondary :label "Secondary"}]
+                   160.0
+                   (fn [v] (char-cmd
+                            {:type :house/set-domain :idx idx
+                             :domain (assoc d :role v)})))
+           #(combo (str "##house-domain-field-" idx) (:field d)
+                   (into [{:id nil :label "None"}]
+                         (:domain-fields slice))
+                   220.0
+                   (fn [v] (char-cmd
+                            {:type :house/set-domain :idx idx
+                             :domain (assoc d :field v)})))
+           #(inp (str "##house-domain-specialty-" idx)
+                 (:specialty d) 260.0
+                 (fn [v] (char-cmd
+                          {:type :house/set-domain :idx idx
+                           :domain (assoc d :specialty v)})))
+           #(btn (str "Remove domain " (inc idx))
+                 (char-cmd {:type :house/remove-domain
+                            :idx idx})))
+          (check "Contested (guarantees enemies)"
+                 (:contested? d)
+                 (fn [v] (char-cmd
+                          {:type :house/set-domain :idx idx
+                           :domain (assoc d :contested? v)})))))
+      (separator)
+      (fld "Domain trait" "##house-domain-trait"
+           (get-in slice [:traits :domain])
+           (fn [v] (char-cmd {:type :house/set-trait
+                              :kind :domain :label v})))
+      (fld "Reputation trait" "##house-reputation-trait"
+           (get-in slice [:traits :reputation])
+           (fn [v] (char-cmd {:type :house/set-trait
+                              :kind :reputation :label v})))
+      (components/muted!
+       "Apply a house trait in the pending test: 1 Momentum for +1 die, or Difficulty -1.")
+      (separator)
+      (fld "Homeworld" "##house-homeworld"
+           (get-in slice [:homeworld :name])
+           (fn [v] (char-cmd {:type :house/set-homeworld
+                              :name v})))
+      (fld "Homeworld notes" "##house-homeworld-notes"
+           (get-in slice [:homeworld :description])
+           (fn [v] (char-cmd {:type :house/set-homeworld
+                              :description v})))
+      (when-let [system (get-in slice [:homeworld :system])]
+        (components/muted!
+         (str "System: " (pr-str (dissoc system :dice))
+              " (dice " (pr-str (:dice system)) ")")))
+      (btn "Generate homeworld system (explicit dice in CLI/scenarios)"
+           (char-cmd {:type :house/generate-homeworld
+                      :dice {:moons 2 :celestial-bodies 16
+                             :habitable-planets 3 :day-length 5
+                             :year-length 50 :continents 3
+                             :landmass 12}}))
+      (fld "Banner" "##house-banner"
+           (get-in slice [:banner :description])
+           (fn [v] (char-cmd {:type :house/set-banner
+                              :description v})))
+      (fld "Motto" "##house-motto" (:motto slice)
+           (fn [v] (char-cmd {:type :house/set-field
+                              :field :motto :value v})))
+      (components/row!
+       #(fld "Ruler" "##house-ruler" (:ruler slice)
+             (fn [v] (char-cmd {:type :house/set-field
+                                :field :ruler :value v})))
+       #(fld "Heir" "##house-heir" (:heir slice)
+             (fn [v] (char-cmd {:type :house/set-field
+                                :field :heir :value v}))))
+      (separator)
+      (text "Enemy houses")
+      (doseq [e (:enemy-houses slice)]
+        (theme/with-id (str "house-enemy-" (:id e))
+          (text (str (if (= "" (:name e)) "(unnamed enemy)"
+                         (:name e))
+                     (when (:type e)
+                       (str " (" (name (:type e)) ")"))
+                     (when (:attitude e)
+                       (str " -- " (name (:attitude e))
+                            " (rolled " (:attitude-roll e)
+                            ")"))))
+          (components/row!
+           #(inp (str "##enemy-name-" (:id e)) (:name e) 220.0
+                 (fn [v] (char-cmd
+                          {:type :house/set-enemy :id (:id e)
+                           :enemy {:name v}})))
+           #(combo (str "##enemy-type-" (:id e)) (:type e)
+                   (into [{:id nil :label "None"}]
+                         (:types slice))
+                   180.0
+                   (fn [v] (char-cmd
+                            {:type :house/set-enemy :id (:id e)
+                             :enemy {:type v}})))
+           #(btn "Remove enemy"
+                 (char-cmd {:type :house/remove-enemy
+                            :id (:id e)})))))
+      (when (seq (:owed-items slice))
+        (separator)
+        (components/muted! "Owed (deferred, not blocking)")
+        (doseq [item (:owed-items slice)]
+          (components/muted! (str "- " (:label item)
+                                  "  [" (:cue item) "]"))))
+      (when (:active-char-id slice)
+        (separator)
+        (text "Active character: house role, relationships, loyalties")
+        (fld "House role" "##house-role" (:house-role slice)
+             (fn [v] (char-cmd {:type :house/set-role
+                                :house-role v})))
+        (fld "Family relationship" "##family-relationship"
+             (:family-relationship slice)
+             (fn [v] (char-cmd
+                      {:type :house/set-role
+                       :family-relationship v})))
+        (doseq [[idx r] (map-indexed vector
+                                     (:relationships slice))]
+          (theme/with-id (str "relationship-" idx)
+            (text (str (name (:kind r)) ": " (:who r)
+                       (when (not= "" (:answer r))
+                         (str " -- " (:answer r)))))
+            (components/row!
+             #(inp (str "##rel-who-" idx) (:who r) 200.0
+                   (fn [v] (char-cmd
+                            {:type :house/set-relationship
+                             :idx idx
+                             :relationship (assoc r :who v)})))
+             #(inp (str "##rel-answer-" idx) (:answer r) 300.0
+                   (fn [v] (char-cmd
+                            {:type :house/set-relationship
+                             :idx idx
+                             :relationship (assoc r
+                                                  :answer v)})))
+             #(btn "Remove card"
+                   (char-cmd {:type :house/remove-relationship
+                              :idx idx})))))
+        (components/row!
+         #(btn "Add interparty card"
+               (char-cmd {:type :house/add-relationship
+                          :relationship {:kind :interparty
+                                         :who "" :prompt ""
+                                         :answer ""}}))
+         #(btn "Add NPC card"
+               (char-cmd {:type :house/add-relationship
+                          :relationship {:kind :npc
+                                         :who "" :prompt ""
+                                         :answer ""}})))
+        (when (seq (:loyalties slice))
+          (components/muted! "Secret loyalties (GM only)")
+          (doseq [l (:loyalties slice)]
+            (text (str (:rank l) ". " (name (:kind l))
+                       (when (not= "" (:label l))
+                         (str ": " (:label l)))
+                       (when (:secret? l) " [secret]"))))
+          (when (pos? (:loyalty-history-count slice))
+            (components/muted!
+             (str "Previous rankings kept: "
+                  (:loyalty-history-count slice)))))))
+    (separator)))
+
 (defn draw-setup!
   "Setup & Party two states: :launchpad (New Campaign + Load
    Saved Campaign + initial party, no live controls/lounge)
@@ -1301,6 +1502,10 @@
          (components/ink! "Initial party"))
        (when hub?
          (draw-transit-lounge! (:transit-lounge slice) emit!))
+       ;; House first, as at both recorded tables: the house
+       ;; section precedes character creation and renders even
+       ;; before any character exists.
+       (draw-house! (:house slice) emit!)
        (if-not (:active ch)
          (text (labels/label :create-first))
          (do (components/ink! "Character creation & sheet")
