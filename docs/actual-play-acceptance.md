@@ -223,30 +223,30 @@ Promoted 2026-12-25 per `promotion-shortlist.md` Batch B, after the remaining-af
 |---|---|---|
 | Mind Palace recall, Discipline+Truth Diff 2, dice 6+6 (0:25:20) | `ap/its-ep2-mind-palace-discipline-truth` | Partial: roll yes; talent absent from catalog (gap 72) |
 | Face-dance move waived, +1 Momentum award, keep +2 Threat declined, hallway Bright/Quiet (1:05:25) | `ap/its-ep2-waived-move-award-keep-declined-gap` | **Gap**: no waive record or form state (gap 71) |
-| Voice priced 1–3 Threat, Determination crit, Advisor reroll 20→17, Diff 4 fail (1:13:30) | `ap/its-ep2-voice-determination-advisor-divergence` | Divergence: app Threat price, dice replacement, ally reroll (gap 65) |
+| Voice priced 1–3 Threat, Determination crit, Advisor reroll 20→17, Diff 4 fail (1:13:30) | `ap/its-ep2-voice-determination-advisor` | Yes; pool-policy delta+1 raise price, dice replacement, ally Advisor reroll (gap 65 closed) |
 | Seize +2 Threat, non-lethal attack, defence 2, dice 7+3, +2 Momentum (1:17:29) | `ap/its-ep2-seize-two-threat-nonlethal-attack` | Partial: seize/attack yes; no non-lethal intent (gap 71) |
 | Mask of Power, Discipline+Truth Diff 3, dice 4+10+13 (1:45:08) | `ap/its-ep2-mask-of-power-discipline-truth` | Yes; exposure banked pinned |
 | Hidden Motives trait "I am harmless", opponent roll waived (2:01:00) | `ap/its-ep2-hidden-motives-harmless-trait-gap` | **Gap**: talent absent, no opponent-failure trigger (gap 72) |
-| Getaway audit, 3 Threat bumps Diff 2→4, drive challenge, dice 1+8+9+16 (2:18:54) | `ap/its-ep2-getaway-threat-bump-drive-challenge-divergence` | Divergence: app charges 2 Threat for +2 Difficulty (gap 65) |
+| Getaway audit, 3 Threat bumps Diff 2→4, drive challenge, dice 1+8+9+16 (2:18:54) | `ap/its-ep2-getaway-threat-bump-drive-challenge` | Yes; 3 Threat for +2 under delta+1 pricing (gap 65 closed) |
 
 ### Episode 5 (duel zones, Difficulty/quality dense)
 
 | Moment (episode time) | Scenario | Representable? |
 |---|---|---|
-| Move Difficulty = 2 + assets in zone + Quality (bodkin 3, crysknife 4) (0:46:48) | `ap/its-ep5-asset-in-zone-move-difficulty-divergence` | Divergence: app move is base 2 + zone traits only (gap 66) |
-| Dresden seizes for 2 Threat, subtle move dice 3+17, free keep (0:47:37) | `ap/its-ep5-dresden-seizes-subtle-body-keep-gap` | Partial: enemy seize yes; enemy free keep after subtle invalid (gap 66) |
-| Corrin keep 2 + Quality raise 2, subtle dice 8+6, Momentum 6→2→4 (0:55:11) | `ap/its-ep5-corrin-keep-quality-subtle-divergence` | Divergence: quality price/test-local, move ignores extra-action modifier (gap 66) |
+| Move Difficulty = 2 + assets in zone + Quality (bodkin 3, crysknife 4) (0:46:48) | `ap/its-ep5-asset-in-zone-move-difficulty` | Yes; destination asset 1 + Quality in provenance (gap 66 closed) |
+| Dresden seizes for 2 Threat, subtle move dice 3+17, free keep (0:47:37) | `ap/its-ep5-dresden-seizes-subtle-body-keep` | Yes; enemy free keep after subtle, shield +1 body move (gap 66 closed) |
+| Corrin keep 2 + Quality raise 2, subtle dice 8+6, Momentum 6→2→4 (0:55:11) | `ap/its-ep5-corrin-keep-quality-subtle` | Yes; Quality raise 2 Momentum, scene-long (gap 66 closed) |
 | Extended totals 8/7/7/8, drive-sourced for three Majors (1:12:06) | `ap/its-ep5-extended-totals-major-characters` | Partial: totals yes, requirement source unrecorded (gap 67) |
 | To Fight Someone: +2 bonus Momentum, spend-now trait (1:12:51) | `ap/its-ep5-to-fight-someone-trait-spend` | Partial: surplus trait route; no conflict-win trigger (gap 67) |
 | Enemy seize for 2 Threat declined (1:30:43) | — | Declined price form; no scenario, counted in counters |
-| Resist Voice: 3 Threat sets Diff 3, 2 successes + natural 20, compelled (1:47:22) | `ap/its-ep5-alenia-voice-resist-divergence` | Divergence: NPC Voice spend direction, no compelled state (gap 65) |
+| Resist Voice: 3 Threat sets Diff 3, 2 successes + natural 20, compelled (1:47:22) | `ap/its-ep5-alenia-voice-resist` | Yes; NPC Voice spends Threat, compelled action banked (gap 65 closed) |
 
 ### Episode 4 (sandworm escape as zone conflict)
 
 | Moment (episode time) | Scenario | Representable? |
 |---|---|---|
 | Session pools Threat 6 / Momentum 0, scene decay, GM gifts 2 Momentum (0:11:20) | `ap/its-ep4-session-pools-decay-gift` | Partial: decay/award ledgered; gift is policy, not lifecycle (gap 68) |
-| Voice automatic successes transferred to ally, assist dice 8+9, Diff 4 (0:20:43) | `ap/its-ep4-voice-transfer-assist-divergence` | Divergence: ally one die, Threat price (gap 65) |
+| Voice automatic successes transferred to ally, assist dice 8+9, Diff 4 (0:20:43) | `ap/its-ep4-voice-transfer-assist` | Yes; Voice transfer source/beneficiary, pooled assist (gap 65 closed) |
 | GM spends 2 Threat, trait "leaking fuel" (0:26:25) | `ap/its-ep4-leaking-fuel-trait-threat-spend-gap` | **Gap**: GM trait by Threat spend creates no trait state (gap 68) |
 | Always Watching −2, landing Diff 0, dice 16+20, fractured leg (0:29:28) | `ap/its-ep4-always-watching-landing-fractured-leg` | Partial: talent/complication bank yes; named leg trait absent (gap 68) |
 | Worm sign for 2 Threat, 5×3 grid, leg +1, worm one action/round (0:34:23) | `ap/its-ep4-worm-sign-zone-conflict-setup` | Partial: zones/prices yes; environmental opponent/grid absent (gap 68) |

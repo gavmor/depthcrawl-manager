@@ -330,7 +330,7 @@ to both).
 - Trait/asset modifiers (enable, reduce/increase difficulty) shift
   effective Difficulty, floored at 0 and never clamped above. An impossible action without
   an enabling modifier is blocked before dice or pools move.
-- **Pending test**: Declare a test to negotiate before rolling — statement ruling (Applies/Neither/Contradicts, with the contradiction gate resolved before any roll), difficulty contributions with provenance, price menu (bonus dice, GM Threat raise before dice are bought, Determination +2 automatic successes, Voice where the talent exists), allies, then Roll. Automatic successes count as lead successes for the ally gate. Cancelling refunds priced items by compensating ledger entries.
+- **Pending test**: Declare a test to negotiate before rolling — statement ruling (Applies/Neither/Contradicts, with the contradiction gate resolved before any roll), difficulty contributions with provenance, price menu (bonus dice, GM Threat raise before dice are bought, Determination +2 automatic successes, Voice where the talent exists — including Voice transferred from an ally and an NPC Voice compulsion whose failed resist banks the compelled action — allies, then Roll. Automatic successes count as lead successes for the ally gate, and record their source, beneficiary, and Threat direction. Table pricing variants (a GM Difficulty raise at delta+1 Threat, automatic successes replacing rolled dice) are party pool policy. Cancelling refunds priced items by compensating ledger entries.
 - **Pool ledger**: every Momentum, Threat, and Determination movement is recorded with reason and label; the roller shows per-pool opening/gained/spent/overflowed and recent movements. End Scene decays Momentum by 1 (floor 0); New Adventure resets Threat to 2× player count and Determination to 1.
 - **Extended Tests** accumulate progress toward a requirement;
   complete at ≥ requirement.
@@ -361,8 +361,7 @@ over one zone-adjacency graph. Assets sit in zones; combatants
 have side, tier (Minor/Notable/Major/PC), Skill, and a defeat
 track.
 
-- **Move asset**: Difficulty 2 test; 1 zone, or 2 zones for
-  +2 Momentum charged only on success. Illegal paths are refused
+- **Move asset**: Difficulty 2 test, plus 1 + Quality for each wielded opposing asset in the destination zone (a defensive shield adds 1 − Quality instead), shown in the difficulty provenance; 1 zone, or 2 zones for +2 Momentum charged only on success. Illegal paths are refused
   before dice or Momentum move. **Subtly** makes Keep the
   Initiative free; **Boldly** unlocks shifting an opposing asset
   1 zone. Failure: asset stays, Keep the Initiative forfeited,
@@ -375,7 +374,7 @@ track.
   points, +1 more for 2 Momentum. Full track → pending defeat.
 - **Target asset** directly: Difficulty 2 if unwielded, Contest if
   wielded; removed on success.
-- **Keep the Initiative**: 2 Momentum (2 Threat for enemies) for
+- **Keep the Initiative**: 2 Momentum (2 Threat for enemies; free after a Subtly move, both sides) for
   an extra action at +1 Difficulty or passing to an ally — never
   twice before the opposing side acts. Enemy/PC turn buttons clear
   the lock.

@@ -20,7 +20,7 @@
 
 (def tags #{:pending :held :active :resolved})
 (def kinds #{:complication :question :earmarked-momentum
-             :binding-promise :exposure})
+             :binding-promise :exposure :compelled-action})
 
 (defn ensure-items [party]
   (assoc party
@@ -235,6 +235,17 @@
     :to-cmd (fn [_ [_ item]]
               {:type :banked/resolve :item-id (:id item)
                :resolution :answered})}
+   {:id :obey-compulsion :phase :banked-item
+    :label "Obey compelled action"
+    :teach-key :teach/obey-compulsion
+    :teach-copy "The compelled action happens; resolving it clears the compulsion."
+    :relevant? (fn [_ _ [tag item]]
+                 (and (= :compelled-action (:kind item))
+                      (not= :resolved tag)))
+    :guard-fn (fn [_ _ _] nil)
+    :to-cmd (fn [_ [_ item]]
+              {:type :banked/resolve :item-id (:id item)
+               :resolution :obeyed})}
    {:id :spend-earmark :phase :banked-item
     :label "Spend earmarked Momentum"
     :relevant? (fn [_ _ [tag item]]
@@ -332,7 +343,7 @@
                                         :label (or (:label cmd)
                                                    "Banked item")}
                                        (select-keys
-                                        cmd [:actor-id :source :pinned?
+                                        cmd [:actor-id :target-id :source :pinned?
                                              :held-for :range-widening
                                              :resolves-when :amount])))]
         [:valid (assoc p :last-banked-item added)])
@@ -359,10 +370,16 @@
         (invalid :banked/not-open "That item is already resolved."))
       :banked/resolve
       (if (and tagged (not= :resolved (first tagged)))
-        [:valid (put-item party [:resolved
-                                 (assoc item :resolution
-                                        (or (:resolution cmd)
-                                            :resolved))])]
+        [:valid (let [p (put-item party [:resolved
+                                         (assoc item :resolution
+                                                (or (:resolution cmd)
+                                                    :resolved))])]
+                  (if (and (= :compelled-action (:kind item))
+                           (= (:id item)
+                              (get-in p [:compelled-action
+                                         :item-id])))
+                    (assoc p :compelled-action nil)
+                    p))]
         (invalid :banked/not-open "That item is already resolved."))
       :banked/expire-unpinned
       [:valid (expire-unpinned party)]

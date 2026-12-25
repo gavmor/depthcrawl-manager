@@ -3780,13 +3780,18 @@
                      (boolean (some #(= :award (:reason %))
                                     (:pool-ledger p)))
                      (projections/invariants-hold? p))))}
-   {:name "ap/its-ep2-voice-determination-advisor-divergence"
+   {:name "ap/its-ep2-voice-determination-advisor"
     :context :character
     :provenance {:source :batch-b-ep2 :dice :stated
                  :difficulty :stated :pools :stated
-                 :divergence :threat-price-and-dice-replacement}
+                 :pool-policy :stated}
     :init (fn [_] (its-party {:pools {:momentum 1
-                                      :threat 5}}))
+                                      :threat 5}
+                              :pool-policy
+                              {:difficulty-raise-pricing
+                               :delta-plus-one
+                               :automatic-successes-replace-dice?
+                               true}}))
     :cmds [{:type :test/declare :actor-id :dalessa
             :skill :communicate :drive :power
             :base-difficulty 3}
@@ -3800,28 +3805,33 @@
             :label "Determination"}
            {:type :test/add-automatic-successes
             :successes 1 :kind :voice :label "Voice"}
-           {:type :test/resolve :dice [20 17 17]}
-           {:cmd {:type :test/reroll :talent-id :advisor
-                  :dice [17 17 17]}
-            :expect-invalid? true}]
+           {:type :test/resolve :dice [20]}
+           {:type :test/reroll :talent-id :advisor
+            :source-actor-id :aurelius
+            :dice [17]}]
     ;; narrated (1:13:30-1:17:15): Difficulty 3, GM spends
     ;; 2 Threat to make 4 (Threat 5 -> 3), 1 Momentum buys a
     ;; die, Determination automatic critical (2), Voice
     ;; +1 Threat for 1 automatic success, table rolls ONE
     ;; die (auto successes replace dice in their reading):
     ;; 20, Advisor reroll free, 17, TN 16, 3 successes,
-    ;; fails Difficulty 4. DIVERGENCE (gap 65): app charges
-    ;; 1 Threat for +1 Difficulty, auto successes add to a
-    ;; full 3-die pool, and Advisor reroll is actor-held
-    ;; and Momentum-priced, so the ally reroll is invalid.
+    ;; fails Difficulty 4. Gap 65 closed: pool policy
+    ;; prices the raise at delta+1 Threat, automatic
+    ;; successes replace dice (Determination 1, Voice 1,
+    ;; one rolled), and Aurelius's Advisor rerolls his
+    ;; ally's test free, source recorded.
     :expect (fn [p]
               (and (= 4 (:difficulty (:last-skill-test p)))
                    (= 3 (:successes (:last-skill-test p)))
                    (not (:passed? (:last-skill-test p)))
                    (= 0 (get-in p [:pools :momentum]))
-                   (= 5 (get-in p [:pools :threat]))
+                   (= 4 (get-in p [:pools :threat]))
                    (= 0 (get-in p [:characters :dalessa
                                    :determination]))
+                   (= :aurelius
+                      (:reroll-source-actor-id
+                       (:last-skill-test p)))
+                   (= [17] (:dice (:last-skill-test p)))
                    (projections/invariants-hold? p)))}
    {:name "ap/its-ep2-seize-two-threat-nonlethal-attack"
     :context :campaign
@@ -3943,22 +3953,22 @@
                    (:passed? (:last-skill-test p))
                    (empty? (:scene-traits p))
                    (projections/invariants-hold? p)))}
-   {:name "ap/its-ep2-getaway-threat-bump-drive-challenge-divergence"
+   {:name "ap/its-ep2-getaway-threat-bump-drive-challenge"
     :context :character
     :provenance {:source :batch-b-ep2 :dice :stated
                  :prices :stated :pools :stated
-                 :divergence :threat-price-for-difficulty}
+                 :pool-policy :stated}
     :init (fn [_] (-> (its-party {:pools {:momentum 0
-                                          :threat 7}})
+                                          :threat 7}
+                                  :pool-policy
+                                  {:difficulty-raise-pricing
+                                   :delta-plus-one}})
                       (assoc-in [:characters :dalessa
                                  :determination] 0)))
     :cmds [{:type :test/declare :actor-id :dalessa
             :skill :communicate :drive :power
             :base-difficulty 2}
-           {:type :test/add-difficulty :delta 1
-            :kind :threat-spend
-            :label "GM spends Threat"}
-           {:type :test/add-difficulty :delta 1
+           {:type :test/add-difficulty :delta 2
             :kind :threat-spend
             :label "GM spends Threat"}
            {:type :test/rule-statement
@@ -3975,27 +3985,27 @@
     ;; +1 Determination and a big complication, dice bought
     ;; for 1 then 2 Threat (Threat back to 7), dice
     ;; 1+8+9+16 at TN 16 = 5 successes, +1 Momentum,
-    ;; Determination held. DIVERGENCE (gap 65): app charges
-    ;; 1 Threat per +1 Difficulty (2 total, ending Threat
-    ;; 8), and challenge crosses the drive out without the
-    ;; table's forced complication.
+    ;; Determination held. Gap 65 closed for the price:
+    ;; delta+1 pricing charges 3 Threat for +2. Challenge
+    ;; still crosses the drive out without the table's
+    ;; forced complication (separate gap).
     :expect (fn [p]
               (and (= 4 (:difficulty (:last-skill-test p)))
                    (= 5 (:successes (:last-skill-test p)))
                    (:passed? (:last-skill-test p))
                    (= 1 (get-in p [:pools :momentum]))
-                   (= 8 (get-in p [:pools :threat]))
+                   (= 7 (get-in p [:pools :threat]))
                    (= 1 (get-in p [:characters :dalessa
                                    :determination]))
                    (= :crossed-out
                       (get-in p [:characters :dalessa
                                  :drives :power :status]))
                    (projections/invariants-hold? p)))}
-   {:name "ap/its-ep5-asset-in-zone-move-difficulty-divergence"
+   {:name "ap/its-ep5-asset-in-zone-move-difficulty"
     :context :campaign
     :provenance {:source :batch-b-ep5 :difficulty :stated
                  :quality :stated :dice :reconstructed
-                 :divergence :asset-count-not-in-move-difficulty}
+                 :prices :stated}
     :init (fn [ds]
             (campaign-fixture
              ds {}
@@ -4010,7 +4020,7 @@
                :asset-zones {:crysknife :corrin-left
                              :dresden-crysknife
                              :dresden-right
-                             :bodkin :dresden-right}
+                             :bodkin :body}
                :assets {:crysknife {:owner :corrin
                                     :quality 0
                                     :wielded? true
@@ -4042,28 +4052,32 @@
     ;; base 2, +1 per asset in the destination zone, +1
     ;; more for that asset's Quality: bodkin (Quality 0)
     ;; zone is Difficulty 3, crysknife (Quality 1) zone is
-    ;; Difficulty 4. DIVERGENCE (gap 66): app move is base
-    ;; 2 plus zone traits only; destination assets and
-    ;; their Quality contribute nothing automatically.
+    ;; Difficulty 4. Gap 66 closed: the wielded opposing
+    ;; crysknife in the destination contributes 1 + Quality
+    ;; 1 = +2 in provenance. (Bodkin seeded in the body
+    ;; zone so the destination holds the one stated asset.)
     :expect (fn [c]
               (let [p (:party c)]
-                (and (= 2 (:difficulty
+                (and (= 4 (:difficulty
                            (:last-skill-test p)))
                      (= 4 (:successes (:last-skill-test p)))
                      (= :dresden-right
                         (get-in p [:conflict :asset-zones
                                    :crysknife]))
-                     (not (boolean
-                           (some #(= :asset (:kind %))
-                                 (get-in p [:last-skill-test
-                                            :difficulty-provenance
-                                            :contributions]))))
+                     (boolean
+                      (some #(and (= :asset (:kind %))
+                                  (= 2 (:delta %))
+                                  (= :dresden-crysknife
+                                     (get-in % [:source
+                                                :asset-id])))
+                            (get-in p [:last-skill-test
+                                       :difficulty-provenance
+                                       :contributions])))
                      (projections/invariants-hold? p))))}
-   {:name "ap/its-ep5-dresden-seizes-subtle-body-keep-gap"
+   {:name "ap/its-ep5-dresden-seizes-subtle-body-keep"
     :context :campaign
     :provenance {:source :batch-b-ep5 :dice :stated
-                 :prices :stated :pools :reconstructed
-                 :divergence :enemy-free-keep-after-subtle}
+                 :prices :stated :pools :reconstructed}
     :init (fn [ds]
             (campaign-fixture
              ds {}
@@ -4087,11 +4101,16 @@
                                         :corrin-body}
                         :corrin-body #{:corrin-right}})
                :asset-zones {:dresden-crysknife
-                             :dresden-guard}
+                             :dresden-guard
+                             :shield :corrin-body}
                :assets {:dresden-crysknife
                         {:owner :dresden :quality 1
                          :wielded? true
-                         :label "Crysknife"}}
+                         :label "Crysknife"}
+                        :shield {:owner :corrin :quality 0
+                                 :wielded? true
+                                 :defensive? true
+                                 :label "Shield"}}
                :combatants
                {:corrin {:side :pc :tier :pc :skill 8
                          :zone :corrin-body}
@@ -4109,36 +4128,46 @@
                                :drive :power
                                :focus? true}}}
            {:type :test/resolve :dice [3 17]}
-           {:cmd {:type :conflict/keep-initiative
-                  :spec {:side :enemy
-                         :mode :extra-action}}
-            :expect-invalid? true}]
+           {:type :conflict/keep-initiative
+            :spec {:side :enemy
+                   :mode :extra-action}}
+           {:type :conflict/declare-move
+            :spec {:asset-id :dresden-crysknife
+                   :path [:corrin-body]
+                   :approach :subtly :side :enemy
+                   :test-spec {:char-id :dresden
+                               :skill :battle
+                               :drive :power
+                               :focus? true}}}
+           {:type :test/resolve :dice [3 8]}]
     ;; narrated (0:47:37-0:51:11): GM spends 2 Threat to
     ;; seize initiative for Dresden, subtle move Battle+
     ;; Power TN 15 crit 7, dice 3+17 = 2 successes into the
     ;; empty guard, then keep initiative free after the
     ;; subtle move and move onto the body at Difficulty 3
-    ;; (shield +1). DIVERGENCE (gap 66): the enemy keep
-    ;; form charges 2 Threat even when the subtle move set
-    ;; the keep cost to 0, so at Threat 0 it is invalid.
+    ;; (shield +1). Gap 66 closed: the enemy keep form
+    ;; honours the subtle move's zero keep cost, so it is
+    ;; free at Threat 0, and the defensive shield adds
+    ;; 1 - Quality 0 = +1 to the body move. Body-move dice
+    ;; reconstructed to the narrated success.
     :expect (fn [c]
               (let [p (:party c)]
                 (and (= 0 (get-in p [:pools :threat]))
                      (= :enemy
                         (get-in p [:conflict
                                    :initiative-holder]))
-                     (= 2 (:successes (:last-skill-test p)))
-                     (= :corrin-right
+                     (= 3 (:difficulty (:last-skill-test p)))
+                     (= 3 (:successes (:last-skill-test p)))
+                     (= :corrin-body
                         (get-in p [:conflict :asset-zones
                                    :dresden-crysknife]))
                      (= 0 (get-in p [:conflict
                                      :keep-initiative-cost]))
                      (projections/invariants-hold? p))))}
-   {:name "ap/its-ep5-corrin-keep-quality-subtle-divergence"
+   {:name "ap/its-ep5-corrin-keep-quality-subtle"
     :context :campaign
     :provenance {:source :batch-b-ep5 :dice :stated
-                 :prices :stated :pools :stated
-                 :divergence :quality-and-extra-action-prices}
+                 :prices :stated :pools :stated}
     :init (fn [ds]
             (campaign-fixture
              ds {}
@@ -4182,22 +4211,27 @@
     ;; 2 more Momentum (scene-long, keepable through
     ;; advancement), down to Momentum 2, subtle move
     ;; Difficulty 2 Battle 8 + Power 8 dice 8+6 = 4
-    ;; successes, back up to Momentum 4. DIVERGENCE (gap
-    ;; 66): app Master at Arms quality raise costs 1
-    ;; Momentum and is test-local, and move Difficulty
-    ;; ignores the keep extra-action +1 modifier (attack
-    ;; and target-asset forms include it), so Difficulty
-    ;; stays 2 and final Momentum is 5, not 4.
+    ;; successes, back up to Momentum 4. Gap 66 closed:
+    ;; Master at Arms costs 2 Momentum and the raise is
+    ;; scene-long on the asset, keepable through
+    ;; advancement. Move Difficulty stays the stated 2:
+    ;; the keep extra-action modifier does not apply to
+    ;; moves at this table.
     :expect (fn [c]
               (let [p (:party c)]
                 (and (= 2 (:difficulty
                            (:last-skill-test p)))
                      (= 4 (:successes (:last-skill-test p)))
-                     (= 5 (get-in p [:pools :momentum]))
+                     (= 4 (get-in p [:pools :momentum]))
                      (= 1 (count (get-in p [:last-skill-test
                                             :quality-raises])))
-                     (= 0 (get-in p [:conflict :assets
+                     (= 1 (get-in p [:conflict :assets
                                      :crysknife :quality]))
+                     (= :advancement/asset-quality
+                        (get-in p [:conflict :assets
+                                   :crysknife
+                                   :scene-quality-raise
+                                   :keepable-via]))
                      (= :dresden-body
                         (get-in p [:conflict :asset-zones
                                    :crysknife]))
@@ -4280,20 +4314,31 @@
                               (:label %))
                           (:scene-traits p)))
                    (projections/invariants-hold? p)))}
-   {:name "ap/its-ep5-alenia-voice-resist-divergence"
+   {:name "ap/its-ep5-alenia-voice-resist"
     :context :character
     :provenance {:source :batch-b-ep5 :successes :stated
                  :prices :stated :pools :stated
-                 :dice :reconstructed
-                 :divergence :npc-voice-spend-direction}
-    :init (fn [_] (its-party {:active-id :aurelius
-                              :pools {:momentum 0
-                                      :threat 3}}))
+                 :dice :reconstructed}
+    :init (fn [_] (-> (its-party {:active-id :aurelius
+                                  :pools {:momentum 0
+                                          :threat 3}})
+                      (assoc-in [:characters :alenia]
+                                (its-char :alenia
+                                          {:communicate 8}
+                                          {:power 8 :justice 5
+                                           :truth 5 :faith 5
+                                           :duty 5}
+                                          {:talents
+                                           [{:id :voice}]}))
+                      (update :order conj :alenia)))
     :cmds [{:type :test/declare :actor-id :aurelius
             :skill :discipline :drive :duty
             :base-difficulty 0}
-           {:type :test/add-difficulty :delta 3
-            :kind :talent :label "Voice"}
+           {:type :test/voice-compulsion :successes 3
+            :source-actor-id :alenia
+            :compelled-action
+            {:label "Kill the Tleilaxu"
+             :target-id :faris}}
            {:type :test/buy-die :payment :threat}
            {:type :test/resolve :dice [5 9 20]}]
     ;; narrated (1:47:22-1:50:02): Alenia spends all 3
@@ -4301,18 +4346,27 @@
     ;; Difficulty 3 to resist "kill the Tleilaxu";
     ;; Aurelius Discipline+Duty TN 13, +1 Threat buys a
     ;; die, 2 successes and a natural 20, fails, compelled
-    ;; to move and attack Faris. DIVERGENCE (gap 65): app
-    ;; Voice gains Threat for a PC and has no NPC-spend
-    ;; form, so the contribution is unpriced and Threat
-    ;; ends at 4, not 1; no compelled-action state exists.
+    ;; to move and attack Faris. Gap 65 closed: NPC Voice
+    ;; spends Threat (direction recorded), the automatic
+    ;; successes set the resist Difficulty, and the failed
+    ;; resist banks the compelled action naming its target.
     :expect (fn [p]
               (and (= 3 (:difficulty (:last-skill-test p)))
                    (= 2 (:successes (:last-skill-test p)))
                    (not (:passed? (:last-skill-test p)))
                    (= 1 (:complications
                          (:last-skill-test p)))
-                   (= 4 (get-in p [:pools :threat]))
-                   (nil? (:compelled-action p))
+                   (= 1 (get-in p [:pools :threat]))
+                   (= :faris
+                      (get-in p [:compelled-action
+                                 :target-id]))
+                   (boolean
+                    (some #(and (= :active (first %))
+                                (= :compelled-action
+                                   (:kind (second %)))
+                                (= :faris
+                                   (:target-id (second %))))
+                          (:banked-items p)))
                    (boolean
                     (some #(= "Voice" (:label %))
                           (get-in p [:last-skill-test
@@ -4343,16 +4397,19 @@
                    (boolean (some #(= :award (:reason %))
                                   (:pool-ledger p)))
                    (projections/invariants-hold? p)))}
-   {:name "ap/its-ep4-voice-transfer-assist-divergence"
+   {:name "ap/its-ep4-voice-transfer-assist"
     :context :character
     :provenance {:source :batch-b-ep4 :dice :stated
                  :difficulty :stated :prices :stated
                  :lead-dice :reconstructed
                  :lead-skill :reconstructed
-                 :divergence :ally-dice-and-threat-price}
+                 :pool-policy :stated}
     :init (fn [_] (its-party {:active-id :aurelius
                               :pools {:momentum 2
-                                      :threat 4}}))
+                                      :threat 6}
+                              :pool-policy
+                              {:difficulty-raise-pricing
+                               :delta-plus-one}}))
     :cmds [{:type :test/declare :actor-id :aurelius
             :skill :communicate :drive :duty
             :base-difficulty 3}
@@ -4361,26 +4418,39 @@
             :label "GM spends Threat"}
            {:type :test/add-automatic-successes
             :successes 2 :kind :voice
-            :label "Voice (transferred)"}
-           {:type :test/add-ally :ally-id :corrin}
+            :label "Voice (transferred)"
+            :source-actor-id :dalessa
+            :beneficiary-id :aurelius}
+           {:type :test/add-participant
+            :actor-id :corrin :assistant? true
+            :skill :discipline :drive :faith
+            :bonus-bought 1}
            {:type :test/resolve :dice [18 19]
-            :ally-dice {:corrin 8}}]
+            :participant-dice {:corrin [8 9]}}]
     ;; narrated (0:20:43-0:26:05): daunting Difficulty 3,
     ;; GM spends 2 Threat to make 4 so everyone can aid,
     ;; Duchess Voice +2 Threat for 2 automatic successes
     ;; transferred to Aurelius (Threat back to 6, Momentum
     ;; 2), Corrin Discipline+Faith TN 12 dice 8+9 = 2
     ;; successes, Aurelius already at 4 before rolling.
-    ;; DIVERGENCE (gap 65): app charges 1 Threat for the
-    ;; Difficulty raise, Voice automatic successes belong
-    ;; to the lead test, and an ally contributes one die,
-    ;; so the same stated dice total 3 and fail.
+    ;; Gap 65 closed: delta+1 raise pricing, Voice
+    ;; transfer records Dalessa as source and Aurelius as
+    ;; beneficiary, and Corrin's pooled assistant successes
+    ;; (lead gate opened by the Voice successes) reach 4.
     :expect (fn [p]
               (and (= 4 (:difficulty (:last-skill-test p)))
-                   (= 3 (:successes (:last-skill-test p)))
-                   (not (:passed? (:last-skill-test p)))
+                   (= 4 (:successes (:last-skill-test p)))
+                   (:passed? (:last-skill-test p))
                    (= 2 (get-in p [:pools :momentum]))
-                   (= 5 (get-in p [:pools :threat]))
+                   (= 6 (get-in p [:pools :threat]))
+                   (boolean
+                    (some #(and (= :voice (:kind %))
+                                (= :dalessa
+                                   (:source-actor-id %))
+                                (= :aurelius
+                                   (:beneficiary-id %)))
+                          (get-in p [:pending-test 1
+                                     :automatic-successes])))
                    (projections/invariants-hold? p)))}
    {:name "ap/its-ep4-always-watching-landing-fractured-leg"
     :context :character

@@ -388,11 +388,57 @@
     (initiative-contribution initiative-mod)
     (conj (initiative-contribution initiative-mod))))
 
+(defn destination-asset-contributions
+  "Wielded opposing assets in the destination zone (gap 66):
+   each adds 1 + its Quality to move Difficulty (bodkin
+   Quality 0 zone +1, crysknife Quality 1 zone +2, on base
+   2). A defensive asset (shield) adds 1 - Quality instead:
+   Quality cancels the shield's +1. Own-side and unwielded
+   assets do not hinder the move."
+  [conflict moving-asset-id destination]
+  (let [moving (get (:assets conflict) moving-asset-id)
+        moving-side (get-in conflict [:combatants
+                                      (:owner moving) :side])]
+    (vec
+     (keep-indexed
+      (fn [idx [asset-id asset]]
+        (when (and (not= asset-id moving-asset-id)
+                   (:wielded? asset)
+                   (= destination
+                      (effective-zone conflict asset-id))
+                   (not= (:owner asset) (:owner moving))
+                   (let [side (get-in conflict
+                                      [:combatants
+                                       (:owner asset) :side])]
+                     (or (nil? side) (nil? moving-side)
+                         (not= side moving-side))))
+          (let [quality (or (:quality asset) 0)
+                delta (if (:defensive? asset)
+                        (- 1 quality)
+                        (+ 1 quality))]
+            (when (not (zero? delta))
+              {:id (keyword (str "dc-destination-asset-" idx))
+               :delta delta :kind :asset
+               :label (str (or (:label asset)
+                               (name asset-id))
+                           (if (:defensive? asset)
+                             " shield in destination zone ("
+                             " in destination zone (")
+                           (when (pos? delta) "+") delta
+                           ", Quality " quality ")")
+               :source {:kind :asset :asset-id asset-id
+                        :quality quality
+                        :defensive? (boolean
+                                     (:defensive? asset))
+                        :zone destination}}))))
+      (:assets conflict)))))
+
 (defn move-difficulty-contributions
-  "Move is base Difficulty 2 plus destination zone traits;
-   legacy modifiers append in declare-conflict-test."
-  [{:keys [zone-traits]}]
-  (vec zone-traits))
+  "Move is base Difficulty 2 plus destination-zone asset
+   contributions plus destination zone traits; legacy
+   modifiers append in declare-conflict-test."
+  [{:keys [zone-traits destination-assets]}]
+  (into (vec destination-assets) zone-traits))
 
 (defn target-asset-difficulty-contributions
   "Wielded target-asset is a Contest (base 0 + defence);
@@ -715,8 +761,10 @@
             quality (+ (or (:quality asset) 0)
                        (reduce + 0
                                (map :raise
-                                    (filter #(= asset-id
-                                                (:asset-id %))
+                                    (filter #(and (= asset-id
+                                                     (:asset-id %))
+                                                  (not (:applied-to-asset?
+                                                        %)))
                                             (:quality-raises
                                              resolved-test)))))
             minor? (= :minor (:tier target))
@@ -926,7 +974,10 @@
                     (move-difficulty-contributions
                      (assoc spec :zone-traits
                             (zone-trait-contributions
-                             conflict (last path))))
+                             conflict (last path))
+                            :destination-assets
+                            (destination-asset-contributions
+                             conflict asset-id (last path))))
                     :intent {:kind :conflict-move
                              :label (str "Move asset "
                                          (id-label asset-id))
@@ -1491,11 +1542,16 @@
    {:id :keep-threat :phase :conflict-initiative
     :verb "Keep Initiative"
     :teach-key :teach/keep-threat
-    :teach-copy "Keep the Initiative by adding 2 Threat instead of spending Momentum."
+    :teach-copy "Keep the Initiative by adding Threat instead of spending Momentum (free after a subtly move)."
     :relevant? (fn [_ _ ctx] (= :pc (or (:side ctx) :pc)))
     :price-fn (fn [party ctx]
                 {:pool :threat :direction :gain
-                 :amount (initiative-amount party ctx 2)})
+                 :amount (initiative-amount
+                          party ctx
+                          (or (get-in party
+                                      [:conflict
+                                       :keep-initiative-cost])
+                              2))})
     :guard-fn (keep-guard :pc)
     :to-cmd (fn [_ ctx]
               {:type :conflict/keep-initiative
@@ -1503,15 +1559,25 @@
    {:id :keep-spend-threat :phase :conflict-initiative
     :verb "Keep Initiative"
     :teach-key :teach/keep-spend-threat
-    :teach-copy "Enemy NPCs keep the Initiative by spending 2 Threat."
+    :teach-copy "Enemy NPCs keep the Initiative by spending Threat (free after a subtly move)."
     :relevant? (fn [_ _ ctx] (= :enemy (:side ctx)))
     :price-fn (fn [party ctx]
                 {:pool :threat :direction :spend
-                 :amount (initiative-amount party ctx 2)})
+                 :amount (initiative-amount
+                          party ctx
+                          (or (get-in party
+                                      [:conflict
+                                       :keep-initiative-cost])
+                              2))})
     :guard-fn (fn [dataset party ctx]
                 (or ((keep-guard :enemy) dataset party ctx)
                     (afford :threat
-                            (initiative-amount party ctx 2)
+                            (initiative-amount
+                             party ctx
+                             (or (get-in party
+                                         [:conflict
+                                          :keep-initiative-cost])
+                                 2))
                             party)))
     :to-cmd (fn [_ ctx]
               {:type :conflict/keep-initiative

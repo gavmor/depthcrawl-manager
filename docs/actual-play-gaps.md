@@ -805,6 +805,8 @@ Glass Cannon: first full conflict taught from scratch (ep2), sandworm zone escap
 
 **Priority: High** — Voice is this table's signature mechanic and every form diverges.
 
+**Status 2026-12-25: closed.** Automatic-success entries carry source actor, beneficiary, and direction; Voice transfer (`:source-actor-id`/`:beneficiary-id`) and the NPC-spend compulsion form (`:test/voice-compulsion`, failed resist banks an active compelled-action item naming its target, obey row clears it) are implemented. Difficulty-raise pricing and the dice-replacement reading are party pool policy (`:pool-policy {:difficulty-raise-pricing :delta-plus-one :automatic-successes-replace-dice? true}`), defaulting to 1 Threat per +1 and additive automatic successes. Advisor is an ally reroll, free once per test, source recorded. The four divergence scenarios flipped to stated totals (`ap/its-ep2-voice-determination-advisor`, `ap/its-ep2-getaway-threat-bump-drive-challenge`, `ap/its-ep4-voice-transfer-assist`, `ap/its-ep5-alenia-voice-resist`).
+
 ## 66. Duel asset Difficulty, Quality raise, and enemy free keep
 
 **Evidence.** Move Difficulty taught as base 2 + assets in the destination zone + their Quality (bodkin Quality 0 zone Difficulty 3, crysknife Quality 1 zone Difficulty 4, ep5 0:46:48); shield adds +1 to body moves, Quality cancels it (ep5 0:48:37, 0:53:04). Quality raise costs 2 Momentum, lasts the scene, and can be kept through advancement (ep5 0:55:37). Enemy subtle move keeps initiative free (ep5 0:50:18); Master at Arms pricing is argued as 1 Threat instead of 2, starter card vs sheet (ep5 1:54:17).
@@ -814,6 +816,8 @@ Glass Cannon: first full conflict taught from scratch (ep2), sandworm zone escap
 **Proposed change.** Destination-zone asset contributions in move difficulty provenance (asset + Quality, defensive flag deciding sign); scene-scoped Quality raise with an advancement-keep path; enemy keep descriptor honouring the subtle-move zero cost.
 
 **Priority: High** for duel/conflict-as-built validation at a second table.
+
+**Status 2026-12-25: closed.** Wielded opposing assets in the destination zone contribute 1 + Quality to move Difficulty in provenance; a defensive asset contributes 1 − Quality (shield +1, Quality cancels). Master at Arms costs 2 Momentum (fallback +2 Threat), the raise lands scene-long on the conflict asset with an advancement-keep marker, and cancelling the declared test reverts it with the refund. All keep forms honour the subtle move's zero keep cost, enemy spend form included. The three divergence scenarios flipped to stated totals (`ap/its-ep5-asset-in-zone-move-difficulty`, `ap/its-ep5-dresden-seizes-subtle-body-keep`, `ap/its-ep5-corrin-keep-quality-subtle`). Move Difficulty does not take the keep extra-action modifier, matching the stated Difficulty 2 in the Corrin sequence.
 
 ## 67. Defeat requirement source and conflict-win talent trigger
 

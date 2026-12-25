@@ -1378,9 +1378,8 @@
     ;; rulebook prose in the public dataset.
     :talents [
       {:id :advisor :label "Advisor" :param-type :skill
-       :summary "An ally you advise may reroll; priced in Momentum."
-       :effects [{:kind :reroll :phase :resolved
-                  :price {:pool :momentum :direction :spend :amount 1}}]}
+       :summary "An ally you advise in the bound skill may reroll, free, once per test."
+       :effects [{:kind :reroll :phase :resolved}]}
       {:id :bold :label "Bold" :param-type :skill
        :summary "Bold approaches with the bound skill are easier."
        :effects [{:kind :difficulty-contribution :phase :declared
@@ -1434,9 +1433,9 @@
        :effects [{:kind :automatic-successes :phase :declared
                   :successes 3}]}
       {:id :master-at-arms :label "Master at Arms" :param-type nil
-       :summary "Raise a wielded asset's Quality for the test; Momentum, or double Threat when Momentum is empty."
-       :effects [{:kind :quality-raise :phase :declared
-                  :price {:pool :momentum :direction :spend :amount 1}
+       :summary "Raise a wielded asset's Quality by 1 for the scene for 2 Momentum (or +2 Threat when Momentum is empty); keepable through advancement."
+       :effects [{:kind :quality-raise :phase :declared :scope :scene
+                  :price {:pool :momentum :direction :spend :amount 2}
                   :fallback-price {:pool :threat :direction :gain :amount 2}}]}
       {:id :mask-of-power :label "Mask of Power" :param-type nil
        :summary "Once per scene, a false asset of blackmail enables the test; exposure if the creator is defeated."

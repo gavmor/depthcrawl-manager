@@ -2377,6 +2377,155 @@
              (get-in moved [:conflict :combatants :hero :zone])
              (get-in moved [:pools :threat])])]))
 
+(defn gaps-65-66-checks [dataset]
+  ;; Gap 65: Voice transfer/compulsion direction, pool-policy
+  ;; raise pricing, ally Advisor reroll. Gap 66: destination
+  ;; asset move Difficulty, scene-long Quality raise, enemy
+  ;; free keep after a subtle move.
+  (let [ev (fn [p e] (second (character/step dataset p e)))
+        mk-char (fn [id talents]
+                  {:id id :status :complete :determination 1
+                   :skills {:battle 8 :communicate 8
+                            :discipline 7 :move 5
+                            :understand 5}
+                   :drives {:power {:rating 8 :status :active
+                                    :statement "Power"}
+                            :duty {:rating 8 :status :active
+                                   :statement "Duty"}
+                            :faith {:rating 7 :status :active
+                                    :statement "Faith"}
+                            :justice {:rating 5 :status :active
+                                      :statement "Justice"}
+                            :truth {:rating 5 :status :active
+                                    :statement "Truth"}}
+                   :focuses [] :talents talents :assets []})
+        base (-> (character/new-party)
+                 (assoc :characters
+                        {:hero (mk-char :hero [{:id :master-at-arms}])
+                         :voice-ally (mk-char :voice-ally
+                                              [{:id :voice}])
+                         :advisor (mk-char :advisor
+                                           [{:id :advisor
+                                             :param :communicate}])}
+                        :order [:hero :voice-ally :advisor]
+                        :active-id :hero
+                        :pools {:momentum 6 :threat 3}
+                        :pool-policy
+                        {:difficulty-raise-pricing
+                         :delta-plus-one}))
+        ;; Voice transfer + delta+1 raise: Threat 3 -2 +2 = 3
+        transferred (-> base
+                        (ev {:type :test/declare
+                             :actor-id :hero
+                             :skill :communicate :drive :power
+                             :base-difficulty 3})
+                        (ev {:type :test/add-difficulty :delta 1
+                             :kind :threat-spend
+                             :label "GM spends Threat"})
+                        (ev {:type :test/add-automatic-successes
+                             :successes 2 :kind :voice
+                             :source-actor-id :voice-ally
+                             :beneficiary-id :hero})
+                        (ev {:type :test/resolve
+                             :dice [18 19]}))
+        ;; NPC compulsion: spend 3, resist fails, obey clears
+        compelled (-> (assoc base :pools {:momentum 0
+                                          :threat 3})
+                      (ev {:type :test/declare
+                           :actor-id :hero
+                           :skill :discipline :drive :duty
+                           :base-difficulty 0})
+                      (ev {:type :test/voice-compulsion
+                           :successes 3
+                           :source-actor-id :voice-ally
+                           :compelled-action
+                           {:label "Attack an ally"
+                            :target-id :advisor}})
+                      (ev {:type :test/resolve
+                           :dice [18 19]}))
+        obeyed (ev compelled
+                   {:type :banked/resolve
+                    :item-id (get-in compelled
+                                     [:compelled-action
+                                      :item-id])
+                    :resolution :obeyed})
+        ;; Destination assets + scene Quality + free enemy keep
+        conflict-party
+        (second (conflict/start-conflict
+                 (assoc base :pools {:momentum 6 :threat 0})
+                 {:type :dueling
+                  :zones (conflict/zone-graph
+                          :dueling {:guard #{:body}
+                                    :body #{:guard}})
+                  :asset-zones {:blade :guard
+                                :foe-blade :body
+                                :shield :body}
+                  :assets {:blade {:owner :hero :quality 0
+                                   :wielded? true
+                                   :label "Blade"}
+                           :foe-blade {:owner :foe :quality 1
+                                       :wielded? true
+                                       :label "Foe blade"}
+                           :shield {:owner :foe :quality 1
+                                    :wielded? true
+                                    :defensive? true
+                                    :label "Shield"}}
+                  :combatants
+                  {:hero {:side :pc :tier :pc :skill 8
+                          :zone :guard}
+                   :foe {:side :enemy :tier :major :skill 5
+                         :zone :body}}}))
+        dest (conflict/destination-asset-contributions
+              (:conflict conflict-party) :blade :body)
+        declared (second
+                  (conflict/declare-move
+                   dataset conflict-party
+                   {:asset-id :blade :path [:body]
+                    :approach :subtly
+                    :test-spec {:char-id :hero
+                                :skill :battle
+                                :drive :power}}))
+        raised (ev declared
+                   {:type :test/apply-talent
+                    :talent-id :master-at-arms
+                    :asset-id :blade
+                    :effect-kind :quality-raise})
+        cancelled (ev raised {:type :test/cancel})
+        subtle (assoc-in conflict-party
+                         [:conflict :keep-initiative-cost] 0)
+        free-keep (conflict/keep-initiative
+                   subtle {:side :enemy
+                           :mode :extra-action})]
+    [(check "gap65 voice transfer direction and raise price"
+            [3 2 :voice-ally]
+            [(get-in transferred [:pools :threat])
+             (:successes (:last-skill-test transferred))
+             (:source-actor-id
+              (first (get-in transferred
+                             [:pending-test 1
+                              :automatic-successes])))])
+     (check "gap65 compulsion banks and obey clears"
+            [0 :advisor nil]
+            [(get-in compelled [:pools :threat])
+             (get-in compelled [:compelled-action
+                                :target-id])
+             (:compelled-action obeyed)])
+     (check "gap66 destination asset delta, shield cancelled"
+            [2]
+            [(reduce + 0 (map :delta dest))])
+     (check "gap66 quality raise scene-long, cancel reverts"
+            [1 4 0 6]
+            [(get-in raised [:conflict :assets :blade
+                             :quality])
+             (get-in raised [:pools :momentum])
+             (get-in cancelled [:conflict :assets :blade
+                                :quality])
+             (get-in cancelled [:pools :momentum])])
+     (check "gap66 enemy free keep after subtle at Threat 0"
+            [:valid 0]
+            [(first free-keep)
+             (get-in (second free-keep) [:pools :threat])])]))
+
 (defn house-checks [dataset]
   ;; RFC house-creation: draft checklist, owed items, type
   ;; change keeps domains, invalid commands untouched, trait
@@ -2537,8 +2686,9 @@
                                             (character-checks dataset))
                                       (into (label-projection-checks dataset)
                                             (into (into (observation-law-checks dataset)
-                                                  (into (remaining-affordances-checks dataset)
-                                                        (house-checks dataset)))
+                                                  (into (gaps-65-66-checks dataset)
+                                                        (into (remaining-affordances-checks dataset)
+                                                              (house-checks dataset))))
                                                   (into (dag-tier-checks dataset)
                                                         (run-conflict-checks dataset)))))
                                 (adr345-checks dataset))

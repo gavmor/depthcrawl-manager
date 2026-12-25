@@ -360,6 +360,7 @@
       :test/add-ally (apply-party-result party (test/step deps dataset party event) :test)
       :test/remove-ally (apply-party-result party (test/step deps dataset party event) :test)
       :test/add-automatic-successes (apply-party-result party (test/step deps dataset party event) :test)
+      :test/voice-compulsion (apply-party-result party (test/step deps dataset party event) :test)
       :test/remove-automatic-successes (apply-party-result party (test/step deps dataset party event) :test)
       :test/rule-statement (apply-party-result party (test/step deps dataset party event) :test)
       :test/resolve-contradiction (apply-party-result party (test/step deps dataset party event) :test)

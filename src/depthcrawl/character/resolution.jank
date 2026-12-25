@@ -162,7 +162,11 @@
       {:valid? false :code (:code blocker)
        :errors {:skill-test [(creation/err (:code blocker) (:msg blocker))]}}
       (not (and (integer? skill-rating) (integer? drive-rating)
-                (<= 2 (count dice) 5)
+                ;; Automatic successes that replace dice
+                ;; (pool policy) count toward the pool size:
+                ;; rolled + replaced is the 2-5 pool.
+                (<= 2 (+ (count dice)
+                         (max 0 (or (:replaced-dice opts) 0))) 5)
                 (every? valid-die? dice)
                 (every? (fn [a] (and (valid-die? (:die a))
                                      (integer? (:target a))))

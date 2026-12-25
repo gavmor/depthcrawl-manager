@@ -74,6 +74,34 @@
 (defn- actor [party t] (get (:characters party) (:actor-id t)))
 (defn- auto-total [t] (reduce + 0 (map :successes (:automatic-successes t))))
 
+;; ---------- pool policy (gap 65) ----------
+;; Table-level pricing/reading choices, recorded on the party
+;; with provenance rather than baked into descriptors: the
+;; Inherit table prices a GM Difficulty raise at delta+1
+;; Threat (2 for +1, 3 for +2) and reads automatic successes
+;; as replacing rolled dice; the default table prices 1
+;; Threat per +1 and adds automatic successes to a full pool.
+;; {:pool-policy {:difficulty-raise-pricing :delta-plus-one
+;;                :automatic-successes-replace-dice? true}}
+(defn pool-policy [party] (or (:pool-policy party) {}))
+
+(defn difficulty-raise-amount
+  "Threat price of a GM Difficulty raise of delta under the
+   party's pool policy."
+  [party delta]
+  (case (:difficulty-raise-pricing (pool-policy party))
+    :delta-plus-one (inc delta)
+    (* delta (or (:difficulty-raise-threat-cost
+                  (pool-policy party)) 1))))
+
+(defn replaced-dice [t]
+  (reduce + 0 (map #(or (:replaces-dice %) 0)
+                   (:automatic-successes t))))
+
+(defn- has-talent? [party actor-id talent-id]
+  (boolean (some #(= talent-id (:id %))
+                 (:talents (get (:characters party) actor-id)))))
+
 (def declared-price-menu
   [{:id :buy-die-momentum :phase :declared :label "Buy Bonus Die (Momentum)"
     :teach-key :teach/bonus-die
@@ -102,15 +130,20 @@
     :to-cmd (fn [_ _] {:type :test/buy-die :payment :threat})}
    {:id :raise-difficulty-threat :phase :declared :label "Raise Difficulty (+1)"
     :teach-key :teach/difficulty-raise
-    :teach-copy "GM spends 1 Threat to raise Difficulty by +1, before dice are bought."
+    :teach-copy "GM spends Threat to raise Difficulty by +1, before dice are bought. Price follows the party pool policy (default 1 Threat; some tables charge delta+1)."
     :relevant? (fn [_ _ _] true)
-    :price-fn (fn [_ _] {:pool :threat :direction :spend :amount 1})
+    :price-fn (fn [party _] {:pool :threat :direction :spend
+                             :amount (difficulty-raise-amount party 1)})
     :guard-fn (fn [_ party t]
                 (cond (pos? (get-in t [:dice :bonus-bought] 0))
                       {:code :test/difficulty-after-dice
                        :msg "GM Difficulty raises happen before bonus dice are bought."}
-                      (< (get-in party [:pools :threat] 0) 1)
-                      {:code :pool/insufficient :msg "Need 1 Threat."}
+                      (< (get-in party [:pools :threat] 0)
+                         (difficulty-raise-amount party 1))
+                      {:code :pool/insufficient
+                       :msg (str "Need "
+                                 (difficulty-raise-amount party 1)
+                                 " Threat.")}
                       :else nil))
     :to-cmd (fn [_ _] {:type :test/add-difficulty :delta 1 :kind :threat-spend
                        :label "GM spends Threat"})}
@@ -148,7 +181,59 @@
                       {:code :test/auto-cap :msg "Automatic successes capped at 5."}
                       :else nil))
     :to-cmd (fn [_ _] {:type :test/add-automatic-successes :successes 1
-                       :kind :voice :label "Voice"})}])
+                       :kind :voice :label "Voice"})}
+   {:id :auto-voice-transfer :phase :declared
+    :label "Voice transfer (ally automatic successes)"
+    :teach-key :teach/auto-voice-transfer
+    :teach-copy "An ally with Voice adds 1-3 Threat for that many automatic successes on this Communicate test; source and beneficiary are recorded."
+    :relevant? (fn [_ party t]
+                 (boolean
+                  (some (fn [[id _]]
+                          (and (not= id (:actor-id t))
+                               (has-talent? party id :voice)))
+                        (:characters party))))
+    :price-fn (fn [_ _] {:pool :threat :direction :gain :amount 1})
+    :guard-fn (fn [_ _ t]
+                (cond (not= :communicate (:skill t))
+                      {:code :test/skill-mismatch
+                       :msg "Voice applies to Communicate tests."}
+                      (>= (auto-total t) 5)
+                      {:code :test/auto-cap
+                       :msg "Automatic successes capped at 5."}
+                      :else nil))
+    :to-cmd (fn [party t]
+              {:type :test/add-automatic-successes :successes 1
+               :kind :voice :label "Voice (transferred)"
+               :source-actor-id
+               (first (keep (fn [[id _]]
+                              (when (and (not= id (:actor-id t))
+                                         (has-talent? party id :voice))
+                                id))
+                            (:characters party)))
+               :beneficiary-id (:actor-id t)})}
+   {:id :voice-compulsion :phase :declared
+    :label "Voice compulsion (NPC spends Threat)"
+    :teach-key :teach/voice-compulsion
+    :teach-copy "An NPC with Voice spends 1-3 Threat; that many automatic successes set the Difficulty to resist a compelled action. Failure banks the compulsion."
+    :relevant? (fn [_ party t]
+                 (boolean
+                  (some (fn [[id _]]
+                          (and (not= id (:actor-id t))
+                               (has-talent? party id :voice)))
+                        (:characters party))))
+    :price-fn (fn [_ _] {:pool :threat :direction :spend :amount 1})
+    :guard-fn (fn [_ party _]
+                (when (< (get-in party [:pools :threat] 0) 1)
+                  {:code :pool/insufficient :msg "Need 1 Threat."}))
+    :to-cmd (fn [party t]
+              {:type :test/voice-compulsion :successes 1
+               :source-actor-id
+               (first (keep (fn [[id _]]
+                              (when (and (not= id (:actor-id t))
+                                         (has-talent? party id :voice))
+                                id))
+                            (:characters party)))
+               :compelled-action {:label "Compelled action"}})}])
 
 (defn descriptor [id] (first (filter #(= id (:id %)) declared-price-menu)))
 
@@ -243,7 +328,15 @@
                                       (name kind)))
      :teach-copy (:summary talent)
      :relevant? (fn [_ party t]
-                  (boolean (actor-talent party t talent-id)))
+                  ;; Reroll talents (Advisor/Bolster) are ally
+                  ;; effects: relevant when anyone at the table
+                  ;; holds the talent, not only the actor.
+                  (boolean
+                   (if (= :reroll kind)
+                     (some (fn [[id _]]
+                             (has-talent? party id talent-id))
+                           (:characters party))
+                     (actor-talent party t talent-id))))
      :price-fn (fn [party t] (effect-price effect party t))
      :guard-fn
      (fn [_ party t]
@@ -675,30 +768,105 @@
   (let [cid (keyword (str "dc-" (inc (count (get-in t [:difficulty :contributions])))))
         priced? (= :threat-spend (:kind cmd))
         desc (when priced? (descriptor :raise-difficulty-threat))
-        block (when desc ((:guard-fn desc) dataset party t))]
+        block (when (and desc (integer? (:delta cmd))
+                         (pos? (:delta cmd)))
+                (cond (pos? (get-in t [:dice :bonus-bought] 0))
+                      {:code :test/difficulty-after-dice
+                       :msg "GM Difficulty raises happen before bonus dice are bought."}
+                      (< (get-in party [:pools :threat] 0)
+                         (difficulty-raise-amount party (:delta cmd)))
+                      {:code :pool/insufficient
+                       :msg (str "Need "
+                                 (difficulty-raise-amount
+                                  party (:delta cmd))
+                                 " Threat.")}
+                      :else nil))
+        amount (when (and priced? (integer? (:delta cmd)))
+                 (difficulty-raise-amount party (:delta cmd)))]
     (cond
       block [:invalid block]
       (and (:price cmd) (not priced?))
       (invalid :test/unknown-price "Priced contributions must match a descriptor.")
       (not (integer? (:delta cmd)))
       (invalid :test/bad-delta "Contribution delta must be an integer.")
+      (and priced? (not (pos? (:delta cmd))))
+      (invalid :test/bad-delta "A priced Difficulty raise needs a positive delta.")
       :else
       (apply-priced-op
        party
        (when priced?
-         {:pool :threat :delta -1 :reason :difficulty-raise
+         {:pool :threat :delta (- amount) :reason :difficulty-raise
           :label (or (:label cmd) "GM spends Threat")
-          :source {:kind :pending-test :test-id (:id t) :contribution-id cid}})
+          :source {:kind :pending-test :test-id (:id t) :contribution-id cid
+                   :pricing (:difficulty-raise-pricing
+                             (pool-policy party))}})
        (fn [p seq-n]
          (let [entry (cond-> {:id cid :delta (:delta cmd)
                               :kind (or (:kind cmd) :gm-ruling)
                               :label (or (:label cmd) "Difficulty contribution")
                               :source (or (:source cmd) {:kind :gm})}
-                       priced? (assoc :price {:pool :threat :amount 1})
+                       priced? (assoc :price {:pool :threat
+                                              :direction :spend
+                                              :amount amount})
                        seq-n (assoc :ledger-seq seq-n))]
            [:valid (put p :declared
                         (update-in t [:difficulty :contributions]
                                    (fn [cs] (conj (vec cs) entry))))]))))))
+
+(defn handle-voice-compulsion
+  "NPC Voice form (gap 65): the source spends 1-3 Threat and
+   that many automatic successes become the resist Difficulty
+   contribution; the compelled action rides on the test and
+   banks as an active item if the resist fails. Direction is
+   spend, opposite the PC gain form, and both are labelled."
+  [_dataset party t cmd]
+  (let [successes (:successes cmd)
+        source-id (:source-actor-id cmd)
+        compelled (:compelled-action cmd)]
+    (cond
+      (not (and (integer? successes) (<= 1 successes 3)))
+      (invalid :test/bad-auto "Voice grants 1-3 automatic successes.")
+      (not (has-talent? party source-id :voice))
+      (invalid :talent/not-held "The Voice source does not have Voice.")
+      (= source-id (:actor-id t))
+      (invalid :test/bad-auto
+               "Voice compulsion targets another actor's resist test.")
+      (not (and (map? compelled) (string? (:label compelled))))
+      (invalid :test/bad-compulsion
+               "Compelled action needs a label (and optionally :target-id).")
+      (< (get-in party [:pools :threat] 0) successes)
+      (invalid :pool/insufficient
+               (str "Need " successes " Threat."))
+      :else
+      (let [cid (keyword (str "dc-" (inc (count (get-in t [:difficulty :contributions])))))]
+        (apply-priced-op
+         party
+         {:pool :threat :delta (- successes)
+          :reason :automatic-successes :label "Voice (NPC spends Threat)"
+          :source {:kind :voice-compulsion :test-id (:id t)
+                   :contribution-id cid}
+          :actor-id source-id}
+         (fn [p seq-n]
+           (let [entry (cond-> {:id cid :delta successes
+                                :kind :voice
+                                :label "Voice"
+                                :source {:kind :voice
+                                         :source-actor-id source-id
+                                         :beneficiary-id (:actor-id t)
+                                         :direction :spend}
+                                :price {:pool :threat
+                                        :direction :spend
+                                        :amount successes}}
+                         seq-n (assoc :ledger-seq seq-n))]
+             [:valid (put p :declared
+                          (-> t
+                              (update-in [:difficulty :contributions]
+                                         (fn [cs] (conj (vec cs) entry)))
+                              (assoc :compelled-action
+                                     (assoc compelled
+                                            :source-actor-id source-id
+                                            :actor-id (:actor-id t)
+                                            :successes successes))))])))))))
 
 (defn handle-remove-difficulty [_dataset party t cmd]
   (let [entry (first (filter #(= (:contribution-id cmd) (:id %))
@@ -802,7 +970,12 @@
                           (fn [as] (vec (remove #(= (:ally-id cmd) (:id %)) as)))))])
 
 (defn handle-add-auto [dataset party t cmd]
-  (let [kind (:kind cmd) successes (:successes cmd)]
+  (let [kind (:kind cmd) successes (:successes cmd)
+        source-id (or (:source-actor-id cmd) (:actor-id t))
+        beneficiary-id (or (:beneficiary-id cmd) (:actor-id t))
+        direction (or (:direction cmd) :gain)
+        replace? (boolean (:automatic-successes-replace-dice?
+                           (pool-policy party)))]
     (cond
       (not (and (integer? successes) (pos? successes)))
       (invalid :test/bad-auto "Automatic successes must be a positive integer.")
@@ -812,6 +985,16 @@
       (invalid :test/bad-auto "Determination grants +2 automatic successes.")
       (and (= kind :voice) (not (<= 1 successes 3)))
       (invalid :test/bad-auto "Voice grants 1-3 automatic successes.")
+      (and (= kind :voice) (not (has-talent? party source-id :voice)))
+      (invalid :talent/not-held "The Voice source does not have Voice.")
+      (and (= kind :voice) (not= beneficiary-id (:actor-id t)))
+      (invalid :test/bad-auto
+               "Voice automatic successes benefit this test's actor; name the source, not a third beneficiary.")
+      (and (= kind :voice) (not (contains? #{:gain :spend} direction)))
+      (invalid :test/bad-auto "Voice direction is :gain (PC) or :spend (NPC).")
+      (and (= kind :voice) (= :spend direction)
+           (< (get-in party [:pools :threat] 0) successes))
+      (invalid :pool/insufficient (str "Need " successes " Threat."))
       (and (:price cmd) (not (contains? #{:determination :voice} kind)))
       (invalid :test/unknown-price "Priced automatic successes must match a descriptor.")
       :else
@@ -827,10 +1010,18 @@
                             :reason :automatic-successes :label "Determination"
                             :source {:kind :pending-test :test-id (:id t)}}
                            :voice
-                           {:pool :threat :delta successes
-                            :reason :automatic-successes :label "Voice"
-                            :source {:kind :pending-test :test-id (:id t)}
-                            :actor-id (:actor-id t)}
+                           {:pool :threat
+                            :delta (if (= :spend direction)
+                                     (- successes) successes)
+                            :reason :automatic-successes
+                            :label (if (= :spend direction)
+                                     "Voice (NPC spends Threat)"
+                                     "Voice")
+                            :source {:kind :pending-test :test-id (:id t)
+                                     :source-actor-id source-id
+                                     :beneficiary-id beneficiary-id
+                                     :direction direction}
+                            :actor-id source-id}
                            nil)
                 aid (keyword (str "as-" (inc (count (:automatic-successes t)))))]
             (apply-priced-op
@@ -839,9 +1030,29 @@
                (let [entry (cond-> {:id aid :successes successes :kind kind
                                     :label (or (:label cmd) (name kind))
                                     :timing :pre-roll
+                                    :source-actor-id source-id
+                                    :beneficiary-id beneficiary-id
+                                    :direction direction
                                     :source (or (:source cmd)
-                                                {:kind kind :char-id (:actor-id t)})}
+                                                {:kind kind
+                                                 :char-id source-id
+                                                 :source-actor-id source-id
+                                                 :beneficiary-id beneficiary-id
+                                                 :direction direction})}
+                             ;; Dice-replacement reading (pool
+                             ;; policy): Determination's automatic
+                             ;; critical replaces one die, Voice
+                             ;; replaces one die per success.
+                             replace?
+                             (assoc :replaces-dice
+                                    (case kind
+                                      :determination 1
+                                      :voice successes
+                                      0))
                              movement (assoc :price {:pool (:pool movement)
+                                                     :direction
+                                                     (if (neg? (:delta movement))
+                                                       :spend :gain)
                                                      :amount (if (neg? (:delta movement))
                                                                (- (:delta movement))
                                                                (:delta movement))})
@@ -959,6 +1170,7 @@
                           :comp-widening widening
                           :dice drawn :auto-ones auto-ones
                           :automatic-successes (auto-total t)
+                          :replaced-dice (replaced-dice t)
                           :automatic-success-entries
                           (:automatic-successes t)
                           :allies allies
@@ -1053,6 +1265,31 @@
                                    :participant (:actor-id result)}
                                   "Complication (participant)"))
                                p participant-results)
+                     ;; Failed Voice resist banks the compelled
+                     ;; action as an active, pinned item naming
+                     ;; its target; the party mirror is the
+                     ;; table-visible reminder.
+                     p (if (and (:compelled-action t)
+                                (not passed?))
+                         (let [[p2 item]
+                               (banked/add-item
+                                p :active
+                                {:kind :compelled-action
+                                 :pinned? true
+                                 :label (get-in t [:compelled-action
+                                                   :label])
+                                 :actor-id (:actor-id t)
+                                 :target-id (get-in t [:compelled-action
+                                                       :target-id])
+                                 :source {:kind :voice-compulsion
+                                          :source-actor-id
+                                          (get-in t [:compelled-action
+                                                     :source-actor-id])
+                                          :test-id (:id t)}})]
+                           (assoc p2 :compelled-action
+                                  (assoc (:compelled-action t)
+                                         :item-id (:id item))))
+                         p)
                      resolved-t (assoc t :result result
                                        :participants participants
                                        :surplus-spends [])
@@ -1183,12 +1420,49 @@
                                                        (get-in t [:intent :asset-id]))
                                                    :talent-id talent-id
                                                    :effect-kind :quality-raise
-                                                   :raise 1}
+                                                   :raise 1
+                                                   ;; Scene-long
+                                                   ;; (gap 66): the
+                                                   ;; raise lands on
+                                                   ;; the conflict
+                                                   ;; asset below and
+                                                   ;; outlives this
+                                                   ;; test; cancelling
+                                                   ;; the declared
+                                                   ;; test reverts it
+                                                   ;; with the refund.
+                                                   :scope (or (:scope effect)
+                                                              :scene)
+                                                   :applied-to-asset?
+                                                   (boolean
+                                                    (and (:conflict p)
+                                                         (get-in
+                                                          p [:conflict
+                                                             :assets
+                                                             (or (:asset-id cmd)
+                                                                 (get-in t [:intent :asset-id]))])))}
                                             seq-n (assoc :ledger-seq seq-n)))))
                           t)
                      ;; Mask of Power-style exposure: using the
                      ;; talent banks a bluff that resolves when
                      ;; its creator is defeated.
+                     p (let [raise (last (:quality-raises t2))]
+                         (if (and (= :quality-raise (:kind effect))
+                                  (:applied-to-asset? raise))
+                           (-> p
+                               (update-in [:conflict :assets
+                                           (:asset-id raise)
+                                           :quality]
+                                          (fn [q] (+ (or q 0) 1)))
+                               (assoc-in [:conflict :assets
+                                          (:asset-id raise)
+                                          :scene-quality-raise]
+                                         {:talent-id talent-id
+                                          :actor-id (:actor-id t)
+                                          :scope :scene
+                                          :keepable-via
+                                          :advancement/asset-quality}))
+                           p))
                      p (if (:exposure? effect)
                          (first (banked/add-item
                                  p :active
@@ -1269,13 +1543,32 @@
         effect (first (filter #(= :reroll (:kind %))
                               (talent-effects dataset talent-id)))
         desc (when effect (talent-descriptor dataset talent effect))
-        old (:result t)]
+        old (:result t)
+        ;; Ally reroll (gap 65): the talent holder may be an
+        ;; ally advising this test; source and beneficiary
+        ;; are recorded on the result. Default source is the
+        ;; actor (self reroll talents).
+        source-id (or (:source-actor-id cmd) (:actor-id t))
+        source-talent (first (filter #(= talent-id (:id %))
+                                     (:talents
+                                      (get (:characters party)
+                                           source-id))))]
     (cond
       (nil? effect)
       (invalid :talent/unknown-effect
                "That talent has no reroll effect.")
-      (not (descriptors/relevant? desc dataset party t))
-      (invalid :talent/not-held "The actor does not have that talent.")
+      (nil? source-talent)
+      (invalid :talent/not-held
+               "The reroll source does not have that talent.")
+      (and (:param source-talent)
+           (= :skill (:param-type talent))
+           (not (:skill-substitution effect))
+           (not= (:param source-talent) (:skill t)))
+      (invalid :test/skill-mismatch
+               "That talent is bound to a different skill.")
+      (and (:rerolled? old) (= talent-id (:reroll-talent old)))
+      (invalid :talent/already-applied
+               "That talent already rerolled this test.")
       :else
       (let [block (descriptors/guard desc dataset party t)]
         (if block
@@ -1283,8 +1576,7 @@
           (let [price (effect-price effect party t)
                 ch (actor party t)
                 substitution (case (:skill-substitution effect)
-                               :param (:param (actor-talent
-                                               party t talent-id))
+                               :param (:param source-talent)
                                (:skill-substitution effect))
                 skill (or substitution (:skill t))
                 dice-count (count (:dice old))
@@ -1299,8 +1591,10 @@
                             price :reroll
                             (descriptors/label-of desc party t)
                             {:kind :talent :talent-id talent-id
-                             :effect-kind :reroll :test-id (:id t)}
-                            (:actor-id t)))]
+                             :effect-kind :reroll :test-id (:id t)
+                             :source-actor-id source-id
+                             :beneficiary-id (:actor-id t)}
+                            source-id))]
             (apply-priced-op
              (assoc party :rng rng) movement
              (fn [p seq-n]
@@ -1318,6 +1612,7 @@
                                :dice drawn
                                :auto-ones (:auto-ones old 0)
                                :automatic-successes (auto-total t)
+                               :replaced-dice (replaced-dice t)
                                :automatic-success-entries
                                (:automatic-successes t)
                                :allies (get-in t [:dice :allies])
@@ -1356,6 +1651,9 @@
                                        :modifiers (:modifiers old)
                                        :rerolled? true
                                        :reroll-talent talent-id
+                                       :reroll-source-actor-id source-id
+                                       :reroll-beneficiary-id
+                                       (:actor-id t)
                                        :skill-substitution substitution
                                        ;; Both rolls retained: the
                                        ;; superseded result is history,
@@ -1402,10 +1700,24 @@
              "Choice must be :enemy-shift or :none.")))
 
 (defn handle-cancel [_dataset party t cmd]
-  (if (= false (:refund? cmd))
-    [:valid (assoc party :pending-test nil)]
-    (v/result-bind (refund-all party t (or (:reason cmd) "Test cancelled"))
-                   (fn [p] [:valid (assoc p :pending-test nil)]))))
+  (let [party (reduce (fn [p raise]
+                        (if (and (:applied-to-asset? raise)
+                                 (get-in p [:conflict :assets
+                                            (:asset-id raise)]))
+                          (-> p
+                              (update-in [:conflict :assets
+                                          (:asset-id raise)
+                                          :quality]
+                                         (fn [q] (max 0 (dec (or q 0)))))
+                              (update-in [:conflict :assets
+                                          (:asset-id raise)]
+                                         dissoc :scene-quality-raise))
+                          p))
+                      party (:quality-raises t))]
+    (if (= false (:refund? cmd))
+      [:valid (assoc party :pending-test nil)]
+      (v/result-bind (refund-all party t (or (:reason cmd) "Test cancelled"))
+                     (fn [p] [:valid (assoc p :pending-test nil)])))))
 
 (defn handle-succeed-at-cost [_dataset party t _cmd]
   (let [r (pools/succeed-at-cost party)]
@@ -1612,6 +1924,7 @@
    :test/failure-consequence (wrap #{:resolved} (simple handle-failure-consequence))
    :test/remove-ally (wrap #{:declared} (simple handle-remove-ally))
    :test/add-automatic-successes (wrap #{:declared} (simple handle-add-auto))
+   :test/voice-compulsion (wrap #{:declared} (simple handle-voice-compulsion))
    :test/remove-automatic-successes (wrap #{:declared} (simple handle-remove-auto))
    :test/rule-statement (wrap #{:declared} (simple handle-rule-statement))
    :test/resolve-contradiction (wrap #{:contradicted}
