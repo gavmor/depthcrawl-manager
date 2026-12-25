@@ -2781,7 +2781,7 @@
             :spec {:asset-id :thopter :path [:z1]
                    :approach :subtly
                    :test-spec {:char-id :saba :skill :move
-                               :drive :duty}}}
+                               :drive :duty :focus? true}}}
            {:type :test/add-ally :ally-id :janus}
            {:type :test/resolve :dice [3 2]
             :ally-dice {:janus 1}}
@@ -2795,7 +2795,7 @@
             :spec {:asset-id :thopter :path [:z2 :z3]
                    :approach :subtly :extra-zone? true
                    :test-spec {:char-id :saba :skill :move
-                               :drive :duty}}}
+                               :drive :duty :focus? true}}}
            {:type :test/resolve :dice [2 7]}]
     :expect (fn [c]
               (let [p (:party c)]
@@ -2914,7 +2914,7 @@
             :spec {:asset-id :thopter :path [:z1 :z2]
                    :approach :subtly :extra-zone? true
                    :test-spec {:char-id :saba :skill :move
-                               :drive :duty}}}
+                               :drive :duty :focus? true}}}
            {:type :test/buy-die :payment :momentum}
            {:type :test/add-ally :ally-id :janus}
            {:type :test/resolve :dice [1 5 6]
