@@ -9,7 +9,8 @@
             [depthcrawl.character.resolution :as resolution]
             [depthcrawl.character.pools :as pools]
             [depthcrawl.character.drives :as drives]
-            [depthcrawl.character.test :as test]))
+            [depthcrawl.character.test :as test]
+            [depthcrawl.character.banked :as banked]))
 
 (def char-data creation/char-data)
 (def skill-ids creation/skill-ids)
@@ -45,6 +46,13 @@
 (def next-talent-cost advancement/next-talent-cost)
 (def retrain-talent-cost advancement/retrain-talent-cost)
 (def advancement-invariants-hold? advancement/invariants-hold?)
+(def advancement-ledger-apply advancement/ledger-apply)
+(def advancement-history advancement/history)
+(def advancement-ledger-invariants-hold?
+  advancement/ledger-invariants-hold?)
+(def advancement-catalog advancement/catalog-descriptors)
+(def banked-step banked/step)
+(def banked-invariants-hold? banked/invariants-hold?)
 (def set-field creation/set-field)
 (def select-faction creation/select-faction)
 (def clear-faction creation/clear-faction)
@@ -66,7 +74,11 @@
 (def random-planned-character creation/random-planned-character)
 (def new-party creation/new-party)
 (defn normalize-party [party]
-  (pools/ensure-ledger (creation/normalize-party party)))
+  (-> party
+      creation/normalize-party
+      pools/ensure-ledger
+      banked/ensure-items
+      advancement/ensure-ledger))
 (def validate-party creation/validate-party)
 (def party->edn creation/party->edn)
 (def ally-opts creation/ally-opts)
@@ -237,12 +249,16 @@
                           :award)
 
       :pool/end-scene
-      (apply-party-result party
-                          (pools/ledger-apply
-                           party {:pool :momentum :delta -1
-                                  :reason :scene-decay :label "End of scene"
-                                  :source {:kind :scene} :clamp? true})
-                          :end-scene)
+      ;; End Scene: Momentum decays and every unpinned
+      ;; complication lapses (pinned persist visibly).
+      (let [r (pools/ledger-apply
+               party {:pool :momentum :delta -1
+                      :reason :scene-decay :label "End of scene"
+                      :source {:kind :scene} :clamp? true})]
+        (if (= :valid (first r))
+          (assoc (banked/expire-unpinned (second r))
+                 :last-result [:valid :end-scene])
+          (assoc party :last-result r)))
 
       :pool/new-adventure
       (let [pc (:player-count event)]
@@ -276,7 +292,14 @@
                 (apply-party-result party r2 :new-adventure))))))
 
       :pool/succeed-at-cost
-      (let [result (pools/succeed-at-cost party)]
+      (let [result (let [r (pools/succeed-at-cost party)]
+                     (if (= :valid (first r))
+                       [:valid (banked/create-complications
+                                (second r) 1
+                                (get-in party [:last-skill-test :char-id])
+                                {:kind :succeed-at-cost}
+                                "Complication (succeed at a cost)")]
+                       r))]
         (if (= :valid (first result))
           (assoc (second result) :last-result [:valid :success-at-cost])
           (assoc party :last-result result)))
@@ -324,6 +347,20 @@
       :test/spend-surplus (apply-party-result party (test/step deps dataset party event) :test)
       :test/refund-obtain-info (apply-party-result party (test/step deps dataset party event) :test)
       :test/clear (apply-party-result party (test/step deps dataset party event) :test)
+
+      :test/add-participant (apply-party-result party (test/step deps dataset party event) :test)
+      :test/remove-participant (apply-party-result party (test/step deps dataset party event) :test)
+      :test/apply-talent (apply-party-result party (test/step deps dataset party event) :test)
+      :test/reroll (apply-party-result party (test/step deps dataset party event) :test)
+      :test/failure-consequence (apply-party-result party (test/step deps dataset party event) :test)
+      :banked/apply (apply-party-result party (banked/step dataset party event) :banked)
+      :banked/add (apply-party-result party (banked/step dataset party event) :banked)
+      :banked/hold (apply-party-result party (banked/step dataset party event) :banked)
+      :banked/pin (apply-party-result party (banked/step dataset party event) :banked)
+      :banked/unpin (apply-party-result party (banked/step dataset party event) :banked)
+      :banked/lapse (apply-party-result party (banked/step dataset party event) :banked)
+      :banked/resolve (apply-party-result party (banked/step dataset party event) :banked)
+      :banked/expire-unpinned (apply-party-result party (banked/step dataset party event) :banked)
 
       :test/setup
       (assoc party
@@ -402,11 +439,16 @@
           :char/start-in-play
           (creation/with-result party (creation/start-in-play dataset ch))
           :char/earn-advancement
-          (creation/with-result party (advancement/earn-points dataset ch
-                                               (:points event)))
+          (advancement-event dataset party
+                             {:type :advancement/grant
+                              :char-id (:id ch)
+                              :points (:points event)})
           :char/spend-advancement
-          (creation/with-result party (advancement/spend-points dataset ch
-                                                (:points event)))
+          (advancement-event dataset party
+                             {:type :advancement/grant
+                              :char-id (:id ch)
+                              :points (- (or (:points event) 0))
+                              :label "Advancement Points spent (GM)"})
           :char/skill-test
           (let [result (test/legacy-skill-test deps dataset party event)]
             (if (= :valid (first result))

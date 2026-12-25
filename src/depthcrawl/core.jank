@@ -261,7 +261,7 @@
       [:valid (assoc campaign :campaign/active? true
                      :session s2)])
 
-    (contains? #{"party" "char" "pool" "advancement" "test"}
+    (contains? #{"party" "char" "pool" "advancement" "test" "banked"}
                (namespace (:type cmd)))
     (let [r (character-step* dataset (:party campaign) cmd)]
       (if (= :valid (first r))

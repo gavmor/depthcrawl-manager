@@ -660,6 +660,8 @@
                       :challenge-override-drive nil}
    :extended-tests {} :conflict nil :scene-traits []
    :pending-test nil :pool-ledger [] :next-ledger-seq 1 :next-test-id 1
+   :banked-items [] :next-banked-id 1
+   :advancement-ledger [] :next-advancement-seq 1
    :last-result nil :last-skill-test nil})
 
 (defn- hydrate-conflict
@@ -730,6 +732,11 @@
                :pool-ledger (vec (:pool-ledger party))
                :next-ledger-seq (or (:next-ledger-seq party) 1)
                :next-test-id (or (:next-test-id party) 1)
+               :banked-items (vec (:banked-items party))
+               :next-banked-id (or (:next-banked-id party) 1)
+               :advancement-ledger (vec (:advancement-ledger party))
+               :next-advancement-seq
+               (or (:next-advancement-seq party) 1)
                :conflict (hydrate-conflict (:conflict party))))))
 
 (defn validate-party [dataset party]

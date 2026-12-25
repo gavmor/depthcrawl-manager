@@ -120,6 +120,24 @@
                                             (seq (:categories t))))
                                       (:talents c))
                               "category talents need :categories")
+                       (check (every? (fn [t]
+                                        (every? (fn [e]
+                                                  (contains?
+                                                   #{:automatic-successes
+                                                     :reroll
+                                                     :difficulty-contribution
+                                                     :quality-raise
+                                                     :enabler
+                                                     :surplus-spend}
+                                                   (:kind e)))
+                                                (:effects t)))
+                                      (:talents c))
+                              "talent effects use the closed vocabulary")
+                       (check (every? (fn [t]
+                                        (or (nil? (:summary t))
+                                            (string? (:summary t))))
+                                      (:talents c))
+                              "talent summaries are concise strings")
                        (check (= (count (:archetypes c))
                                  (count (set
                                          (map :id (:archetypes c)))))

@@ -16,7 +16,10 @@
    :impressed-group-this-session?. Drives can never be bought
    with AP (Drive Challenges/Recovery only, ADR-003)."
   (:require [depthcrawl.kernel :as kernel]
+            [depthcrawl.descriptors :as descriptors]
             [depthcrawl.character.rules :as rules]))
+
+(defn- invalid [code msg] [:invalid {:code code :msg msg}])
 
 ;; ---------- costs (section 3.4 formulas) ----------
 
@@ -68,6 +71,114 @@
        (<= (count (:advanced-skills ch))
            (or (:prior-skill-advances ch) 0))))
 
+;; ---------- advancement ledger (RFC section 8) ----------
+;; Append-only, modelled exactly on the pool ledger: opening
+;; balance, closed reason vocabulary, delta/applied, label,
+;; source, and the invariant that applied sums to current AP
+;; per character. ledger-apply is the sole AP writer; earn,
+;; spend, retrain, grant, drive rearrangement, statement
+;; history, and ambition outcomes all write through it (the
+;; last three at delta 0: drives cannot be bought, and a
+;; character's story is auditable in the same strip as their
+;; points). One party ledger filtered by :char-id, matching
+;; the pool ledger's Determination streams; the projection
+;; and campaign export are the per-character contract.
+
+(def ledger-reasons
+  #{:opening-balance :earn-trigger :spend-skill :spend-focus
+    :spend-talent :spend-asset :retrain :gm-adjustment
+    :drive-rearrangement :statement-challenged
+    :ambition-outcome})
+
+(defn ensure-ledger
+  "Synthesise opening-balance entries for characters without
+   one (pre-ledger saves migrate with attribution intact)."
+  [party]
+  (let [party (assoc party
+                     :advancement-ledger
+                     (vec (:advancement-ledger party))
+                     :next-advancement-seq
+                     (or (:next-advancement-seq party) 1))]
+    (reduce (fn [p [id ch]]
+              (if (some #(= id (:char-id %))
+                        (:advancement-ledger p))
+                p
+                (let [ap (or (:advancement-points ch) 0)
+                      seq-n (:next-advancement-seq p)]
+                  (-> p
+                      (update :advancement-ledger conj
+                              {:seq seq-n :char-id id
+                               :reason :opening-balance
+                               :delta ap :applied ap
+                               :before 0 :after ap
+                               :label "Advancement Points carried from save"
+                               :source {:kind :opening}})
+                      (assoc :next-advancement-seq (inc seq-n))))))
+            party (:characters party))))
+
+(defn ledger-apply
+  "Only AP writer. movement {:char-id :delta :reason :label
+   :source}. Negative deltas that exceed AP are invalid and
+   write nothing."
+  [party {:keys [char-id delta reason label source]}]
+  (let [party (ensure-ledger party)
+        ch (get (:characters party) char-id)]
+    (cond
+      (nil? ch)
+      (invalid :advancement/unknown-character
+               "No such character for Advancement.")
+      (not (contains? ledger-reasons reason))
+      (invalid :advancement/unknown-ledger-reason
+               "Advancement ledger reason is not in the closed vocabulary.")
+      (not (integer? delta))
+      (invalid :advancement/bad-delta
+               "Advancement delta must be an integer.")
+      (< (+ (or (:advancement-points ch) 0) delta) 0)
+      (invalid :advancement/insufficient-ap
+               "Not enough Advancement Points.")
+      :else
+      (let [before (or (:advancement-points ch) 0)
+            after (+ before delta)
+            seq-n (:next-advancement-seq party)]
+        [:valid (-> party
+                    (assoc-in [:characters char-id
+                               :advancement-points] after)
+                    (update :advancement-ledger conj
+                            {:seq seq-n :char-id char-id
+                             :reason reason :delta delta
+                             :applied delta :before before
+                             :after after
+                             :label (or label (name reason))
+                             :source (or source {:kind :gm})})
+                    (assoc :next-advancement-seq (inc seq-n)))]))))
+
+(defn history
+  "One character's clean AP history, oldest first."
+  [party char-id]
+  (filterv #(= char-id (:char-id %))
+           (:advancement-ledger (ensure-ledger party))))
+
+(defn ledger-invariants-hold? [party]
+  (let [party (ensure-ledger party)
+        ledger (:advancement-ledger party)]
+    (and (every? (fn [e]
+                   (and (contains? ledger-reasons (:reason e))
+                        (= (:after e) (+ (:before e) (:applied e)))
+                        (not (rules/blank? (:label e)))))
+                 ledger)
+         (or (empty? ledger)
+             (apply < 0 (map :seq ledger)))
+         (every? (fn [[id ch]]
+                   (let [entries (filter #(= id (:char-id %)) ledger)]
+                     (and (= :opening-balance
+                             (:reason (first entries)))
+                          (= (reduce + 0 (map :applied entries))
+                             (or (:advancement-points ch) 0))
+                          (every? (fn [[a b]]
+                                    (= (:after a) (:before b)))
+                                  (partition 2 1 entries)))))
+                 (:characters party)))))
+
 ;; ---------- legacy point adjustments (GM +/-) ----------
 
 (defn earn-points
@@ -114,7 +225,6 @@
    :ambition-major {:points 3}
    :impress-group  {:points 1 :once-per-session? true}})
 
-(defn- invalid [code msg] [:invalid {:code code :msg msg}])
 
 (defn- char-id-of [party cmd]
   (or (:char-id cmd) (:active-id party)))
@@ -162,15 +272,21 @@
          (invalid :advancement/trigger-not-met
                   "Peril earns AP only when the GM spends 4+ Threat at once.")
          :else
-         [:valid (put-character
-                  party
-                  (cond-> (update ch :advancement-points
-                                  (fn [p]
-                                    (+ (or p 0)
-                                       (:points trigger))))
-                    (:once-per-session? trigger)
-                    (assoc :impressed-group-this-session?
-                           true)))])))))
+         (kernel/result-bind
+          (ledger-apply party
+                        {:char-id (:id ch)
+                         :delta (:points trigger)
+                         :reason :earn-trigger
+                         :label (str "Advancement Points earned: "
+                                     (name (:trigger cmd)))
+                         :source {:kind :earn-trigger
+                                  :trigger (:trigger cmd)}})
+          (fn [p]
+            [:valid (if (:once-per-session? trigger)
+                      (assoc-in p [:characters (:id ch)
+                                   :impressed-group-this-session?]
+                                true)
+                      p)])))))))
 
 (defn- new-session [party cmd]
   (let [reset (fn [ch]
@@ -333,6 +449,12 @@
       (not (rules/talent-allowed? dataset ch entry))
       (invalid :advancement/duplicate-talent
                "That Talent is already known.")
+      (and (:requirement (rules/talent-def dataset (:id entry)))
+           (not (:acknowledged? cmd)))
+      (invalid :advancement/requirement-not-acknowledged
+               (str "Acknowledge the requirement first: "
+                    (:requirement
+                     (rules/talent-def dataset (:id entry)))))
       (and (= :retrain mode) (nil? remaining))
       (invalid :advancement/invalid-sacrifice
                "Retraining a Talent sacrifices an existing Talent.")
@@ -397,16 +519,39 @@
                              new-quality)}])))
 
 (defn- spend-ap
-  "Deduct cost from the evaluated character, or fail without
-   touching anything."
-  [party {:keys [cost ch]}]
+  "Deduct cost through the ledger (sole AP writer), or fail
+   without touching anything. The evaluated character carries
+   the upgrade; AP itself moves only in ledger-apply."
+  [party {:keys [cost ch]} mode cmd]
   (if (< (or (:advancement-points ch) 0) cost)
     (invalid :advancement/insufficient-ap
              "Not enough Advancement Points.")
-    [:valid (put-character
-             party
-             (update ch :advancement-points
-                     (fn [p] (- (or p 0) cost))))]))
+    (kernel/result-bind
+     (ledger-apply party
+                   {:char-id (:id ch) :delta (- cost)
+                    :reason (if (= :retrain mode)
+                              :retrain
+                              (case (:upgrade cmd)
+                                :skill :spend-skill
+                                :focus :spend-focus
+                                :talent :spend-talent
+                                :spend-asset))
+                    :label (str "Advancement Points spent: "
+                                (name (:upgrade cmd))
+                                (when (= :retrain mode)
+                                  " (retrain)"))
+                    :source {:kind :upgrade
+                             :upgrade (:upgrade cmd)
+                             :mode mode
+                             :skill (:skill cmd)
+                             :talent (:talent cmd)
+                             :focus (:focus cmd)}})
+     (fn [p]
+       ;; evaluated upgrade lands; AP value comes from ledger
+       [:valid (put-character
+                p (assoc ch :advancement-points
+                         (get-in p [:characters (:id ch)
+                                    :advancement-points])))]))))
 
 (defn- apply-advancement [dataset party cmd mode]
   (kernel/result-bind
@@ -414,7 +559,271 @@
    (fn [ch]
      (kernel/result-bind
       (eval-upgrade dataset ch cmd mode)
-      (fn [evaluated] (spend-ap party evaluated))))))
+      (fn [evaluated] (spend-ap party evaluated mode cmd))))))
+
+;; ---------- grant / rearrangement / statement / ambition ----------
+
+(defn- grant [dataset party cmd]
+  (kernel/result-bind
+   (require-complete-pc dataset party cmd)
+   (fn [ch]
+     (if (integer? (:points cmd))
+       (ledger-apply party
+                     {:char-id (:id ch) :delta (:points cmd)
+                      :reason :gm-adjustment
+                      :label (or (:label cmd)
+                                 "Advancement Points granted (GM)")
+                      :source {:kind :gm-grant}})
+       (invalid :advancement/bad-delta
+                "Grant needs integer :points.")))))
+
+(defn- drive-rearrangement [dataset party cmd]
+  ;; After a timeskip drives may be rearranged: a permutation
+  ;; of the existing ratings, explicitly not an AP spend.
+  (kernel/result-bind
+   (require-complete-pc dataset party cmd)
+   (fn [ch]
+     (let [ratings (:ratings cmd)
+           current (into {} (map (fn [[d e]] [d (:rating e)])
+                                 (:drives ch)))]
+       (cond
+         (not (map? ratings))
+         (invalid :advancement/bad-rearrangement
+                  "Rearrangement needs :ratings {drive rating}.")
+         (not= (set (vals current)) (set (vals ratings)))
+         (invalid :advancement/bad-rearrangement
+                  "Drive ratings rearrange as a permutation; they cannot be bought.")
+         (not= (set (keys current)) (set (keys ratings)))
+         (invalid :advancement/bad-rearrangement
+                  "Rearrangement must name every drive.")
+         :else
+         (kernel/result-bind
+          (ledger-apply party
+                        {:char-id (:id ch) :delta 0
+                         :reason :drive-rearrangement
+                         :label "Drive ratings rearranged (timeskip)"
+                         :source {:kind :timeskip
+                                  :from current :to ratings
+                                  :years-elapsed
+                                  (:years-elapsed cmd)}})
+          (fn [p]
+            [:valid
+             (update-in p [:characters (:id ch) :drives]
+                        (fn [drives]
+                          (into {}
+                                (map (fn [[d e]]
+                                       [d (cond-> (assoc e :rating
+                                                         (get ratings d))
+                                            (get (:statements cmd) d)
+                                            (assoc :statement
+                                                   (get (:statements cmd)
+                                                        d)))])
+                                     drives))))])))))))
+
+(defn- statement-change [dataset party cmd]
+  (kernel/result-bind
+   (require-complete-pc dataset party cmd)
+   (fn [ch]
+     (let [drive (:drive cmd)
+           from (get-in ch [:drives drive :statement])]
+       (cond
+         (not (contains? (:drives ch) drive))
+         (invalid :advancement/unknown-drive "No such drive.")
+         (rules/blank? (:statement cmd))
+         (invalid :advancement/blank-statement
+                  "Statement cannot be blank.")
+         :else
+         (kernel/result-bind
+          (ledger-apply party
+                        {:char-id (:id ch) :delta 0
+                         :reason :statement-challenged
+                         :label (str "Statement changed: "
+                                     (name drive))
+                         :source {:kind :statement :drive drive
+                                  :from from
+                                  :to (:statement cmd)
+                                  :years-elapsed
+                                  (:years-elapsed cmd)
+                                  :forced? (boolean
+                                            (:forced? cmd))}})
+          (fn [p]
+            [:valid (assoc-in p [:characters (:id ch)
+                                 :drives drive :statement]
+                              (:statement cmd))])))))))
+
+(defn- ambition-outcome [dataset party cmd]
+  (kernel/result-bind
+   (require-complete-pc dataset party cmd)
+   (fn [ch]
+     (kernel/result-bind
+      (ledger-apply party
+                    {:char-id (:id ch) :delta 0
+                     :reason :ambition-outcome
+                     :label (str "Ambition outcome: "
+                                 (name (or (:outcome cmd)
+                                           :recorded)))
+                     :source {:kind :ambition
+                              :ambition (:ambition ch)
+                              :outcome (:outcome cmd)}})
+      (fn [p]
+        [:valid (assoc-in p [:characters (:id ch)
+                             :ambition-outcome]
+                          (:outcome cmd))])))))
+
+;; ---------- catalog descriptors (:advancement phase) ----------
+;; Each upgrade row shows cost in its label, requirement
+;; text, and a disabled reason when a prerequisite or cap
+;; blocks it. Requirement acknowledgement is a reversible
+;; checkbox gating the priced commit, never the commit.
+;; Context: {:char-id :retrain? :acknowledged #{talent-id}
+;;           :sacrifice-skill :sacrifice-focus
+;;           :sacrifice-talent}
+
+(defn catalog-descriptors
+  [dataset party ctx]
+  (let [ch (get (:characters party) (:char-id ctx))
+        retrain? (boolean (:retrain? ctx))
+        cost (fn [standard]
+               (if retrain? (retrain-cost standard) standard))
+        ap (or (:advancement-points ch) 0)
+        enabled? (boolean (and ch dataset
+                               (rules/complete? dataset ch)))
+        base-guard (fn [amount blocked]
+                     (cond (not enabled?)
+                           {:code :advancement/not-complete
+                            :msg "Locked until creation complete"}
+                           blocked {:code :advancement/blocked
+                                    :msg blocked}
+                           (< ap amount)
+                           {:code :advancement/insufficient-ap
+                            :msg "Not enough Advancement Points"}
+                           :else nil))
+        row (fn [id verb amount blocked cmd requirement]
+              {:id id :phase :advancement :verb verb
+               :requirement requirement
+               :consequence (if retrain?
+                              :destructive :state-changing)
+               :relevant? (fn [_ _ _] (boolean ch))
+               :price-fn (fn [_ _]
+                           {:pool :advancement :direction :spend
+                            :amount amount})
+               :guard-fn (fn [_ _ _] (base-guard amount blocked))
+               :to-cmd (fn [_ _] cmd)})]
+    (if-not ch
+      []
+      (vec
+       (concat
+        ;; earn triggers
+        (map (fn [[trigger {:keys [points]}]]
+               {:id (keyword (str "earn-" (name trigger)))
+                :phase :advancement
+                :verb (str "Earn Advancement Points: "
+                           (name trigger))
+                :relevant? (fn [_ _ _] true)
+                :price-fn (fn [_ _]
+                            {:pool :advancement :direction :gain
+                             :amount points})
+                :guard-fn (fn [_ _ _]
+                            (cond (not enabled?)
+                                  {:code :advancement/not-complete
+                                   :msg "Locked until creation complete"}
+                                  (and (= :impress-group trigger)
+                                       (:impressed-group-this-session? ch))
+                                  {:code :advancement/already-impressed-group
+                                   :msg "Used this session"}
+                                  :else nil))
+                :to-cmd (fn [_ _]
+                          {:type :advancement/earn
+                           :char-id (:id ch) :trigger trigger})})
+             earn-triggers)
+        ;; skills
+        (for [skill (get-in dataset [:character :skills])
+              :let [rating (get (:skills ch) (:id skill))
+                    blocked (cond (nil? rating) "Blank skill"
+                                  (>= rating 8) "Max 8"
+                                  (contains? (set (:advanced-skills ch))
+                                             (:id skill))
+                                  "Already advanced"
+                                  :else nil)
+                    amount (cost (skill-cost ch))]]
+          (row (keyword (str "raise-" (name (:id skill))))
+               (str "Raise " (:label skill) " " rating "->"
+                    (when rating (inc rating)))
+               amount blocked
+               {:type (if retrain?
+                        :advancement/retrain :advancement/spend)
+                :char-id (:id ch) :upgrade :skill
+                :skill (:id skill)
+                :sacrifice-skill (:sacrifice-skill ctx)}
+               nil))
+        ;; focus + talent generic rows are per-target below
+        (for [skill (get-in dataset [:character :skills])
+              :when (>= (or (get (:skills ch) (:id skill)) 0) 6)
+              :let [amount (cost (focus-cost ch))]]
+          (row (keyword (str "focus-" (name (:id skill))))
+               (str "Add " (:label skill) " focus")
+               amount nil
+               {:type (if retrain?
+                        :advancement/retrain :advancement/spend)
+                :char-id (:id ch) :upgrade :focus
+                :skill (:id skill)
+                :focus (str (:label skill) " focus")
+                :sacrifice-focus (:sacrifice-focus ctx)}
+               "Focus needs its Skill rated 6+"))
+        (for [talent (get-in dataset [:character :talents])
+              :let [amount (cost (talent-cost ch))
+                    held? (boolean
+                           (some #(= (:id talent) (:id %))
+                                 (:talents ch)))
+                    ack-needed? (boolean (:requirement talent))
+                    acked? (contains? (or (:acknowledged ctx) #{})
+                                      (:id talent))
+                    blocked (cond held? "Already known"
+                                  (and ack-needed? (not acked?))
+                                  (str "Acknowledge requirement: "
+                                       (:requirement talent))
+                                  :else nil)]]
+          (assoc (row (keyword (str "talent-" (name (:id talent))))
+                      (str "Buy talent " (:label talent))
+                      amount blocked
+                      {:type (if retrain?
+                               :advancement/retrain
+                               :advancement/spend)
+                       :char-id (:id ch) :upgrade :talent
+                       :talent {:id (:id talent)
+                                :param (case (:param-type talent)
+                                         :skill (:primary-skill ch)
+                                         :drive (:ambition-drive ch)
+                                         :category
+                                         (first (:categories talent))
+                                         nil)}
+                       :acknowledged? acked?
+                       :sacrifice-talent (:sacrifice-talent ctx)}
+                      (:requirement talent))
+                 :summary (:summary talent)
+                 :requires-ack? ack-needed?
+                 :acknowledged? acked?))
+        ;; assets
+        (for [[idx asset] (map-indexed vector (:assets ch))
+              :let [permanent? (:permanent? asset)
+                    amount (if permanent?
+                             (* 2 (inc (or (:quality asset) 0)))
+                             3)
+                    blocked (cond (and retrain? true)
+                                  "Not retrainable"
+                                  (:temporary? asset)
+                                  "Temporary asset"
+                                  :else nil)]]
+          (row (keyword (str "asset-" idx))
+               (if permanent?
+                 (str "Raise " (:label asset) " Quality")
+                 (str "Make " (:label asset) " permanent"))
+               amount (when retrain? blocked)
+               {:type :advancement/spend :char-id (:id ch)
+                :upgrade (if permanent?
+                           :asset-quality :asset-permanent)
+                :asset-idx idx}
+               nil)))))))
 
 ;; ---------- unified step (defmulti on :type) ----------
 
@@ -437,6 +846,18 @@
 
 (defmethod step :advancement/retrain [dataset party cmd]
   (apply-advancement dataset party cmd :retrain))
+
+(defmethod step :advancement/grant [dataset party cmd]
+  (grant dataset party cmd))
+
+(defmethod step :advancement/drive-rearrangement [dataset party cmd]
+  (drive-rearrangement dataset party cmd))
+
+(defmethod step :advancement/statement [dataset party cmd]
+  (statement-change dataset party cmd))
+
+(defmethod step :advancement/ambition-outcome [dataset party cmd]
+  (ambition-outcome dataset party cmd))
 
 (defmethod step :default [_dataset _party cmd]
   (invalid :advancement/unknown-command

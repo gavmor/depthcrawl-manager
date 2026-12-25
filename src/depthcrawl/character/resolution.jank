@@ -11,17 +11,26 @@
   [level]
   (- 21 (v/clamp (or level 1) 1 5)))
 
+(defn comp-min
+  "Complication range floor for a level, widened by active
+   lasting complications (range-widening lowers the floor:
+   20 -> 18 is a range of 18-20)."
+  [comp-level widening]
+  (max 2 (- (comp-min-for-level comp-level) (or widening 0))))
+
 (defn score-die
   "One die vs target: critical (1, or <= skill with focus) = 2
    successes, <= target = 1, else 0. Complication at/above the
-   level's range floor."
-  [die target crit-threshold comp-level]
-  {:die die
-   :successes (cond (<= die crit-threshold) 2
-                    (<= die target) 1
-                    :else 0)
-   :critical? (<= die crit-threshold)
-   :complication? (>= die (comp-min-for-level comp-level))})
+   level's range floor (widened by lasting wounds)."
+  ([die target crit-threshold comp-level]
+   (score-die die target crit-threshold comp-level 0))
+  ([die target crit-threshold comp-level widening]
+   {:die die
+    :successes (cond (<= die crit-threshold) 2
+                     (<= die target) 1
+                     :else 0)
+    :critical? (<= die crit-threshold)
+    :complication? (>= die (comp-min comp-level widening))}))
 
 (def roll-outcome-monoid
   "Uniform aggregation for lead + ally dice: dice concatenate,
@@ -50,10 +59,10 @@
                             {})
    :total-complications (if (:complication? scored) 1 0)})
 
-(defn- outcome-of-dice [dice target crit comp-level comp-targets]
+(defn- outcome-of-dice [dice target crit comp-level comp-targets & [widening]]
   (v/fold-map roll-outcome-monoid
               (fn [d] (score-die->outcome
-                       (score-die d target crit comp-level)
+                       (score-die d target crit comp-level widening)
                        comp-targets))
               dice))
 
@@ -165,7 +174,8 @@
       (let [target (+ skill-rating drive-rating)
             focus? (focus-applies? ch skill opts)
             crit (if focus? skill-rating 1)
-            lead (outcome-of-dice dice target crit comp-level [(:id ch)])
+            lead (outcome-of-dice dice target crit comp-level [(:id ch)]
+                                  (:comp-widening opts))
             ally-outcomes (mapv (fn [a]
                                   (resolve-ally-outcome (:id ch) a
                                                         comp-level))
@@ -190,7 +200,8 @@
          :auto-ones auto-ones
          :focus? focus? :focus-label (:focus-label opts)
          :crit-threshold crit :comp-level comp-level
-         :comp-min (comp-min-for-level comp-level)
+         :comp-min (comp-min comp-level (:comp-widening opts))
+         :comp-widening (or (:comp-widening opts) 0)
          :dice dice :per-die (vec (take (count dice)
                                         (:dice combined)))
           :lead-successes lead-total

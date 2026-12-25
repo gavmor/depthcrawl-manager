@@ -2,8 +2,11 @@
   "Pending-test roller (RFC): tagged union nil|[:declared t]|[:contradicted t]|[:resolved t],
    priced descriptors shared by projection+validator, ledgered prices."
   (:require [depthcrawl.kernel :as v]
+            [depthcrawl.descriptors :as descriptors]
+            [depthcrawl.character.rules :as rules]
             [depthcrawl.character.creation :as creation]
             [depthcrawl.character.resolution :as resolution]
+            [depthcrawl.character.banked :as banked]
             [depthcrawl.character.pools :as pools]))
 
 (defn invalid [code msg] [:invalid {:code code :msg msg}])
@@ -46,7 +49,15 @@
 (defn collect-ledger-seqs [t]
   (vec (concat (keep :ledger-seq (get-in t [:difficulty :contributions]))
                (keep :ledger-seq (:automatic-successes t))
-               (get-in t [:dice :bonus-ledger-seqs]))))
+               (get-in t [:dice :bonus-ledger-seqs])
+               (keep :ledger-seq (:quality-raises t))
+               (mapcat (fn [participant]
+                         (concat (get-in participant
+                                         [:dice :bonus-ledger-seqs])
+                                 (keep :ledger-seq
+                                       (:automatic-successes
+                                        participant))))
+                       (:participants t)))))
 
 (defn refund-all [party t label]
   (reduce (fn [acc seq-id]
@@ -63,7 +74,7 @@
 (defn- auto-total [t] (reduce + 0 (map :successes (:automatic-successes t))))
 
 (def declared-price-menu
-  [{:id :buy-die-momentum :label "Buy Bonus Die (Momentum)"
+  [{:id :buy-die-momentum :phase :declared :label "Buy Bonus Die (Momentum)"
     :teach-key :teach/bonus-die
     :teach-copy "Bonus dice cost 1, then 2, then 3 Momentum (max 3)."
     :relevant? (fn [_ _ _] true)
@@ -78,7 +89,7 @@
                         {:code :bonus-momentum :msg "Insufficient Momentum."}
                         :else nil)))
     :to-cmd (fn [_ _] {:type :test/buy-die :payment :momentum})}
-   {:id :buy-die-threat :label "Buy Bonus Die (+Threat)"
+   {:id :buy-die-threat :phase :declared :label "Buy Bonus Die (+Threat)"
     :teach-key :teach/bonus-die-threat
     :teach-copy "Pay the escalating 1/2/3 die cost by adding Threat."
     :relevant? (fn [_ _ _] true)
@@ -88,7 +99,7 @@
     :guard-fn (fn [_ _ t] (when (>= (get-in t [:dice :bonus-bought] 0) 3)
                             {:code :bonus-cap :msg "Max 3 bonus dice already bought."}))
     :to-cmd (fn [_ _] {:type :test/buy-die :payment :threat})}
-   {:id :raise-difficulty-threat :label "Raise Difficulty (+1)"
+   {:id :raise-difficulty-threat :phase :declared :label "Raise Difficulty (+1)"
     :teach-key :teach/difficulty-raise
     :teach-copy "GM spends 1 Threat to raise Difficulty by +1, before dice are bought."
     :relevant? (fn [_ _ _] true)
@@ -102,7 +113,7 @@
                       :else nil))
     :to-cmd (fn [_ _] {:type :test/add-difficulty :delta 1 :kind :threat-spend
                        :label "GM spends Threat"})}
-   {:id :auto-determination :label "Automatic Successes +2 (Determination)"
+   {:id :auto-determination :phase :declared :label "Automatic Successes +2 (Determination)"
     :teach-key :teach/auto-determination
     :teach-copy "Spend 1 Determination when your Drive Statement applies: +2 successes."
     :relevant? (fn [_ _ _] true)
@@ -123,7 +134,7 @@
                         :else nil)))
     :to-cmd (fn [_ _] {:type :test/add-automatic-successes :successes 2
                        :kind :determination :label "Determination"})}
-   {:id :auto-voice :label "Voice (automatic Communicate successes)"
+   {:id :auto-voice :phase :declared :label "Voice (automatic Communicate successes)"
     :teach-key :teach/auto-voice
     :teach-copy "Add 1-3 Threat for that many automatic Communicate successes."
     :relevant? (fn [_ party t]
@@ -141,17 +152,337 @@
 (defn descriptor [id] (first (filter #(= id (:id %)) declared-price-menu)))
 
 (def core-spend-menu
-  [{:id :obtain-information :label "Obtain Information" :amount 1
-    :reason :obtain-information :teach-copy "1 Momentum per question; refunded if GM cannot answer."}
-   {:id :create-trait :label "Create a Trait" :amount 2
-    :reason :create-trait :teach-copy "2 Momentum."}
-   {:id :create-asset :label "Create an Asset" :amount 2
-    :reason :create-asset :teach-copy "2 Momentum, +2 more to make permanent."}])
+  [{:id :obtain-information :phase :resolved :verb "Obtain Information"
+    :label "Obtain Information" :amount 1
+    :reason :obtain-information :teach-copy "1 Momentum per question; refunded if GM cannot answer. The owed question is banked until answered."}
+   {:id :create-trait :phase :resolved :verb "Create a Trait"
+    :label "Create a Trait" :amount 2
+    :reason :create-trait :teach-copy "2 Momentum. With a zone target in a conflict, the trait lands on that zone."}
+   {:id :create-asset :phase :resolved :verb "Create an Asset"
+    :label "Create an Asset" :amount 2
+    :reason :create-asset :teach-copy "2 Momentum, +2 more to make permanent (captives carried by a character: 2+2)."}])
 
-(defn spend-menu [dataset]
-  (concat core-spend-menu
-          (map (fn [d] (assoc d :reason :narrative-purchase :dataset? true))
-               (:spend-menu dataset))))
+;; ---------- talent effects: closed vocabulary, data-only ----------
+;; Dataset talent entries declare :effects as data; core owns
+;; what each kind means (RFC section 5). A talent with no
+;; effect entries is displayed content the table adjudicates.
+(def effect-kinds
+  #{:automatic-successes :reroll :difficulty-contribution
+    :quality-raise :enabler :surplus-spend})
+
+(defn talent-effects
+  "Valid (closed-vocabulary) effect entries for a talent.
+   Unknown kinds are ignored here and reported by schema
+   validation; a dataset cannot invent a mechanic."
+  [dataset talent-id]
+  (vec (filter #(contains? effect-kinds (:kind %))
+               (:effects (rules/talent-def dataset talent-id)))))
+
+(defn effect-phase [kind]
+  (if (contains? #{:reroll :surplus-spend} kind)
+    :resolved :declared))
+
+(defn- actor-talent [party t talent-id]
+  (first (filter #(= talent-id (:id %))
+                 (:talents (actor party t)))))
+
+(defn- effect-price [effect party _t]
+  (let [price (:price effect)
+        fallback (:fallback-price effect)]
+    (cond
+      (and fallback price (= :momentum (:pool price))
+           (= :spend (:direction price))
+           (< (get-in party [:pools :momentum] 0) (:amount price)))
+      fallback
+      :else price)))
+
+(defn- talent-applied? [t talent-id kind]
+  (boolean
+   (or (some #(and (= talent-id (get-in % [:source :talent-id]))
+                   (= kind (get-in % [:source :effect-kind])))
+             (get-in t [:difficulty :contributions]))
+       (some #(and (= talent-id (get-in % [:source :talent-id]))
+                   (= kind (get-in % [:source :effect-kind])))
+             (get-in t [:difficulty :feasibility :enablers]))
+       (some #(and (= talent-id (get-in % [:source :talent-id]))
+                   (= kind (get-in % [:source :effect-kind])))
+             (:automatic-successes t))
+       (some #(and (= talent-id (:talent-id %))
+                   (= kind (:effect-kind %)))
+             (:quality-raises t)))))
+
+(defn talent-descriptor
+  "One descriptor row for a dataset talent effect. Relevance
+   is 'the actor has this talent and the test is in this
+   phase'; there are no per-talent surfaces."
+  [dataset talent effect]
+  (let [talent-id (:id talent)
+        kind (:kind effect)
+        verb (or (:verb effect)
+                 (str (:label talent) " "
+                      (case kind
+                        :reroll "reroll"
+                        :automatic-successes
+                        (str "automatic successes +"
+                             (:successes effect))
+                        :difficulty-contribution
+                        (str "difficulty "
+                             (when (pos? (:delta effect)) "+")
+                             (:delta effect))
+                        :quality-raise "raise asset Quality +1"
+                        :enabler "enables the test"
+                        :surplus-spend "surplus spend"
+                        (name kind))))]
+    {:id (keyword (str (name talent-id) "-" (name kind)))
+     :phase (effect-phase kind)
+     :verb verb
+     :talent-id talent-id
+     :effect effect
+     :teach-key (keyword "teach" (str (name talent-id) "-"
+                                      (name kind)))
+     :teach-copy (:summary talent)
+     :relevant? (fn [_ party t]
+                  (boolean (actor-talent party t talent-id)))
+     :price-fn (fn [party t] (effect-price effect party t))
+     :guard-fn
+     (fn [_ party t]
+       (let [price (effect-price effect party t)]
+         (cond
+           (and (not (:repeatable? effect))
+                (talent-applied? t talent-id kind)
+                (not= :reroll kind))
+           {:code :talent/already-applied
+            :msg "That talent effect is already applied to this test."}
+           (and (:skill effect) (not= (:skill effect) (:skill t)))
+           {:code :test/skill-mismatch
+            :msg (str (:label talent) " applies to "
+                      (name (:skill effect)) " tests.")}
+           (and (:skills effect)
+                (not (contains? (set (:skills effect)) (:skill t))))
+           {:code :test/skill-mismatch
+            :msg (str (:label talent) " does not apply to this skill.")}
+           (and (= :automatic-successes kind)
+                (> (+ (auto-total t) (or (:successes effect) 0)) 5))
+           {:code :test/auto-cap
+            :msg "Automatic successes capped at 5."}
+           (and (= :quality-raise kind)
+                (nil? (get-in t [:intent :asset-id])))
+           {:code :talent/no-asset
+            :msg "Quality raise needs a conflict asset on this test."}
+           (and price (= :spend (:direction price))
+                (< (if (= :determination (:pool price))
+                     (or (:determination (actor party t)) 0)
+                     (get-in party [:pools (:pool price)] 0))
+                   (:amount price)))
+           {:code :pool/insufficient
+            :msg (str "Need " (:amount price) " "
+                      (descriptors/pool-label (:pool price)) ".")}
+           (and (= :reroll kind)
+                (not= :skill-test (get-in t [:intent :kind]
+                                          :skill-test)))
+           {:code :test/reroll-conflict
+            :msg "Reroll is available on skill tests; conflict continuations have already landed."}
+           :else nil)))
+     :to-cmd (fn [_ _]
+               (case kind
+                 :reroll {:type :test/reroll :talent-id talent-id}
+                 :surplus-spend {:type :test/spend-surplus
+                                 :on (keyword
+                                      (str (name talent-id)
+                                           "-surplus-spend"))
+                                 :talent-id talent-id
+                                 :amount (get-in effect
+                                                 [:price :amount])}
+                 {:type :test/apply-talent :talent-id talent-id
+                  :effect-kind kind}))}))
+
+(defn talent-descriptors [dataset]
+  (vec (mapcat (fn [talent]
+                 (map (fn [effect]
+                        (talent-descriptor dataset talent effect))
+                      ;; Voice keeps its static parameterised row
+                      (remove #(= :auto-voice (:descriptor-id %))
+                              (talent-effects dataset (:id talent)))))
+               (get-in dataset [:character :talents]))))
+
+(defn descriptor-registry
+  "The one registry: declared price menu + core/dataset
+   surplus menu + talent effects, each row phase-tagged.
+   declared-price-menu and core-spend-menu are its :declared
+   and :resolved slices; conflict, banked-item, and
+   advancement slices live with their contexts and share
+   this shape."
+  [dataset]
+  (vec (concat declared-price-menu
+               (map (fn [d]
+                      (assoc d
+                             :price-fn
+                             (fn [_ _]
+                               {:pool :momentum :direction :spend
+                                :amount (:amount d)})
+                             :relevant? (fn [_ _ _] true)
+                             :guard-fn
+                             (fn [_ party _]
+                               (when (< (get-in party
+                                                [:pools :momentum] 0)
+                                        (:amount d))
+                                 {:code :momentum/insufficient
+                                  :msg "Insufficient Momentum."}))
+                             :to-cmd
+                             (fn [_ _]
+                               {:type :test/spend-surplus
+                                :on (:id d) :amount (:amount d)
+                                :label (:label d)})))
+                    core-spend-menu)
+               (map (fn [d]
+                      (assoc d :phase :resolved
+                             :reason :narrative-purchase
+                             :dataset? true
+                             :verb (or (:verb d) (:label d))
+                             :price-fn
+                             (fn [_ _]
+                               {:pool (or (:pool d) :momentum)
+                                :direction (or (:direction d) :spend)
+                                :amount (:amount d)})
+                             :relevant? (fn [_ _ _] true)
+                             :guard-fn (fn [_ _ _] nil)
+                             :to-cmd
+                             (fn [_ _]
+                               {:type :test/spend-surplus
+                                :on (:id d) :amount (:amount d)
+                                :label (:label d)})))
+                    (:spend-menu dataset))
+               (talent-descriptors dataset))))
+
+(defn descriptors-for-phase [dataset phase]
+  (filterv #(= phase (:phase %)) (descriptor-registry dataset)))
+
+(defn spend-menu
+  "Resolved surplus menu. With party+test, talent surplus
+   spends join only for actors holding the talent."
+  ([dataset] (spend-menu dataset nil nil))
+  ([dataset party t]
+   (concat core-spend-menu
+           (map (fn [d] (assoc d :phase :resolved
+                               :reason :narrative-purchase
+                               :dataset? true))
+                (:spend-menu dataset))
+           (when (and party t)
+             (keep (fn [d]
+                     (when (and (= :surplus-spend
+                                   (get-in d [:effect :kind]))
+                                (descriptors/relevant?
+                                 d dataset party t))
+                       {:id (keyword (str (name (:talent-id d))
+                                          "-surplus-spend"))
+                        :phase :resolved
+                        :verb (:verb d)
+                        :label (:verb d)
+                        :amount (get-in d [:effect :price :amount])
+                        :pool (get-in d [:effect :price :pool]
+                                      :momentum)
+                        :direction (get-in d [:effect :price
+                                              :direction] :spend)
+                        :reason :talent-effect
+                        :talent-id (:talent-id d)
+                        :teach-copy (:teach-copy d)}))
+                   (talent-descriptors dataset))))))
+
+;; ---------- group / opposed participants ----------
+;; One pending test, more participant rows (RFC section 6).
+;; The lead participant is the existing test fields; each
+;; additional participant carries actor, skill, drive, focus,
+;; per-character Difficulty as its own provenance list, dice,
+;; and result. An opponent participant's successes set the
+;; lead's Difficulty as a contribution. Assistant successes
+;; pool into the lead total only when the lead scored at
+;; least 1 success of their own (locked ruling); Momentum is
+;; total combined successes above Difficulty. Commanded units
+;; are participants with a defeat track instead of a sheet.
+
+(defn participant-entry
+  "Normalize a participant spec against the roster. Sheet
+   participants derive ratings from their character;
+   commanded units carry explicit ratings and a defeat track.
+   nil when unrated."
+  [party spec]
+  (let [actor-id (:actor-id spec)
+        ch (get (:characters party) actor-id)
+        skill (or (:skill spec) :battle)
+        drive (or (:drive spec) :duty)
+        skill-rating (or (:skill-rating spec) (get (:skills ch) skill))
+        drive-rating (or (:drive-rating spec)
+                         (get-in ch [:drives drive :rating]))]
+    (when (and actor-id (integer? skill-rating)
+               (integer? drive-rating))
+      {:actor-id actor-id :skill skill :drive drive
+       :skill-rating skill-rating :drive-rating drive-rating
+       :focus? (boolean (:focus? spec))
+       :assistant? (boolean (:assistant? spec))
+       :opponent? (boolean (:opponent? spec))
+       :commanded-unit? (boolean (:commanded-unit? spec))
+       :quality (or (:quality spec) 0)
+       :difficulty {:base (max 0 (or (:base-difficulty spec)
+                                     (:difficulty spec) 1))
+                    :contributions (vec (:contributions spec))}
+       :dice {:bonus-bought (or (:bonus-bought spec) 0)
+              :bonus-ledger-seqs []}
+       :automatic-successes (vec (:automatic-successes spec))
+       :defeat-track (when (or (:commanded-unit? spec)
+                               (:defeat-track spec))
+                       (merge {:progress 0
+                               :requirement (+ skill-rating
+                                               (or (:defensive-quality
+                                                    spec) 0))}
+                              (:defeat-track spec)))
+       :result nil})))
+
+(defn participant-effective [participant]
+  (max 0 (+ (get-in participant [:difficulty :base] 1)
+            (reduce + 0 (map :delta
+                             (get-in participant
+                                     [:difficulty :contributions]))))))
+
+(defn participant-provenance [participant]
+  (let [raw (+ (get-in participant [:difficulty :base] 1)
+               (reduce + 0 (map :delta
+                                (get-in participant
+                                        [:difficulty :contributions]))))]
+    {:base (get-in participant [:difficulty :base] 1)
+     :contributions (vec (get-in participant
+                                 [:difficulty :contributions]))
+     :raw raw :effective (max 0 raw) :clamped? (neg? raw)}))
+
+(defn- score-participant [participant dice comp-level widening]
+  (let [target (+ (:skill-rating participant)
+                  (:drive-rating participant))
+        crit (if (:focus? participant)
+               (:skill-rating participant) 1)
+        per-die (mapv (fn [d]
+                        (resolution/score-die d target crit
+                                              comp-level widening))
+                      dice)
+        rolled (reduce + 0 (map :successes per-die))
+        auto (reduce + 0 (map :successes
+                              (:automatic-successes participant)))
+        successes (+ rolled auto)
+        difficulty (participant-effective participant)
+        complications (count (filter :complication? per-die))]
+    {:actor-id (:actor-id participant)
+     :skill (:skill participant) :drive (:drive participant)
+     :target target :crit-threshold crit
+     :dice (vec dice) :per-die per-die
+     :rolled-successes rolled :automatic-successes auto
+     :successes successes
+     :difficulty difficulty
+     :difficulty-provenance (participant-provenance participant)
+     :passed? (>= successes difficulty)
+     :margin (- successes difficulty)
+     :surplus (max 0 (- successes difficulty))
+     :complications complications
+     :opponent? (boolean (:opponent? participant))
+     :assistant? (boolean (:assistant? participant))
+     :commanded-unit? (boolean (:commanded-unit? participant))}))
 
 ;; ---------- handlers ----------
 (defn- statement-snapshot [party actor-id drive]
@@ -182,6 +513,9 @@
                :dice {:bonus-bought 0 :bonus-ledger-seqs [] :auto-ones 0
                       :allies []}
                :automatic-successes []
+               :participants (vec (keep #(participant-entry party %)
+                                        (:participants cmd)))
+               :quality-raises []
                :intent (or (:intent cmd) {:label "Skill test" :kind :skill-test})
                :declared-at {:scene (:scene party) :session (:session party)}}]
         [:valid (-> party (pools/ensure-ledger) (put :declared t)
@@ -320,27 +654,63 @@
                           :enablers (vec (:enablers cmd))}))])
 
 (defn handle-buy-die [dataset party t cmd]
-  (let [desc (descriptor (if (= :threat (:payment cmd))
+  ;; Price-menu descriptors apply per selected participant:
+  ;; buying a die for a participant ledgers with their actor id
+  ;; and grows their pool, not the lead's.
+  (let [participant-id (:participant-id cmd)
+        participant (when participant-id
+                      (first (filter #(= participant-id
+                                         (:actor-id %))
+                                     (:participants t))))
+        bought (if participant-id
+                 (get-in participant [:dice :bonus-bought] 0)
+                 (get-in t [:dice :bonus-bought] 0))
+        desc (descriptor (if (= :threat (:payment cmd))
                            :buy-die-threat :buy-die-momentum))
-        block (if (contains? #{:momentum :threat} (:payment cmd))
-                ((:guard-fn desc) dataset party t)
-                {:code :bonus-payment :msg "Pay Momentum or add Threat."})]
+        block (cond
+                (not (contains? #{:momentum :threat} (:payment cmd)))
+                {:code :bonus-payment :msg "Pay Momentum or add Threat."}
+                (and participant-id (nil? participant))
+                {:code :test/no-participant :msg "No such participant."}
+                (>= bought 3)
+                {:code :bonus-cap :msg "Max 3 bonus dice already bought."}
+                (and (= :momentum (:payment cmd))
+                     (< (get-in party [:pools :momentum] 0)
+                        (nth pools/bonus-die-costs bought)))
+                {:code :bonus-momentum :msg "Insufficient Momentum."}
+                :else nil)]
     (if block
       [:invalid block]
-      (let [price ((:price-fn desc) party t)]
+      (let [amount (nth pools/bonus-die-costs bought)
+            price {:pool (:payment cmd)
+                   :direction (if (= :threat (:payment cmd))
+                                :gain :spend)
+                   :amount amount}]
         (apply-priced-op
          party {:pool (:pool price)
-                :delta (if (= :spend (:direction price))
-                         (- (:amount price)) (:amount price))
+                :delta (descriptors/price-delta price)
                 :reason :bonus-die :label "Buy bonus die"
-                :source {:kind :pending-test :test-id (:id t)}
-                :actor-id (:actor-id t)}
+                :source {:kind :pending-test :test-id (:id t)
+                         :participant participant-id}
+                :actor-id (or participant-id (:actor-id t))}
          (fn [p seq-n]
            [:valid (put p :declared
-                        (-> t
-                            (update-in [:dice :bonus-bought] inc)
-                            (update-in [:dice :bonus-ledger-seqs]
-                                       (fn [s] (conj (vec s) seq-n)))))]))))))
+                        (if participant-id
+                          (update t :participants
+                                  (fn [ps]
+                                    (mapv (fn [participant]
+                                            (if (= participant-id
+                                                   (:actor-id participant))
+                                              (-> participant
+                                                  (update-in [:dice :bonus-bought] inc)
+                                                  (update-in [:dice :bonus-ledger-seqs]
+                                                             (fn [s] (conj (vec s) seq-n))))
+                                              participant))
+                                          ps)))
+                          (-> t
+                              (update-in [:dice :bonus-bought] inc)
+                              (update-in [:dice :bonus-ledger-seqs]
+                                         (fn [s] (conj (vec s) seq-n))))))]))))))
 
 (defn handle-add-ally [_dataset party t cmd]
   (let [ally (cond
@@ -446,53 +816,462 @@
       (let [bonus (get-in t [:dice :bonus-bought] 0)
             auto-ones (get-in t [:dice :auto-ones] 0)
             allies0 (vec (get-in t [:dice :allies]))
+            participants0 (vec (:participants t))
             explicit (:dice cmd)
             pool-size (v/clamp (+ 2 bonus) 2 5)
-            ;; explicit dice = drawn dice (auto-ones prepended by resolution);
-            ;; RNG path draws pool-auto-ones lead dice then ally dice.
-            [drawn ally-dice rng]
+            participant-pool (fn [participant]
+                               (v/clamp (+ (if (:assistant? participant)
+                                             1 2)
+                                           (get-in participant
+                                                   [:dice :bonus-bought]
+                                                   0))
+                                        1 5))
+            ;; explicit dice = drawn dice (auto-ones prepended by
+            ;; resolution); RNG draws lead, then allies, then
+            ;; participants in declared order.
+            [drawn ally-dice participant-dice rng]
             (if explicit
               [(vec explicit)
-               (mapv (fn [a] (or (get (:ally-dice cmd) (:id a)) (:die a))) allies0)
+               (mapv (fn [a] (or (get (:ally-dice cmd) (:id a))
+                                 (:die a))) allies0)
+               (mapv (fn [participant]
+                       (vec (or (get (:participant-dice cmd)
+                                     (:actor-id participant))
+                                (:dice participant))))
+                     participants0)
                (:rng party)]
               (let [need (max 0 (- pool-size auto-ones))
                     [lead seed1] ((v/draw-n-d20 need) (:rng party))
-                    [ad seed2] ((v/draw-n-d20 (count allies0)) seed1)]
-                [lead ad seed2]))
+                    [ad seed2] ((v/draw-n-d20 (count allies0)) seed1)
+                    [pd seed3]
+                    (reduce (fn [[acc seed] participant]
+                              (let [[dice next-seed]
+                                    ((v/draw-n-d20
+                                      (participant-pool participant))
+                                     seed)]
+                                [(conj acc dice) next-seed]))
+                            [[] seed2] participants0)]
+                [lead ad pd seed3]))
             allies (mapv (fn [a d] (assoc a :die d)) allies0 ally-dice)
-            prov (provenance t)
-            result (resolution/resolve-skill-test
-                    dataset ch
-                    {:skill (:skill t) :drive (:drive t)
-                     :difficulty (:effective prov) :modifiers []
-                     :focus? (:focus? t) :focus-label (:focus-label t)
-                     :comp-level (:comp-level t)
-                     :dice drawn :auto-ones auto-ones
-                     :automatic-successes (auto-total t)
-                     :automatic-success-entries (:automatic-successes t)
-                     :allies allies
-                     :momentum (get-in party [:pools :momentum] 0)
-                     :allow-crossed-drive? true})]
-        (if (not (:valid? result))
-          [:invalid (or (:errors result) {:code :skill-test-invalid})]
-          (let [result (assoc result
+            participant-results
+            (mapv (fn [participant dice]
+                    (score-participant
+                     participant dice (:comp-level t)
+                     (banked/range-widening-for
+                      party (:actor-id participant))))
+                  participants0 participant-dice)
+            opponent-results (filter :opponent? participant-results)
+            opponent-successes (reduce + 0 (map :successes
+                                                opponent-results))
+            prov0 (provenance t)
+            prov (if (seq opponent-results)
+                   (let [contribution
+                         {:id :dc-opponent
+                          :delta opponent-successes
+                          :kind :opposed
+                          :label (str "Opponent successes (+"
+                                      opponent-successes ")")
+                          :source {:kind :opposed-participant
+                                   :actor-ids
+                                   (mapv :actor-id
+                                         opponent-results)}}
+                         raw (+ (:raw prov0) opponent-successes)]
+                     (assoc prov0
+                            :contributions
+                            (conj (:contributions prov0) contribution)
+                            :raw raw :effective (max 0 raw)
+                            :clamped? (neg? raw)))
+                   prov0)
+            widening (banked/range-widening-for party (:actor-id t))
+            lead-result (resolution/resolve-skill-test
+                         dataset ch
+                         {:skill (:skill t) :drive (:drive t)
+                          :difficulty (:effective prov) :modifiers []
+                          :focus? (:focus? t)
+                          :focus-label (:focus-label t)
+                          :comp-level (:comp-level t)
+                          :comp-widening widening
+                          :dice drawn :auto-ones auto-ones
+                          :automatic-successes (auto-total t)
+                          :automatic-success-entries
+                          (:automatic-successes t)
+                          :allies allies
+                          :momentum (get-in party [:pools :momentum] 0)
+                          :allow-crossed-drive? true})]
+        (if (not (:valid? lead-result))
+          [:invalid (or (:errors lead-result)
+                        {:code :skill-test-invalid})]
+          (let [;; Pooled surplus, gated by the lead (locked
+                ;; ruling): assistant successes enter the total
+                ;; only when the lead scored at least 1 of their
+                ;; own; Momentum is combined successes above
+                ;; Difficulty.
+                assistant-successes
+                (if (pos? (:lead-successes lead-result))
+                  (reduce + 0
+                          (map :successes
+                               (remove :opponent?
+                                       participant-results)))
+                  0)
+                successes (+ (:successes lead-result)
+                             assistant-successes)
+                difficulty (:effective prov)
+                passed? (>= successes difficulty)
+                surplus (if passed? (- successes difficulty) 0)
+                momentum (get-in party [:pools :momentum] 0)
+                participants
+                (mapv (fn [participant result]
+                        (let [track (:defeat-track participant)
+                              won? (and passed?
+                                        (> successes
+                                           opponent-successes))
+                              track (when track
+                                      (if (and (:opponent? participant)
+                                               won?)
+                                        (let [progress
+                                              (+ (:progress track)
+                                                 2 (:quality participant))]
+                                          (assoc track
+                                                 :progress progress
+                                                 :status
+                                                 (if (>= progress
+                                                         (:requirement
+                                                          track))
+                                                   :defeated :active)))
+                                        track))]
+                          (cond-> (assoc participant :result result)
+                            track (assoc :defeat-track track))))
+                      participants0 participant-results)
+                result (assoc lead-result
+                              :successes successes
+                              :passed? passed?
+                              :excess-successes surplus
+                              :surplus surplus
+                              :pooled-surplus surplus
+                              :assistant-successes assistant-successes
+                              :opponent-successes opponent-successes
+                              :margin (- successes difficulty)
+                              :participants participant-results
+                              :quality-raises (vec (:quality-raises t))
+                              :momentum-generated
+                              (min surplus (- 6 momentum))
+                              :momentum-after
+                              (+ momentum
+                                 (min surplus (- 6 momentum)))
                               :difficulty-provenance prov
                               :base-difficulty (:base prov)
                               :intent (:intent t)
                               :test-id (:id t)
-                              :surplus (:excess-successes result)
                               :modifiers (vec (:modifiers t)))
                 party1 (assoc party :rng rng)]
             (v/result-bind
-             (pools/bank-surplus party1 (:excess-successes result)
+             (pools/bank-surplus party1 surplus
                                  {:kind :pending-test :test-id (:id t)}
                                  (:actor-id t)
                                  (get-in t [:intent :label]))
              (fn [p]
-               (let [resolved-t (assoc t :result result :surplus-spends [])
+               (let [;; Complications become pending banked items
+                     ;; automatically: the reminder is structural.
+                     p (banked/create-complications
+                        p (:complications result) (:actor-id t)
+                        {:kind :pending-test :test-id (:id t)}
+                        (str "Complication ("
+                             (get-in t [:intent :label]
+                                     "skill test") ")"))
+                     p (reduce (fn [acc result]
+                                 (banked/create-complications
+                                  acc (:complications result)
+                                  (:actor-id result)
+                                  {:kind :pending-test
+                                   :test-id (:id t)
+                                   :participant (:actor-id result)}
+                                  "Complication (participant)"))
+                               p participant-results)
+                     resolved-t (assoc t :result result
+                                       :participants participants
+                                       :surplus-spends [])
                      p2 (assoc (put p :resolved resolved-t)
                                :last-skill-test result)]
                  (cont dataset p2 resolved-t))))))))))
+
+(defn handle-add-participant [_dataset party t cmd]
+  (let [entry (participant-entry party cmd)]
+    (cond
+      (nil? entry)
+      (invalid :test/bad-participant
+               "Participant needs a rated skill and drive (or explicit ratings for a commanded unit).")
+      (= (:actor-id entry) (:actor-id t))
+      (invalid :test/bad-participant
+               "The lead is already a participant.")
+      (some #(= (:actor-id entry) (:actor-id %)) (:participants t))
+      (invalid :test/bad-participant "Participant already on this test.")
+      :else
+      [:valid (put party :declared
+                   (update t :participants
+                           (fn [ps] (conj (vec ps) entry))))])))
+
+(defn handle-remove-participant [_dataset party t cmd]
+  (let [entry (first (filter #(= (:actor-id cmd) (:actor-id %))
+                             (:participants t)))]
+    (if (nil? entry)
+      (invalid :test/no-participant "No such participant.")
+      (v/result-bind
+       (reduce (fn [acc seq-id]
+                 (v/result-bind
+                  acc
+                  (fn [p]
+                    (refund-priced-op
+                     p seq-id nil "Participant withdrawn"
+                     {:kind :pending-test :test-id (:id t)}
+                     (fn [p2] [:valid p2])))))
+               [:valid party]
+               (reverse (get-in entry [:dice :bonus-ledger-seqs])))
+       (fn [p]
+         [:valid (put p :declared
+                      (update t :participants
+                              (fn [ps]
+                                (vec (remove
+                                      #(= (:actor-id cmd)
+                                          (:actor-id %))
+                                      ps)))))])))))
+
+(defn handle-apply-talent [dataset party t cmd]
+  (let [talent-id (:talent-id cmd)
+        talent (rules/talent-def dataset talent-id)
+        effects (talent-effects dataset talent-id)
+        effect (first (filter #(= (:effect-kind cmd) (:kind %))
+                              effects))
+        desc (when effect (talent-descriptor dataset talent effect))]
+    (cond
+      (nil? talent)
+      (invalid :talent/unknown "Unknown talent.")
+      (nil? effect)
+      (invalid :talent/unknown-effect
+               "That talent has no such effect in the closed vocabulary.")
+      (not (descriptors/relevant? desc dataset party t))
+      (invalid :talent/not-held "The actor does not have that talent.")
+      :else
+      (let [block (descriptors/guard desc dataset party t)]
+        (if block
+          [:invalid block]
+          (let [price (effect-price effect party t)
+                movement (when price
+                           (descriptors/movement
+                            price :talent-effect
+                            (descriptors/label-of desc party t)
+                            {:kind :talent :talent-id talent-id
+                             :effect-kind (:kind effect)
+                             :test-id (:id t)}
+                            (:actor-id t)))]
+            (apply-priced-op
+             party movement
+             (fn [p seq-n]
+               (let [source {:kind :talent :talent-id talent-id
+                             :effect-kind (:kind effect)
+                             :char-id (:actor-id t)}
+                     t2 (case (:kind effect)
+                          :difficulty-contribution
+                          (update-in
+                           t [:difficulty :contributions]
+                           (fn [cs]
+                             (conj (vec cs)
+                                   (cond-> {:id (keyword
+                                                 (str "dc-talent-"
+                                                      (name talent-id)))
+                                            :delta (:delta effect)
+                                            :kind :talent
+                                            :label (str (:label talent)
+                                                        " ("
+                                                        (when (pos? (:delta effect)) "+")
+                                                        (:delta effect)
+                                                        ")")
+                                            :source source}
+                                     seq-n (assoc :ledger-seq seq-n)))))
+                          :enabler
+                          (update-in
+                           t [:difficulty :feasibility :enablers]
+                           (fn [es]
+                             (conj (vec es)
+                                   {:label (str (:label talent)
+                                                " enables")
+                                    :source source})))
+                          :automatic-successes
+                          (update t :automatic-successes
+                                  (fn [es]
+                                    (conj (vec es)
+                                          (cond-> {:id (keyword
+                                                        (str "as-talent-"
+                                                             (name talent-id)))
+                                                   :successes (:successes effect)
+                                                   :kind :talent
+                                                   :label (:label talent)
+                                                   :timing :pre-roll
+                                                   :source source}
+                                            seq-n (assoc :ledger-seq seq-n)))))
+                          :quality-raise
+                          (update t :quality-raises
+                                  (fn [qs]
+                                    (conj (vec qs)
+                                          (cond-> {:asset-id
+                                                   (or (:asset-id cmd)
+                                                       (get-in t [:intent :asset-id]))
+                                                   :talent-id talent-id
+                                                   :effect-kind :quality-raise
+                                                   :raise 1}
+                                            seq-n (assoc :ledger-seq seq-n)))))
+                          t)
+                     ;; Mask of Power-style exposure: using the
+                     ;; talent banks a bluff that resolves when
+                     ;; its creator is defeated.
+                     p (if (:exposure? effect)
+                         (first (banked/add-item
+                                 p :active
+                                 {:kind :exposure
+                                  :label (str (:label talent) " bluff")
+                                  :actor-id (:actor-id t)
+                                  :source source
+                                  :resolves-when
+                                  {:creator-defeated (:actor-id t)}}))
+                         p)]
+                 [:valid (put p :declared t2)])))))))))
+
+(defn handle-reroll [dataset party t cmd]
+  (let [talent-id (:talent-id cmd)
+        talent (rules/talent-def dataset talent-id)
+        effect (first (filter #(= :reroll (:kind %))
+                              (talent-effects dataset talent-id)))
+        desc (when effect (talent-descriptor dataset talent effect))
+        old (:result t)]
+    (cond
+      (nil? effect)
+      (invalid :talent/unknown-effect
+               "That talent has no reroll effect.")
+      (not (descriptors/relevant? desc dataset party t))
+      (invalid :talent/not-held "The actor does not have that talent.")
+      :else
+      (let [block (descriptors/guard desc dataset party t)]
+        (if block
+          [:invalid block]
+          (let [price (effect-price effect party t)
+                ch (actor party t)
+                substitution (case (:skill-substitution effect)
+                               :param (:param (actor-talent
+                                               party t talent-id))
+                               (:skill-substitution effect))
+                skill (or substitution (:skill t))
+                dice-count (count (:dice old))
+                [drawn rng] (if (:dice cmd)
+                              [(vec (:dice cmd)) (:rng party)]
+                              ((v/draw-n-d20
+                                (max 0 (- dice-count
+                                          (:auto-ones old 0))))
+                               (:rng party)))
+                movement (when price
+                           (descriptors/movement
+                            price :reroll
+                            (descriptors/label-of desc party t)
+                            {:kind :talent :talent-id talent-id
+                             :effect-kind :reroll :test-id (:id t)}
+                            (:actor-id t)))]
+            (apply-priced-op
+             (assoc party :rng rng) movement
+             (fn [p seq-n]
+               (let [result0 (resolution/resolve-skill-test
+                              dataset ch
+                              {:skill skill :drive (:drive t)
+                               :difficulty (:difficulty old)
+                               :modifiers []
+                               :focus? (:focus? t)
+                               :focus-label (:focus-label t)
+                               :comp-level (:comp-level t)
+                               :comp-widening
+                               (banked/range-widening-for
+                                p (:actor-id t))
+                               :dice drawn
+                               :auto-ones (:auto-ones old 0)
+                               :automatic-successes (auto-total t)
+                               :automatic-success-entries
+                               (:automatic-successes t)
+                               :allies (get-in t [:dice :allies])
+                               :momentum (get-in p [:pools :momentum] 0)
+                               :allow-crossed-drive? true})]
+                 (if (not (:valid? result0))
+                   [:invalid (or (:errors result0)
+                                 {:code :skill-test-invalid})]
+                   (let [assistant (or (:assistant-successes old) 0)
+                         assistant (if (pos? (:lead-successes result0))
+                                     assistant 0)
+                         successes (+ (:successes result0) assistant)
+                         difficulty (:difficulty old)
+                         passed? (>= successes difficulty)
+                         surplus (if passed?
+                                   (- successes difficulty) 0)
+                         result (assoc result0
+                                       :successes successes
+                                       :passed? passed?
+                                       :excess-successes surplus
+                                       :surplus surplus
+                                       :pooled-surplus surplus
+                                       :assistant-successes assistant
+                                       :opponent-successes
+                                       (:opponent-successes old)
+                                       :margin (- successes difficulty)
+                                       :participants (:participants old)
+                                       :quality-raises
+                                       (:quality-raises old)
+                                       :difficulty-provenance
+                                       (:difficulty-provenance old)
+                                       :base-difficulty
+                                       (:base-difficulty old)
+                                       :intent (:intent t)
+                                       :test-id (:id t)
+                                       :modifiers (:modifiers old)
+                                       :rerolled? true
+                                       :reroll-talent talent-id
+                                       :skill-substitution substitution
+                                       ;; Both rolls retained: the
+                                       ;; superseded result is history,
+                                       ;; never overwritten silently.
+                                       :history
+                                       (conj (vec (:history old)) old))
+                         delta (- surplus
+                                  (or (:excess-successes old) 0))
+                         extra-comp (max 0 (- (:complications result)
+                                              (:complications old)))]
+                     (v/result-bind
+                      (if (zero? delta)
+                        [:valid p]
+                        (pools/ledger-apply
+                         p {:pool :momentum :delta delta
+                            :reason :reroll
+                            :label "Reroll surplus adjustment"
+                            :source {:kind :pending-test
+                                     :test-id (:id t)
+                                     :talent-id talent-id}
+                            :actor-id (:actor-id t)
+                            :clamp? true}))
+                      (fn [p2]
+                        (let [p3 (banked/create-complications
+                                  p2 extra-comp (:actor-id t)
+                                  {:kind :pending-test
+                                   :test-id (:id t)
+                                   :reroll talent-id}
+                                  "Complication (reroll)")
+                              t2 (assoc t :result result)]
+                          [:valid (assoc (put p3 :resolved t2)
+                                         :last-skill-test result)]))))))))))))))
+
+(defn handle-failure-consequence [_dataset party t cmd]
+  ;; Failed subtle/bold move consequence choice (RFC section
+  ;; 4): enemy moves one asset, or no extra movement. Reuses
+  ;; the pending enemy-shift state; no consequence engine.
+  (case (:choice cmd)
+    :enemy-shift
+    [:valid (assoc-in party [:conflict :pending-enemy-shift?] true)]
+    :none
+    [:valid (assoc-in party [:conflict :pending-enemy-shift?] false)]
+    (invalid :test/unknown-consequence
+             "Choice must be :enemy-shift or :none.")))
 
 (defn handle-cancel [_dataset party t cmd]
   (if (= false (:refund? cmd))
@@ -503,12 +1282,17 @@
 (defn handle-succeed-at-cost [_dataset party t _cmd]
   (let [r (pools/succeed-at-cost party)]
     (if (= :valid (first r))
-      (let [p (second r)]
+      (let [p (banked/create-complications
+               (second r) 1 (:actor-id t)
+               {:kind :pending-test :test-id (:id t)
+                :succeed-at-cost true}
+               "Complication (succeed at a cost)")]
         [:valid (put p :resolved (assoc t :result (:last-skill-test p)))])
       r)))
 
 (defn handle-spend-surplus [dataset party t cmd]
-  (let [item (first (filter #(= (:on cmd) (:id %)) (spend-menu dataset)))
+  (let [item (first (filter #(= (:on cmd) (:id %))
+                            (spend-menu dataset party t)))
         amount (or (:amount cmd) (:amount item))]
     (cond
       (nil? item) (invalid :test/unknown-spend "Unknown surplus spend.")
@@ -519,33 +1303,113 @@
       (and (not (:dataset? item)) (not= :obtain-information (:on cmd))
            (not= :create-asset (:on cmd)) (not= amount (:amount item)))
       (invalid :test/bad-amount "Spend amount does not match the menu price.")
+      (and (= :create-trait (:on cmd)) (:zone cmd)
+           (nil? (:conflict party)))
+      (invalid :conflict/none
+               "Zone traits need an active conflict.")
+      (and (= :create-asset (:on cmd)) (:carrier-id cmd)
+           (nil? (:conflict party)))
+      (invalid :conflict/none
+               "Carrier placement needs an active conflict.")
       :else
       (v/result-bind
        (pools/ledger-apply party {:pool (or (:pool item) :momentum)
                                   :delta (if (= :gain (:direction item))
                                            amount (- amount))
                                   :reason (:reason item)
-                                  :label (or (:label cmd) (:label item))
+                                  :label (or (:label cmd) (:label item)
+                                             (:verb item))
                                   :source {:kind :pending-test
                                            :test-id (:id t)
-                                           :menu-id (:id item)}
+                                           :menu-id (:id item)
+                                           :talent-id (:talent-id item)}
                                   :actor-id (:actor-id t)})
        (fn [p]
          (let [seq-n (:seq (peek (:pool-ledger p)))
                spend {:on (:on cmd) :amount amount :label (:label cmd)
                       :seq seq-n}
                p2 (cond
+                    ;; Owed questions are banked items: the
+                    ;; question survives the scene until answered
+                    ;; or refunded.
+                    (= :obtain-information (:on cmd))
+                    (first (banked/add-item
+                            p :pending
+                            {:kind :question
+                             :label (or (:label cmd)
+                                        "Owed information")
+                             :actor-id (:actor-id t)
+                             :source {:kind :pending-test
+                                      :test-id (:id t)
+                                      :ledger-seq seq-n}}))
+                    ;; Create-trait with a zone target lands the
+                    ;; trait on the zone (named entry, difficulty
+                    ;; contribution when relevant), not a trait
+                    ;; engine.
+                    (and (= :create-trait (:on cmd)) (:zone cmd))
+                    (update-in p [:conflict :zone-traits (:zone cmd)]
+                               (fn [ts]
+                                 (conj (vec ts)
+                                       {:label (or (:label cmd) "Trait")
+                                        :delta (or (:delta cmd) 1)
+                                        :source {:kind :pending-test
+                                                 :test-id (:id t)
+                                                 :ledger-seq seq-n}})))
                     (= :create-trait (:on cmd))
                     (update p :scene-traits
                             (fn [ts] (conj (vec ts)
                                            {:label (or (:label cmd) "Trait")
                                             :source (:id t)})))
+                    ;; Captives becoming assets for 2+2 Momentum:
+                    ;; create-asset with a carrier placement.
+                    (and (= :create-asset (:on cmd)) (:carrier-id cmd))
+                    (let [asset-id (or (:conflict-asset-id cmd)
+                                       (keyword
+                                        (str "asset-" seq-n)))
+                          carrier-zone (get-in p [:conflict
+                                                  :combatants
+                                                  (:carrier-id cmd)
+                                                  :zone])]
+                      (-> p
+                          (assoc-in [:conflict :assets asset-id]
+                                    {:owner (:carrier-id cmd)
+                                     :label (or (:label cmd) "Asset")
+                                     :quality 0 :defensive? false
+                                     :wielded? false})
+                          (assoc-in [:conflict :asset-placements
+                                     asset-id]
+                                    [:carrier (:carrier-id cmd)])
+                          (assoc-in [:conflict :asset-zones asset-id]
+                                    carrier-zone)
+                          (update-in [:characters (:actor-id t) :assets]
+                                     (fn [as]
+                                       (conj (vec as)
+                                             {:id asset-id
+                                              :label (or (:label cmd)
+                                                         "Asset")
+                                              :tangible? true
+                                              :permanent? (= amount 4)
+                                              :carrier-id
+                                              (:carrier-id cmd)})))))
                     (= :create-asset (:on cmd))
                     (update-in p [:characters (:actor-id t) :assets]
                                (fn [as] (conj (vec as)
                                               {:label (or (:label cmd) "Asset")
                                                :tangible? true
                                                :permanent? (= amount 4)})))
+                    ;; Talent surplus spends (Binding Promise):
+                    ;; the promise is a banked active item.
+                    (:talent-id item)
+                    (first (banked/add-item
+                            p :active
+                            {:kind :binding-promise
+                             :label (or (:label cmd) (:verb item))
+                             :actor-id (:actor-id t)
+                             :pinned? true
+                             :source {:kind :talent
+                                      :talent-id (:talent-id item)
+                                      :test-id (:id t)
+                                      :ledger-seq seq-n}}))
                     :else p)]
            [:valid (put p2 :resolved
                         (update t :surplus-spends
@@ -562,12 +1426,26 @@
                         "Obtain information refunded (GM cannot answer)"
                         {:kind :pending-test :test-id (:id t)}
                         (fn [p]
-                          [:valid (put p :resolved
+                          (let [p (assoc p :banked-items
+                                         (mapv (fn [[tag item]]
+                                                 (if (and (= :question
+                                                             (:kind item))
+                                                          (= (:seq spend)
+                                                             (get-in item
+                                                                     [:source
+                                                                      :ledger-seq])))
+                                                   [:resolved
+                                                    (assoc item
+                                                           :resolution
+                                                           :refunded)]
+                                                   [tag item]))
+                                               (banked/items p)))]
+                            [:valid (put p :resolved
                                        (update t :surplus-spends
                                                (fn [ss] (mapv (fn [s]
                                                                 (if (= (:seq s) (:seq spend))
                                                                   (assoc s :refunded? true) s))
-                                                              ss))))])))))
+                                                              ss))))]))))))
 
 (defn handle-clear [_dataset party _t _cmd]
   [:valid (assoc party :pending-test nil)])
@@ -592,6 +1470,11 @@
    :test/set-feasibility (wrap #{:declared} (simple handle-set-feasibility))
    :test/buy-die (wrap #{:declared} (simple handle-buy-die))
    :test/add-ally (wrap #{:declared} (simple handle-add-ally))
+   :test/add-participant (wrap #{:declared} (simple handle-add-participant))
+   :test/remove-participant (wrap #{:declared} (simple handle-remove-participant))
+   :test/apply-talent (wrap #{:declared} (simple handle-apply-talent))
+   :test/reroll (wrap #{:resolved} (simple handle-reroll))
+   :test/failure-consequence (wrap #{:resolved} (simple handle-failure-consequence))
    :test/remove-ally (wrap #{:declared} (simple handle-remove-ally))
    :test/add-automatic-successes (wrap #{:declared} (simple handle-add-auto))
    :test/remove-automatic-successes (wrap #{:declared} (simple handle-remove-auto))

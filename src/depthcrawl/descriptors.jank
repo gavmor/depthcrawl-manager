@@ -1,0 +1,162 @@
+(ns depthcrawl.descriptors
+  "Phase-aware descriptor registry (RFC remaining-affordances
+   section 3): one descriptor shape shared by projection and
+   command guard, so the UI can never enable what the command
+   would reject. A descriptor is data plus four functions over
+   (dataset, party, context):
+
+     {:id :keep-threat :phase :conflict-initiative
+      :verb \"Keep Initiative\"        ; label generated from price
+      :teach-key :teach/keep-threat :teach-copy \"...\"
+      :relevant? (fn [dataset party ctx] bool)
+      :price-fn  (fn [party ctx] {:pool :threat
+                                  :direction :gain :amount 2})
+      :guard-fn  (fn [dataset party ctx] nil | {:code :msg})
+      :to-cmd    (fn [party ctx] cmd)}
+
+   Phases and price directions are closed vocabularies. The
+   label is generated from verb + pool + direction + amount so
+   the two Threat forms (+2 Threat gained by PCs, spend 2
+   Threat by enemy NPCs) can never drift from the ledger
+   movement. Legacy rows may carry a static :label instead of
+   :verb; new rows generate. A descriptor may price in several
+   pools at once (:prices-fn returning a vector, e.g. buy off a
+   complication for 1 Momentum + 1 Threat); :price-fn is the
+   single-price shorthand. Dataset-supplied descriptors remain
+   data-only: core interprets them over closed vocabularies,
+   a dataset can price a narrative purchase, it cannot invent
+   a mechanic.")
+
+(def phases
+  "Closed phase vocabulary: each surface projects only its
+   phase's descriptors, filtered by relevance."
+  #{:declared :resolved :conflict-initiative :conflict-asset
+    :banked-item :advancement})
+
+(def directions #{:spend :gain})
+(def pools #{:momentum :threat :determination :advancement})
+
+(defn valid-price? [price]
+  (and (map? price)
+       (contains? pools (:pool price))
+       (contains? directions (:direction price))
+       (integer? (:amount price))
+       (not (neg? (:amount price)))))
+
+(defn valid-descriptor? [d]
+  (and (keyword? (:id d))
+       (contains? phases (:phase d))
+       (or (string? (:verb d)) (string? (:label d))
+           (fn? (:label-fn d)))))
+
+(defn pool-label [pool]
+  (case pool
+    :momentum "Momentum"
+    :threat "Threat"
+    :determination "Determination"
+    :advancement "Advancement Points"
+    (name pool)))
+
+(defn price-phrase
+  "The price as the label must state it, direction explicit:
+   gain reads +N Pool, spending Threat reads spend N Threat
+   (the actor-dependent ambiguity the corpus kept tripping
+   on), other spends read N Pool."
+  [{:keys [pool direction amount]}]
+  (cond
+    (nil? pool) nil
+    (zero? amount) (str "0 " (pool-label pool))
+    (= :gain direction) (str "+" amount " " (pool-label pool))
+    (= :threat pool) (str "spend " amount " Threat")
+    :else (str amount " " (pool-label pool))))
+
+(defn prices-of
+  "All prices a descriptor charges in this context (vector,
+   possibly empty for free rows)."
+  [descriptor party ctx]
+  (cond
+    (:prices-fn descriptor) (vec ((:prices-fn descriptor) party ctx))
+    (:price-fn descriptor) (let [p ((:price-fn descriptor) party ctx)]
+                             (if p [p] []))
+    (:price descriptor) [(:price descriptor)]
+    :else []))
+
+(defn label-of
+  "Verb + generated price phrase(s), or the static label."
+  [descriptor party ctx]
+  (cond
+    (:label-fn descriptor) ((:label-fn descriptor) party ctx)
+    (:verb descriptor)
+    (let [phrases (keep price-phrase (prices-of descriptor party ctx))]
+      (if (seq phrases)
+        (str (:verb descriptor) " ("
+             (apply str (interpose " + " phrases)) ")")
+        (:verb descriptor)))
+    :else (:label descriptor)))
+
+(defn price-delta
+  "Signed ledger delta for a price: spend is negative, gain
+   positive. Direction is never inferred from the pool."
+  [{:keys [direction amount]}]
+  (if (= :gain direction) amount (- amount)))
+
+(defn movement
+  "Ledger movement map for one price."
+  [price reason label source actor-id]
+  {:pool (:pool price) :delta (price-delta price)
+   :reason reason :label label :source source
+   :actor-id actor-id})
+
+(defn relevant? [descriptor dataset party ctx]
+  (if (:relevant? descriptor)
+    (boolean ((:relevant? descriptor) dataset party ctx))
+    true))
+
+(defn guard
+  "nil when the row may fire, else {:code :msg} disabled
+   reason. Guards return structured reasons, never throw."
+  [descriptor dataset party ctx]
+  (when (:guard-fn descriptor)
+    ((:guard-fn descriptor) dataset party ctx)))
+
+(defn row
+  "Project one descriptor to a renderable row, or nil when
+   irrelevant to this actor/test/conflict/character. The row
+   carries the generated label, prices, enabled state with
+   disabled reason, teach copy (until seen), and the command
+   the handler will re-validate against this same descriptor."
+  ([descriptor dataset party ctx]
+   (row descriptor dataset party ctx #{}))
+  ([descriptor dataset party ctx seen-teach-keys]
+   (when (relevant? descriptor dataset party ctx)
+     (let [block (guard descriptor dataset party ctx)
+           prices (prices-of descriptor party ctx)]
+       {:id (:id descriptor)
+        :phase (:phase descriptor)
+        :label (label-of descriptor party ctx)
+        :price (first prices)
+        :prices prices
+        :enabled? (nil? block)
+        :disabled-reason (:msg block)
+        :disabled-code (:code block)
+        :consequence (or (:consequence descriptor) :state-changing)
+        :teach-key (:teach-key descriptor)
+        :teach-copy (when (and (:teach-copy descriptor)
+                               (not (contains? seen-teach-keys
+                                               (:teach-key descriptor))))
+                      (:teach-copy descriptor))
+        :cmd (when (:to-cmd descriptor)
+               ((:to-cmd descriptor) party ctx))}))))
+
+(defn rows-for-phase
+  "All relevant rows of one phase from a descriptor registry."
+  ([descriptors phase dataset party ctx]
+   (rows-for-phase descriptors phase dataset party ctx #{}))
+  ([descriptors phase dataset party ctx seen-teach-keys]
+   (vec (keep (fn [d]
+                (when (= phase (:phase d))
+                  (row d dataset party ctx seen-teach-keys)))
+              descriptors))))
+
+(defn find-descriptor [descriptors id]
+  (first (filter #(= id (:id %)) descriptors)))

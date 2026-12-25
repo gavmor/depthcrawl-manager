@@ -9,8 +9,10 @@
   #{:opening-balance :bonus-die :difficulty-raise :automatic-successes
     :surplus-banked :surplus-overflow :obtain-information :create-asset
     :create-trait :narrative-purchase :award :complication-buyoff
+    :complication-manifest
     :keep-initiative :seize-initiative :resist-defeat :lasting-defeat
-    :extra-zone :attack-bonus :determination-spend :determination-gain
+    :extra-zone :extra-move :attack-bonus :talent-effect
+    :determination-spend :determination-gain
     :scene-decay :session-lifecycle :adventure-start :gm-adjustment :reroll})
 
 (defn- pool-value [party pool actor-id]

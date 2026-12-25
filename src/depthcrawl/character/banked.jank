@@ -1,0 +1,381 @@
+(ns depthcrawl.character.banked
+  "Banked-items lifecycle (RFC remaining-affordances section 7):
+   complications, owed questions, and earmarked Momentum as
+   tagged entries on the party, generalizing the banked list
+   gaps 5/11 asked for. Resolving a test with complications
+   creates [:pending ...] entries automatically -- the app is
+   the reminder the chat mod had to be. Manifest / hold /
+   buy-off / pin / let-lapse are :banked-item phase descriptors
+   priced in the label; End Scene expires exactly the unpinned
+   complications, a GM pin marking the persistent exceptions
+   visibly. An active complication may widen the complication
+   range for its actor (lasting wounds, gap 57); a
+   :resolves-when tag (bluff exposure on creator defeat) is
+   checked at conflict continuation time, not scripted."
+  (:require [depthcrawl.kernel :as v]
+            [depthcrawl.descriptors :as descriptors]
+            [depthcrawl.character.pools :as pools]))
+
+(defn invalid [code msg] [:invalid {:code code :msg msg}])
+
+(def tags #{:pending :held :active :resolved})
+(def kinds #{:complication :question :earmarked-momentum
+             :binding-promise :exposure})
+
+(defn ensure-items [party]
+  (assoc party
+         :banked-items (vec (:banked-items party))
+         :next-banked-id (or (:next-banked-id party) 1)))
+
+(defn items [party] (vec (:banked-items party)))
+
+(defn find-item [party item-id]
+  (first (filter #(= item-id (:id (second %))) (items party))))
+
+(defn- put-item [party tagged]
+  (assoc party :banked-items
+         (mapv (fn [entry]
+                 (if (= (:id (second entry)) (:id (second tagged)))
+                   tagged entry))
+               (items party))))
+
+(defn add-item
+  "Append a tagged banked item; returns [party item]."
+  [party tag entry]
+  (let [party (ensure-items party)
+        id (or (:id entry)
+               (keyword (str "item-" (:next-banked-id party))))
+        item (assoc entry :id id
+                    :created-at (or (:created-at entry)
+                                    {:scene (:scene party)
+                                     :session (:session party)}))]
+    [(-> party
+         (update :banked-items conj [tag item])
+         (assoc :next-banked-id
+                (max (:next-banked-id party)
+                     (inc (or (:next-banked-id party) 1)))))
+     item]))
+
+(defn create-complications
+  "Auto-create n pending complication entries for an actor.
+   Source names the originating test/conflict so provenance
+   survives banking across sessions."
+  [party n actor-id source label]
+  (loop [p (ensure-items party) i 0]
+    (if (>= i (or n 0))
+      p
+      (let [[p2 _] (add-item p :pending
+                             {:kind :complication
+                              :label (or label "Complication")
+                              :actor-id actor-id
+                              :source source})]
+        (recur p2 (inc i))))))
+
+(defn range-widening-for
+  "Total complication-range widening from active complications
+   on this actor (lasting wounds): resolution lowers the
+   complication floor by this much."
+  [party actor-id]
+  (reduce + 0
+          (keep (fn [[tag item]]
+                  (when (and (= :active tag)
+                             (= :complication (:kind item))
+                             (= actor-id (:actor-id item)))
+                    (:range-widening item)))
+                (items party))))
+
+(defn expire-unpinned
+  "End Scene: every unpinned complication (pending, held, or
+   active) resolves as :expired; pinned complications and
+   other kinds (owed questions, earmarks) survive. Returns
+   party; the expired ids ride in :last-expired-banked-ids
+   for the shell/report, not as state anyone must keep."
+  [party]
+  (let [party (ensure-items party)
+        expired (vec (keep (fn [[tag item]]
+                             (when (and (= :complication (:kind item))
+                                        (not= :resolved tag)
+                                        (not (:pinned? item)))
+                               (:id item)))
+                           (items party)))]
+    (assoc party
+           :banked-items
+           (mapv (fn [[tag item]]
+                   (if (some #(= % (:id item)) expired)
+                     [:resolved (assoc item :resolution :expired)]
+                     [tag item]))
+                 (items party))
+           :last-expired-banked-ids expired)))
+
+(defn resolve-when-defeated
+  "Exposure check at conflict continuation time: banked items
+   whose :resolves-when names this defeated creator resolve
+   as :manifested (the bluff is exposed), creating a pending
+   complication for the creator. Returns party."
+  [party defeated-id]
+  (let [party (ensure-items party)
+        exposed (filter (fn [[tag item]]
+                          (and (not= :resolved tag)
+                               (= defeated-id
+                                  (get-in item [:resolves-when
+                                                :creator-defeated]))))
+                        (items party))]
+    (if (empty? exposed)
+      party
+      (let [p (reduce (fn [acc [_ item]]
+                        (put-item acc [:resolved
+                                       (assoc item
+                                              :resolution :manifested
+                                              :exposed? true)]))
+                      party exposed)]
+        (create-complications
+         p (count exposed) defeated-id
+         {:kind :exposure :creator-id defeated-id}
+         "Bluff exposed")))))
+
+;; ---------- descriptors (:banked-item phase) ----------
+;; Context is the tagged item [tag entry]. Prices are the
+;; corpus menu (gap 63): manifest for 1 or 2 Threat (both
+;; tables evidenced; labelled rows, not a house-rule fork),
+;; buy off / ignore for 2 Momentum, 1 Momentum + 1 Threat,
+;; or 2 Threat.
+
+(defn- complication? [[_ item]] (= :complication (:kind item)))
+(defn- open? [[tag _]] (contains? #{:pending :held} tag))
+
+(defn- afford-guard [prices]
+  (fn [_ party _]
+    (let [short (first (filter (fn [{:keys [pool direction amount]}]
+                                 (and (= :spend direction)
+                                      (< (get-in party [:pools pool] 0)
+                                         amount)))
+                               prices))]
+      (when short
+        {:code :pool/insufficient
+         :msg (str "Need " (:amount short) " "
+                   (descriptors/pool-label (:pool short)) ".")}))))
+
+(defn- priced-row [id verb prices reason resolution]
+  {:id id :phase :banked-item :verb verb
+   :teach-key (keyword "teach" (name id))
+   :relevant? (fn [_ _ item] (and (complication? item) (open? item)))
+   :prices-fn (fn [_ _] prices)
+   :guard-fn (afford-guard prices)
+   :reason reason :resolution resolution
+   :to-cmd (fn [_ [_ item]]
+             {:type :banked/apply :item-id (:id item)
+              :descriptor id})})
+
+(def banked-descriptors
+  [(priced-row :manifest-complication-1 "Manifest complication"
+               [{:pool :threat :direction :spend :amount 1}]
+               :complication-manifest :manifested)
+   (priced-row :manifest-complication-2 "Manifest complication"
+               [{:pool :threat :direction :spend :amount 2}]
+               :complication-manifest :manifested)
+   (priced-row :buyoff-complication-momentum "Buy off complication"
+               [{:pool :momentum :direction :spend :amount 2}]
+               :complication-buyoff :bought-off)
+   (priced-row :buyoff-complication-mixed "Buy off complication"
+               [{:pool :momentum :direction :spend :amount 1}
+                {:pool :threat :direction :spend :amount 1}]
+               :complication-buyoff :bought-off)
+   (priced-row :buyoff-complication-threat "Buy off complication"
+               [{:pool :threat :direction :spend :amount 2}]
+               :complication-buyoff :bought-off)
+   {:id :hold-banked-item :phase :banked-item
+    :label "Hold for later"
+    :teach-key :teach/hold-banked
+    :teach-copy "Bank it for a later scene; it stays on the strip."
+    :relevant? (fn [_ _ [tag _]] (= :pending tag))
+    :guard-fn (fn [_ _ _] nil)
+    :to-cmd (fn [_ [_ item]]
+              {:type :banked/hold :item-id (:id item)})}
+   {:id :pin-banked-item :phase :banked-item
+    :label "Pin as persistent"
+    :teach-key :teach/pin-banked
+    :teach-copy "Pinned complications survive End Scene until resolved."
+    :relevant? (fn [_ _ [tag item]]
+                 (and (= :complication (:kind item))
+                      (not= :resolved tag)
+                      (not (:pinned? item))))
+    :guard-fn (fn [_ _ _] nil)
+    :to-cmd (fn [_ [_ item]]
+              {:type :banked/pin :item-id (:id item)})}
+   {:id :unpin-banked-item :phase :banked-item
+    :label "Unpin (lapses at scene end)"
+    :relevant? (fn [_ _ [tag item]]
+                 (and (not= :resolved tag) (:pinned? item)))
+    :guard-fn (fn [_ _ _] nil)
+    :to-cmd (fn [_ [_ item]]
+              {:type :banked/unpin :item-id (:id item)})}
+   {:id :lapse-banked-item :phase :banked-item
+    :label "Let lapse"
+    :teach-key :teach/lapse-banked
+    :teach-copy "Resolve it as expired now; End Scene does this for unpinned complications."
+    :relevant? (fn [_ _ item] (and (complication? item) (open? item)))
+    :guard-fn (fn [_ _ _] nil)
+    :to-cmd (fn [_ [_ item]]
+              {:type :banked/lapse :item-id (:id item)})}
+   {:id :discard-banked-item :phase :banked-item
+    :label "Discard active complication"
+    :consequence :destructive
+    :relevant? (fn [_ _ [tag item]]
+                 (and (= :active tag)
+                      (= :complication (:kind item))))
+    :guard-fn (fn [_ _ _] nil)
+    :to-cmd (fn [_ [_ item]]
+              {:type :banked/lapse :item-id (:id item)})}
+   {:id :answer-question :phase :banked-item
+    :label "Answer owed question"
+    :relevant? (fn [_ _ [tag item]]
+                 (and (= :question (:kind item))
+                      (not= :resolved tag)))
+    :guard-fn (fn [_ _ _] nil)
+    :to-cmd (fn [_ [_ item]]
+              {:type :banked/resolve :item-id (:id item)
+               :resolution :answered})}
+   {:id :spend-earmark :phase :banked-item
+    :label "Spend earmarked Momentum"
+    :relevant? (fn [_ _ [tag item]]
+                 (and (= :earmarked-momentum (:kind item))
+                      (not= :resolved tag)))
+    :guard-fn (fn [_ _ _] nil)
+    :to-cmd (fn [_ [_ item]]
+              {:type :banked/resolve :item-id (:id item)
+               :resolution :spent})}])
+
+(defn descriptor [id]
+  (descriptors/find-descriptor banked-descriptors id))
+
+(defn rows
+  "Descriptor rows for one tagged item."
+  ([dataset party tagged] (rows dataset party tagged #{}))
+  ([dataset party tagged seen]
+   (descriptors/rows-for-phase banked-descriptors :banked-item
+                               dataset party tagged seen)))
+
+;; ---------- handlers ----------
+
+(defn- apply-priced [party cmd]
+  (let [tagged (find-item party (:item-id cmd))
+        desc (descriptor (:descriptor cmd))]
+    (cond
+      (nil? tagged)
+      (invalid :banked/no-item "No such banked item.")
+      (or (nil? desc) (nil? (:reason desc)))
+      (invalid :banked/unknown-descriptor
+               "Priced banked actions must name a descriptor.")
+      (not (descriptors/relevant? desc nil party tagged))
+      (invalid :banked/not-open
+               "That complication is not pending or held.")
+      :else
+      (let [block (descriptors/guard desc nil party tagged)]
+        (if block
+          [:invalid block]
+          (let [prices (descriptors/prices-of desc party tagged)
+                label (descriptors/label-of desc party tagged)
+                ;; validate every pool before any movement, so a
+                ;; mixed price never half-charges
+                short (first (filter (fn [p]
+                                       (and (= :spend (:direction p))
+                                            (< (get-in party
+                                                       [:pools (:pool p)] 0)
+                                               (:amount p))))
+                                     prices))]
+            (if short
+              (invalid :pool/insufficient
+                       (str "Need " (:amount short) " "
+                            (descriptors/pool-label (:pool short)) "."))
+              (v/result-bind
+               (reduce (fn [acc price]
+                         (v/result-bind
+                          acc
+                          (fn [p]
+                            (pools/ledger-apply
+                             p (descriptors/movement
+                                price (:reason desc) label
+                                {:kind :banked-item
+                                 :item-id (:item-id cmd)
+                                 :descriptor (:id desc)}
+                                (:actor-id (second tagged)))))))
+                       [:valid (ensure-items party)] prices)
+               (fn [p]
+                 (let [seq-n (:seq (peek (:pool-ledger p)))
+                       [_ item] tagged
+                       manifested? (= :manifested (:resolution desc))
+                       next-tag (if manifested? :active :resolved)
+                       next-item (cond-> (assoc item
+                                                :ledger-seq seq-n
+                                                :price-descriptor (:id desc))
+                                   manifested?
+                                   (assoc :range-widening
+                                          (or (:range-widening cmd)
+                                              (:range-widening item) 0))
+                                   (not manifested?)
+                                   (assoc :resolution
+                                          (:resolution desc)))]
+                   [:valid (put-item p [next-tag next-item])]))))))))))
+
+(defn step
+  "Unified contract: (step dataset party cmd)."
+  [_dataset party cmd]
+  (let [party (ensure-items party)
+        tagged (find-item party (:item-id cmd))
+        [_ item] tagged]
+    (case (:type cmd)
+      :banked/apply (apply-priced party cmd)
+      :banked/add
+      (let [[p added] (add-item party (or (:tag cmd) :pending)
+                                (merge {:kind (or (:kind cmd)
+                                                  :complication)
+                                        :label (or (:label cmd)
+                                                   "Banked item")}
+                                       (select-keys
+                                        cmd [:actor-id :source :pinned?
+                                             :held-for :range-widening
+                                             :resolves-when :amount])))]
+        [:valid (assoc p :last-banked-item added)])
+      :banked/hold
+      (if (and tagged (= :pending (first tagged)))
+        [:valid (put-item party [:held (assoc item :held-for
+                                              (or (:held-for cmd)
+                                                  "later scene"))])]
+        (invalid :banked/not-pending "Only a pending item can be held."))
+      :banked/pin
+      (if (and tagged (not= :resolved (first tagged)))
+        [:valid (put-item party [(first tagged)
+                                 (assoc item :pinned? true)])]
+        (invalid :banked/not-open "Only an open item can be pinned."))
+      :banked/unpin
+      (if tagged
+        [:valid (put-item party [(first tagged)
+                                 (assoc item :pinned? false)])]
+        (invalid :banked/no-item "No such banked item."))
+      :banked/lapse
+      (if (and tagged (not= :resolved (first tagged)))
+        [:valid (put-item party [:resolved
+                                 (assoc item :resolution :expired)])]
+        (invalid :banked/not-open "That item is already resolved."))
+      :banked/resolve
+      (if (and tagged (not= :resolved (first tagged)))
+        [:valid (put-item party [:resolved
+                                 (assoc item :resolution
+                                        (or (:resolution cmd)
+                                            :resolved))])]
+        (invalid :banked/not-open "That item is already resolved."))
+      :banked/expire-unpinned
+      [:valid (expire-unpinned party)]
+      (invalid :banked/unknown-command "Unknown :banked/* command."))))
+
+(defn invariants-hold? [party]
+  (let [entries (items party)]
+    (and (every? (fn [[tag item]]
+                   (and (contains? tags tag)
+                        (contains? kinds (:kind item))
+                        (keyword? (:id item))
+                        (or (not= :resolved tag)
+                            (keyword? (:resolution item)))))
+                 entries)
+         (= (count entries)
+            (count (set (map (fn [[_ item]] (:id item)) entries)))))))

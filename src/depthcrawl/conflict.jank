@@ -27,7 +27,11 @@
    {:type :dueling|:skirmish|:warfare|:espionage|:intrigue
     :zones {zone-id ConflictZone}  ; ADR-007 GraphNode type,
                                     ; {:id :domain :adjacent-ids}
-    :asset-zones {asset-id zone-id}
+    :asset-placements {asset-id [:zone zone-id] |
+                                [:carrier actor-id] |
+                                [:attached asset-id] | [:scene]}
+    :asset-zones {asset-id zone-id} ; derived cache of placements
+    :zone-traits {zone-id [{:label :delta :source}]}
     :assets {asset-id {:owner id :quality n :defensive? bool
                        :wielded? bool}}
     :combatants {id {:side :pc|:enemy
@@ -43,6 +47,8 @@
     :extra-action-granted? false}"
   (:require [depthcrawl.kernel :as v]
             [depthcrawl.kernel :as kernel]
+            [depthcrawl.descriptors :as descriptors]
+            [depthcrawl.character.banked :as banked]
             [depthcrawl.character :as character]))
 
 (def conflict-domains
@@ -123,6 +129,69 @@
    :complications (or (:complications combatant) 0)
    :lasting-traits (vec (:lasting-traits combatant))})
 
+;; ---------- carrier placement (RFC section 6) ----------
+;; Asset placement is a tagged union; the effective zone is
+;; derived from carrier/attachment, never authored twice.
+;; :asset-zones remains as a derived cache (synced by
+;; sync-asset-zones after every placement or carrier move) so
+;; existing readers keep one shape; the observation law is
+;; that cache always equals the derivation.
+
+(defn placement-of [conflict asset-id]
+  (or (get (:asset-placements conflict) asset-id)
+      (when-let [zone (get (:asset-zones conflict) asset-id)]
+        [:zone zone])
+      [:scene]))
+
+(defn effective-zone
+  "Derived zone for an asset: its zone, its carrier's zone,
+   its host asset's effective zone, or nil for scene assets."
+  ([conflict asset-id] (effective-zone conflict asset-id #{}))
+  ([conflict asset-id seen]
+   (when-not (contains? seen asset-id)
+     (let [[tag target] (placement-of conflict asset-id)]
+       (case tag
+         :zone target
+         :carrier (get-in conflict [:combatants target :zone])
+         :attached (effective-zone conflict target
+                                   (conj seen asset-id))
+         :scene nil
+         nil)))))
+
+(defn sync-asset-zones
+  "Re-derive the :asset-zones cache from placements."
+  [state]
+  (if-let [conflict (:conflict state)]
+    (assoc-in state [:conflict :asset-zones]
+              (into {}
+                    (keep (fn [asset-id]
+                            (when-let [zone (effective-zone
+                                             conflict asset-id)]
+                              [asset-id zone]))
+                          (keys (:assets conflict)))))
+    state))
+
+(defn carrier-of [conflict asset-id]
+  (let [[tag target] (placement-of conflict asset-id)]
+    (when (= :carrier tag) target)))
+
+(defn zone-trait-contributions
+  "Named zone traits as difficulty contributions (RFC
+   section 6): created through the create-trait spend with a
+   zone target, surfaced in provenance when relevant."
+  [conflict zone]
+  (vec (map-indexed
+        (fn [idx trait]
+          {:id (keyword (str "dc-zone-trait-" idx))
+           :delta (or (:delta trait) 1)
+           :kind :zone-trait
+           :label (str (:label trait) " (zone trait "
+                       (when (pos? (or (:delta trait) 1)) "+")
+                       (or (:delta trait) 1) ")")
+           :source (merge {:kind :zone-trait :zone zone}
+                          (:source trait))})
+        (get (:zone-traits conflict) zone))))
+
 (defn defensive-assets
   "Defensive assets currently in zone (section 3.3): each adds
    +1 Difficulty to attacks into the zone, and its Quality adds
@@ -130,9 +199,10 @@
   [conflict zone]
   (vec (keep (fn [[asset-id asset]]
                (when (and (:defensive? asset)
-                          (= zone (get (:asset-zones conflict)
-                                       asset-id)))
-                 (assoc asset :id asset-id)))
+                          (= zone (effective-zone conflict asset-id)))
+                 (assoc asset :id asset-id
+                        :carrier-id (carrier-of conflict asset-id)
+                        :placement (placement-of conflict asset-id))))
              (:assets conflict))))
 
 (defn defeat-requirement
@@ -166,7 +236,7 @@
    attacks; assets default to quality 0 from :asset-zones keys.
    engine.jank seeds zones straight from crawl DepthNodes.
    [:valid state] / [:invalid {:code :msg}]."
-  [state {:keys [type zones asset-zones assets combatants]}]
+  [state {:keys [type zones asset-zones asset-placements assets combatants zone-traits]}]
   (cond
     (not (contains? conflict-domains type))
     [:invalid {:code :conflict/unknown-domain
@@ -182,13 +252,27 @@
                  (or asset-zones {})))
     [:invalid {:code :conflict/invalid-asset-zones
                :msg "Every asset must start in a known zone."}]
+    (not (every? (fn [[_ [tag target]]]
+                   (case tag
+                     :zone (contains? zones target)
+                     :carrier (contains? (or combatants {}) target)
+                     :attached (contains? (merge (or asset-zones {})
+                                                 (or assets {}))
+                                          target)
+                     :scene true
+                     false))
+                 (or asset-placements {})))
+    [:invalid {:code :conflict/invalid-placement
+               :msg "Placements are [:zone z], [:carrier actor], [:attached asset], or [:scene], naming known targets."}]
     :else
     (let [assets (into {}
                        (map (fn [[id asset]]
                               [id (normalize-asset asset)])
                             (merge (into {}
                                          (map (fn [id] [id {}])
-                                              (keys (or asset-zones {}))))
+                                              (concat
+                                               (keys (or asset-zones {}))
+                                               (keys (or asset-placements {})))))
                                    (or assets {}))))
           combatants (into {}
                            (map (fn [[id combatant]]
@@ -200,7 +284,15 @@
                                         [id (assoc zone
                                                    :domain type)])
                                       zones))
+                    :asset-placements
+                    (merge (into {}
+                                 (map (fn [[id zone]]
+                                        [id [:zone zone]])
+                                      (or asset-zones {})))
+                           (or asset-placements {}))
                     :asset-zones (or asset-zones {})
+                    :zone-traits (or zone-traits {})
+                    :initiative-holder nil
                     :assets assets
                     :combatants combatants
                     :defeat-tracks {}
@@ -222,8 +314,9 @@
                                       (defeat-requirement
                                        conflict combatant)}]))
                              combatants))]
-      [:valid (assoc state :conflict
-                     (assoc conflict :defeat-tracks tracks))])))
+      [:valid (sync-asset-zones
+               (assoc state :conflict
+                      (assoc conflict :defeat-tracks tracks)))])))
 
 (defn end-conflict
   "Clear the scene-scoped conflict."
@@ -268,7 +361,7 @@
 
 (defn attack-difficulty-contributions
   "Ordered provenance for an attack's difficulty."
-  [{:keys [defense-successes defensive-assets initiative-mod]}]
+  [{:keys [defense-successes defensive-assets initiative-mod zone-traits]}]
   (cond-> []
     (pos? (or defense-successes 0))
     (conj {:id :dc-defence :delta defense-successes :kind :defence
@@ -283,16 +376,23 @@
               :label (str (or (:label asset)
                               (when (:id asset) (name (:id asset)))
                               "Defensive asset")
+                          (when (:carrier-id asset)
+                            (str " carried by "
+                                 (name (:carrier-id asset))))
                           " in zone (+1)")
-              :source {:kind :asset :asset-id (:id asset)}})
+              :source {:kind :asset :asset-id (:id asset)
+                       :carrier-id (:carrier-id asset)}})
            defensive-assets))
+    (seq zone-traits)
+    (into zone-traits)
     (initiative-contribution initiative-mod)
     (conj (initiative-contribution initiative-mod))))
 
 (defn move-difficulty-contributions
-  "Move is base Difficulty 2; only legacy modifiers contribute."
-  [_spec]
-  [])
+  "Move is base Difficulty 2 plus destination zone traits;
+   legacy modifiers append in declare-conflict-test."
+  [{:keys [zone-traits]}]
+  (vec zone-traits))
 
 (defn target-asset-difficulty-contributions
   "Wielded target-asset is a Contest (base 0 + defence);
@@ -553,13 +653,31 @@
                                      (:actor-id resolved-test)
                                      (:id resolved-test))
           (fn [p]
-            [:valid (-> p
-                        (assoc-in [:conflict :asset-zones]
-                                  next-asset-zones)
-                        (assoc-in [:conflict
-                                   :can-keep-initiative?]
-                                  true)
-                        (approach-fn))])))))))
+            [:valid (let [carrier (carrier-of (:conflict p)
+                                              asset-id)
+                          p (cond-> p
+                              carrier
+                              (assoc-in [:conflict :combatants
+                                         carrier :zone]
+                                        (last path))
+                              ;; a zone-placed asset's placement
+                              ;; follows the move; carried/attached
+                              ;; placements derive their zone
+                              (= :zone (first (placement-of
+                                               (:conflict p)
+                                               asset-id)))
+                              (assoc-in [:conflict
+                                         :asset-placements
+                                         asset-id]
+                                        [:zone (last path)]))]
+                      (-> p
+                          (assoc-in [:conflict :asset-zones]
+                                    next-asset-zones)
+                          (sync-asset-zones)
+                          (assoc-in [:conflict
+                                     :can-keep-initiative?]
+                                    true)
+                          (approach-fn)))])))))))
 
 (defn continue-attack
   "Continuation for {:kind :conflict-attack} intents. Won-ness
@@ -594,7 +712,13 @@
       (let [won? (and (:passed? result)
                       (> (:successes result)
                          (or defense-successes 0)))
-            quality (or (:quality asset) 0)
+            quality (+ (or (:quality asset) 0)
+                       (reduce + 0
+                               (map :raise
+                                    (filter #(= asset-id
+                                                (:asset-id %))
+                                            (:quality-raises
+                                             resolved-test)))))
             minor? (= :minor (:tier target))
             points (if (and won? (not minor?))
                      (+ 2 quality (if bonus-momentum? 1 0))
@@ -622,8 +746,17 @@
                                   :difficulty (:raw prov)
                                   :difficulty-provenance prov}))]
         (if won?
-          ((get attack-outcomes (if minor? :minor :track))
-           party1 intent points quality (:id resolved-test))
+          (let [r ((get attack-outcomes (if minor? :minor :track))
+                   party1 intent points quality (:id resolved-test))]
+            (if (and (= :valid (first r))
+                     (= :defeated
+                        (get-in (second r)
+                                [:conflict :combatants target-id
+                                 :status])))
+              ;; Bluff exposure resolves at continuation time.
+              [:valid (banked/resolve-when-defeated (second r)
+                                                    target-id)]
+              r))
           [:valid party1])))))
 
 (defn continue-target-asset
@@ -657,6 +790,8 @@
                        (update-in [:conflict :assets]
                                   dissoc target-asset-id)
                        (update-in [:conflict :asset-zones]
+                                  dissoc target-asset-id)
+                       (update-in [:conflict :asset-placements]
                                   dissoc target-asset-id)))
                   party1)]))))
 
@@ -788,7 +923,10 @@
                    dataset s
                    {:base 2
                     :contributions
-                    (move-difficulty-contributions spec)
+                    (move-difficulty-contributions
+                     (assoc spec :zone-traits
+                            (zone-trait-contributions
+                             conflict (last path))))
                     :intent {:kind :conflict-move
                              :label (str "Move asset "
                                          (id-label asset-id))
@@ -856,10 +994,19 @@
        (v/move-token (:zones conflict) (:asset-zones conflict)
                      asset-id [to-zone])
        (fn [next-asset-zones]
-         [:valid (-> state
-                     (assoc-in [:conflict :asset-zones]
-                               next-asset-zones)
-                     (assoc-in [:conflict flag] false))])))))
+         [:valid (let [carrier (carrier-of conflict asset-id)]
+                   (-> state
+                       (cond-> carrier
+                         (assoc-in [:conflict :combatants carrier
+                                    :zone] to-zone)
+                         (= :zone (first (placement-of conflict
+                                                       asset-id)))
+                         (assoc-in [:conflict :asset-placements
+                                    asset-id] [:zone to-zone]))
+                       (assoc-in [:conflict :asset-zones]
+                                 next-asset-zones)
+                       (sync-asset-zones)
+                       (assoc-in [:conflict flag] false)))])))))
 
 
 ;; ---------- section 3.3: attack / target-asset ----------
@@ -930,6 +1077,8 @@
                (attack-difficulty-contributions
                 {:defense-successes def-succ
                  :defensive-assets defense
+                 :zone-traits (zone-trait-contributions
+                               conflict (:zone target))
                  :initiative-mod
                  (or (:next-action-diff-mod conflict) 0)})
                :intent {:kind :conflict-attack
@@ -1254,82 +1403,445 @@
                        (assoc-in [:conflict :active-actor]
                                  ally-id)))})
 
+;; ---------- initiative price forms (RFC section 4) ----------
+;; Payment is a descriptor choice, actor-dependent: PCs keep
+;; or seize by spending 2 Momentum or adding +2 Threat; enemy
+;; NPCs keep or seize by spending 2 Threat. In general, when
+;; a PC choice would add Threat, the NPC form spends the
+;; equivalent Threat instead. Relevance shows each side only
+;; its own form; the generated label states direction, and
+;; the handler recomputes price from the descriptor, rejecting
+;; unlisted priced forms. A raised keep cost is a modifier on
+;; the amount, recorded in the ledger source so provenance
+;; sums.
+
+(defn- initiative-amount [party ctx base]
+  (+ base (or (:cost-modifier ctx) 0)))
+
+(defn- keep-guard [side]
+  (fn [_ party ctx]
+    (let [conflict (:conflict party)]
+      (cond
+        (nil? conflict)
+        {:code :conflict/none :msg "No active Conflict."}
+        (= side (:last-kept-side conflict))
+        {:code :conflict/keep-initiative-locked
+         :msg "Cannot Keep the Initiative twice before the enemy acts."}
+        (not (:can-keep-initiative? conflict))
+        {:code :conflict/cannot-keep-initiative
+         :msg "Cannot Keep the Initiative."}
+        (not (contains? initiative-modes
+                        (or (:mode ctx) :extra-action)))
+        {:code :conflict/unknown-initiative-mode
+         :msg "Choose :extra-action or :pass-to-ally."}
+        :else nil))))
+
+(defn- seize-guard [side]
+  (fn [_ party ctx]
+    (let [conflict (:conflict party)]
+      (cond
+        (nil? conflict)
+        {:code :conflict/none :msg "No active Conflict."}
+        (= side (:last-kept-side conflict))
+        {:code :conflict/keep-initiative-locked
+         :msg "Cannot seize twice before the opposing side acts."}
+        (= side (:initiative-holder conflict))
+        {:code :conflict/already-holds-initiative
+         :msg "That side already holds the Initiative."}
+        (not (contains? initiative-modes
+                        (or (:mode ctx) :extra-action)))
+        {:code :conflict/unknown-initiative-mode
+         :msg "Choose :extra-action or :pass-to-ally."}
+        :else nil))))
+
+(defn- afford [pool amount party]
+  (when (< (get-in party [:pools pool] 0) amount)
+    {:code (if (= :momentum pool)
+             :momentum/insufficient :pool/insufficient)
+     :msg (str "Need " amount " "
+               (descriptors/pool-label pool) ".")}))
+
+(def initiative-descriptors
+  [{:id :keep-momentum :phase :conflict-initiative
+    :verb "Keep Initiative"
+    :teach-key :teach/keep-momentum
+    :teach-copy "Keep the Initiative for 2 Momentum (free after a subtly move)."
+    :relevant? (fn [_ _ ctx] (= :pc (or (:side ctx) :pc)))
+    :price-fn (fn [party ctx]
+                {:pool :momentum :direction :spend
+                 :amount (initiative-amount
+                          party ctx
+                          (or (get-in party
+                                      [:conflict
+                                       :keep-initiative-cost])
+                              2))})
+    :guard-fn (fn [dataset party ctx]
+                (or ((keep-guard :pc) dataset party ctx)
+                    (afford :momentum
+                            (initiative-amount
+                             party ctx
+                             (or (get-in party
+                                         [:conflict
+                                          :keep-initiative-cost])
+                                 2))
+                            party)))
+    :to-cmd (fn [_ ctx]
+              {:type :conflict/keep-initiative
+               :spec (assoc ctx :payment :keep-momentum)})}
+   {:id :keep-threat :phase :conflict-initiative
+    :verb "Keep Initiative"
+    :teach-key :teach/keep-threat
+    :teach-copy "Keep the Initiative by adding 2 Threat instead of spending Momentum."
+    :relevant? (fn [_ _ ctx] (= :pc (or (:side ctx) :pc)))
+    :price-fn (fn [party ctx]
+                {:pool :threat :direction :gain
+                 :amount (initiative-amount party ctx 2)})
+    :guard-fn (keep-guard :pc)
+    :to-cmd (fn [_ ctx]
+              {:type :conflict/keep-initiative
+               :spec (assoc ctx :payment :keep-threat)})}
+   {:id :keep-spend-threat :phase :conflict-initiative
+    :verb "Keep Initiative"
+    :teach-key :teach/keep-spend-threat
+    :teach-copy "Enemy NPCs keep the Initiative by spending 2 Threat."
+    :relevant? (fn [_ _ ctx] (= :enemy (:side ctx)))
+    :price-fn (fn [party ctx]
+                {:pool :threat :direction :spend
+                 :amount (initiative-amount party ctx 2)})
+    :guard-fn (fn [dataset party ctx]
+                (or ((keep-guard :enemy) dataset party ctx)
+                    (afford :threat
+                            (initiative-amount party ctx 2)
+                            party)))
+    :to-cmd (fn [_ ctx]
+              {:type :conflict/keep-initiative
+               :spec (assoc ctx :payment :keep-spend-threat)})}
+   {:id :seize-threat :phase :conflict-initiative
+    :verb "Seize Initiative"
+    :teach-key :teach/seize-threat
+    :teach-copy "Seize the Initiative by adding 2 Threat."
+    :relevant? (fn [_ _ ctx] (= :pc (or (:side ctx) :pc)))
+    :price-fn (fn [party ctx]
+                {:pool :threat :direction :gain
+                 :amount (initiative-amount party ctx 2)})
+    :guard-fn (seize-guard :pc)
+    :to-cmd (fn [_ ctx]
+              {:type :conflict/seize-initiative
+               :spec (assoc ctx :payment :seize-threat)})}
+   {:id :seize-spend-threat :phase :conflict-initiative
+    :verb "Seize Initiative"
+    :teach-key :teach/seize-spend-threat
+    :teach-copy "Enemy NPCs seize the Initiative by spending 2 Threat."
+    :relevant? (fn [_ _ ctx] (= :enemy (:side ctx)))
+    :price-fn (fn [party ctx]
+                {:pool :threat :direction :spend
+                 :amount (initiative-amount party ctx 2)})
+    :guard-fn (fn [dataset party ctx]
+                (or ((seize-guard :enemy) dataset party ctx)
+                    (afford :threat
+                            (initiative-amount party ctx 2)
+                            party)))
+    :to-cmd (fn [_ ctx]
+              {:type :conflict/seize-initiative
+               :spec (assoc ctx :payment :seize-spend-threat)})}
+   {:id :extra-move-threat :phase :conflict-initiative
+    :verb "Extra Move"
+    :teach-key :teach/extra-move-threat
+    :teach-copy "Move an asset one extra zone by adding 2 Threat."
+    :relevant? (fn [_ _ ctx] (= :pc (or (:side ctx) :pc)))
+    :price-fn (fn [party ctx]
+                {:pool :threat :direction :gain
+                 :amount (initiative-amount party ctx 2)})
+    :guard-fn (fn [_ party ctx]
+                (cond (nil? (:conflict party))
+                      {:code :conflict/none
+                       :msg "No active Conflict."}
+                      (nil? (:asset-id ctx))
+                      {:code :conflict/unknown-asset
+                       :msg "Select an asset for the extra move."}
+                      :else nil))
+    :to-cmd (fn [_ ctx]
+              {:type :conflict/extra-move
+               :spec (assoc ctx :payment :extra-move-threat)})}
+   {:id :extra-move-spend-threat :phase :conflict-initiative
+    :verb "Extra Move"
+    :teach-key :teach/extra-move-spend-threat
+    :teach-copy "Enemy NPCs move an asset one extra zone by spending 2 Threat."
+    :relevant? (fn [_ _ ctx] (= :enemy (:side ctx)))
+    :price-fn (fn [party ctx]
+                {:pool :threat :direction :spend
+                 :amount (initiative-amount party ctx 2)})
+    :guard-fn (fn [_ party ctx]
+                (cond (nil? (:conflict party))
+                      {:code :conflict/none
+                       :msg "No active Conflict."}
+                      (nil? (:asset-id ctx))
+                      {:code :conflict/unknown-asset
+                       :msg "Select an asset for the extra move."}
+                      :else (afford :threat
+                                    (initiative-amount party ctx 2)
+                                    party)))
+    :to-cmd (fn [_ ctx]
+              {:type :conflict/extra-move
+               :spec (assoc ctx :payment
+                            :extra-move-spend-threat)})}])
+
+(defn initiative-descriptor [id]
+  (descriptors/find-descriptor initiative-descriptors id))
+
+(defn initiative-rows
+  "Descriptor rows for one side's initiative choices."
+  ([party ctx] (initiative-rows party ctx #{}))
+  ([party ctx seen]
+   (descriptors/rows-for-phase initiative-descriptors
+                               :conflict-initiative
+                               nil party ctx seen)))
+
+(defn- initiative-transition
+  [state spec descriptor-id reason verb]
+  (let [side (or (:side spec) :pc)
+        mode (or (:mode spec) :extra-action)
+        ctx (assoc spec :side side :mode mode)
+        desc (initiative-descriptor descriptor-id)]
+    (cond
+      (nil? desc)
+      [:invalid {:code :conflict/unknown-payment
+                 :msg "Initiative payment must name a descriptor."}]
+      (not (descriptors/relevant? desc nil state ctx))
+      [:invalid {:code :conflict/wrong-side-payment
+                 :msg "That price form belongs to the other side."}]
+      :else
+      (let [block (descriptors/guard desc nil state ctx)]
+        (if block
+          [:invalid block]
+          (let [price (first (descriptors/prices-of desc state ctx))
+                mode-fn (get initiative-modes mode)]
+            (v/result-bind
+             (character/ledger-apply
+              state {:pool (:pool price)
+                     :delta (descriptors/price-delta price)
+                     :reason reason
+                     :label (descriptors/label-of desc state ctx)
+                     :source (cond-> {:kind reason
+                                      :side side :mode mode
+                                      :payment descriptor-id}
+                               (:cost-modifier spec)
+                               (assoc :cost-modifier
+                                      (:cost-modifier spec)
+                                      :label
+                                      (:cost-modifier-label spec)))
+                     :actor-id (:actor-id spec)})
+             (fn [paid]
+               [:valid (-> paid
+                           (assoc-in [:conflict
+                                      :keep-initiative-cost] 2)
+                           (assoc-in [:conflict
+                                      :can-keep-initiative?] false)
+                           (assoc-in [:conflict :last-kept-side] side)
+                           (assoc-in [:conflict :initiative-holder]
+                                     side)
+                           (mode-fn spec))]))))))))
+
 (defn keep-initiative
-  "Section 3.3 Keep the Initiative after a successful action:
-   pay 2 Momentum (0 after a subtly move; enemy NPCs add 2
-   Threat instead), then either take an immediate extra action
-   at +1 Difficulty (:mode :extra-action, default) or pass the
-   turn to an ally (:mode :pass-to-ally, :ally-id). A side may
-   not Keep twice before the opposing side acts
-   (:last-kept-side lock, cleared by end-turn/enemy-turn or an
-   opposing attack/target-asset). The payment is ledgered
-   :keep-initiative, including the zero-cost subtly case
-   (delta/applied 0: why it was free is the audit question).
-   Legacy (keep-initiative state) is the PC extra-action form."
+  "Keep the Initiative after a successful action, paying a
+   descriptor price form: PCs 2 Momentum (0 after subtly,
+   :keep-momentum default) or +2 Threat (:keep-threat);
+   enemy NPCs spend 2 Threat (:keep-spend-threat default).
+   spec {:side :mode :extra-action|:pass-to-ally :ally-id
+         :payment descriptor-id :cost-modifier n
+         :cost-modifier-label s :actor-id}. The last-kept-side
+   lock and mode effects are unchanged; every form ledgers
+   :keep-initiative with the label stating direction."
   ([state] (keep-initiative state {}))
-  ([state {:keys [side mode] :or {side :pc mode :extra-action}
-           :as spec}]
-   (let [conflict (:conflict state)
-         cost (if (= side :enemy)
-                2 (or (:keep-initiative-cost conflict) 2))]
-     (-> [:valid state]
-         (v/result-bind
-          (v/require-pred (fn [_] (some? conflict))
-                          {:code :conflict/none
-                           :msg "No active Conflict."}))
-         (v/result-bind
-          (v/require-pred
-           (fn [_] (not= side (:last-kept-side conflict)))
-           {:code :conflict/keep-initiative-locked
-            :msg "Cannot Keep the Initiative twice before the enemy acts."}))
-         (v/result-bind
-          (v/require-pred
-           (fn [_] (:can-keep-initiative? conflict))
-           {:code :conflict/cannot-keep-initiative
-            :msg "Cannot Keep the Initiative."}))
-         (v/result-bind
-          (v/require-pred
-           (fn [_] (contains? initiative-modes mode))
-           {:code :conflict/unknown-initiative-mode
-            :msg "Choose :extra-action or :pass-to-ally."}))
-         (v/result-bind
-          (v/require-pred
-           (fn [_] (or (= side :enemy)
-                       (>= (get-in state [:pools :momentum] 0)
-                           cost)))
-           {:code :momentum/insufficient
-            :msg "Not enough Momentum to Keep the Initiative."}))
-         (v/result-bind
-          (fn [s]
-            (let [mode-fn (get initiative-modes mode)]
-              (v/result-bind
-               (character/ledger-apply
-                s (if (= side :enemy)
-                    {:pool :threat :delta cost
-                     :reason :keep-initiative
-                     :label "Keep the Initiative (enemy)"
-                     :source {:kind :keep-initiative
-                              :side side :mode mode}
-                     :actor-id (:actor-id spec)}
-                    {:pool :momentum :delta (- cost)
-                     :reason :keep-initiative
-                     :label (if (zero? cost)
-                              "Keep the Initiative (free after subtly move)"
-                              "Keep the Initiative")
-                     :source {:kind :keep-initiative
-                              :side side :mode mode}
-                     :actor-id (:actor-id spec)}))
-               (fn [paid]
-                 [:valid (-> paid
-                             (assoc-in [:conflict
-                                        :keep-initiative-cost] 2)
-                             (assoc-in [:conflict
-                                        :can-keep-initiative?]
-                                       false)
-                             (assoc-in [:conflict
-                                        :last-kept-side]
-                                       side)
-                             (mode-fn spec))])))))))))
+  ([state spec]
+   (let [side (or (:side spec) :pc)
+         payment (or (:payment spec)
+                     (if (= :enemy side)
+                       :keep-spend-threat :keep-momentum))]
+     (initiative-transition state spec payment
+                            :keep-initiative "Keep Initiative"))))
+
+(defn seize-initiative
+  "Seize the Initiative from the opposing side: PCs add
+   +2 Threat (:seize-threat default), enemy NPCs spend
+   2 Threat (:seize-spend-threat default), ledgered
+   :seize-initiative. Same lock and mode effects as keep."
+  ([state] (seize-initiative state {}))
+  ([state spec]
+   (let [side (or (:side spec) :pc)
+         payment (or (:payment spec)
+                     (if (= :enemy side)
+                       :seize-spend-threat :seize-threat))]
+     (initiative-transition state spec payment
+                            :seize-initiative "Seize Initiative"))))
+
+(defn extra-move
+  "Extra move for 2 Threat in the actor-dependent form:
+   PCs add +2 Threat, enemy NPCs spend 2 Threat, ledgered
+   :extra-move. spec {:asset-id :to-zone :side :actor-id
+   :payment}. Adjacency validated; a carried asset's carrier
+   moves with it."
+  [state spec]
+  (let [side (or (:side spec) :pc)
+        payment (or (:payment spec)
+                    (if (= :enemy side)
+                      :extra-move-spend-threat :extra-move-threat))
+        desc (initiative-descriptor payment)
+        conflict (:conflict state)
+        {:keys [asset-id to-zone]} spec]
+    (cond
+      (nil? conflict)
+      [:invalid {:code :conflict/none :msg "No active Conflict."}]
+      (or (nil? desc)
+          (not (descriptors/relevant? desc nil state
+                                      (assoc spec :side side))))
+      [:invalid {:code :conflict/wrong-side-payment
+                 :msg "That price form belongs to the other side."}]
+      :else
+      (let [block (descriptors/guard desc nil state
+                                     (assoc spec :side side))]
+        (if block
+          [:invalid block]
+          (v/result-bind
+           (v/move-token (:zones conflict) (:asset-zones conflict)
+                         asset-id [to-zone])
+           (fn [next-asset-zones]
+             (let [price (first (descriptors/prices-of
+                                 desc state (assoc spec :side side)))]
+               (v/result-bind
+                (character/ledger-apply
+                 state {:pool (:pool price)
+                        :delta (descriptors/price-delta price)
+                        :reason :extra-move
+                        :label (descriptors/label-of
+                                desc state (assoc spec :side side))
+                        :source {:kind :extra-move
+                                 :asset-id asset-id :side side
+                                 :payment payment}
+                        :actor-id (:actor-id spec)})
+                (fn [paid]
+                  (let [carrier (carrier-of conflict asset-id)]
+                    [:valid (-> paid
+                                (cond-> carrier
+                                  (assoc-in [:conflict :combatants
+                                             carrier :zone] to-zone)
+                                  (= :zone
+                                     (first (placement-of
+                                             conflict asset-id)))
+                                  (assoc-in [:conflict
+                                             :asset-placements
+                                             asset-id]
+                                            [:zone to-zone]))
+                                (assoc-in [:conflict :asset-zones]
+                                          next-asset-zones)
+                                (sync-asset-zones))])))))))))))
+
+;; ---------- carrier attach/detach + zone traits ----------
+(def asset-descriptors
+  "Phase :conflict-asset rows for the selected asset."
+  [{:id :attach-asset :phase :conflict-asset
+    :label "Attach to carrier (free, same zone)"
+    :relevant? (fn [_ party ctx]
+                 (boolean (and (:asset-id ctx) (:carrier-id ctx)
+                               (not= :carrier
+                                     (first (placement-of
+                                             (:conflict party)
+                                             (:asset-id ctx)))))))
+    :guard-fn (fn [_ party ctx]
+                (let [conflict (:conflict party)]
+                  (cond (nil? conflict)
+                        {:code :conflict/none
+                         :msg "No active Conflict."}
+                        (not= (effective-zone conflict (:asset-id ctx))
+                              (get-in conflict [:combatants
+                                                (:carrier-id ctx)
+                                                :zone]))
+                        {:code :conflict/not-same-zone
+                         :msg "Attach is free only in the same zone."}
+                        :else nil)))
+    :to-cmd (fn [_ ctx]
+              {:type :conflict/attach-asset :spec ctx})}
+   {:id :detach-asset :phase :conflict-asset
+    :label "Detach from carrier (free)"
+    :relevant? (fn [_ party ctx]
+                 (boolean (and (:asset-id ctx)
+                               (= :carrier
+                                  (first (placement-of
+                                          (:conflict party)
+                                          (:asset-id ctx)))))))
+    :guard-fn (fn [_ _ _] nil)
+    :to-cmd (fn [_ ctx]
+              {:type :conflict/detach-asset :spec ctx})}])
+
+(defn asset-rows [party ctx]
+  (descriptors/rows-for-phase asset-descriptors :conflict-asset
+                              nil party ctx))
+
+(defn place-asset
+  "Set an asset's tagged placement, validating the target.
+   Attach/detach are the free same-zone forms of this."
+  [state {:keys [asset-id placement]}]
+  (let [conflict (:conflict state)
+        [tag target] placement]
+    (cond
+      (nil? conflict)
+      [:invalid {:code :conflict/none :msg "No active Conflict."}]
+      (nil? (get (:assets conflict) asset-id))
+      [:invalid {:code :conflict/unknown-asset
+                 :msg "No such Asset in the Conflict."}]
+      (not (case tag
+             :zone (contains? (:zones conflict) target)
+             :carrier (contains? (:combatants conflict) target)
+             :attached (and (contains? (:assets conflict) target)
+                            (not= target asset-id))
+             :scene true
+             false))
+      [:invalid {:code :conflict/invalid-placement
+                 :msg "Placement must name a known zone, carrier, host asset, or scene."}]
+      :else
+      [:valid (sync-asset-zones
+               (assoc-in state [:conflict :asset-placements asset-id]
+                         placement))])))
+
+(defn attach-asset
+  "Attach an asset to a carrier in the same zone, free."
+  [state {:keys [asset-id carrier-id]}]
+  (let [conflict (:conflict state)]
+    (cond
+      (nil? conflict)
+      [:invalid {:code :conflict/none :msg "No active Conflict."}]
+      (not= (effective-zone conflict asset-id)
+            (get-in conflict [:combatants carrier-id :zone]))
+      [:invalid {:code :conflict/not-same-zone
+                 :msg "Attach is free only in the same zone."}]
+      :else
+      (place-asset state {:asset-id asset-id
+                          :placement [:carrier carrier-id]}))))
+
+(defn detach-asset
+  "Detach a carried asset into its carrier's zone, free."
+  [state {:keys [asset-id]}]
+  (let [zone (effective-zone (:conflict state) asset-id)]
+    (place-asset state {:asset-id asset-id
+                        :placement (if zone [:zone zone] [:scene])})))
+
+(defn create-zone-trait
+  "GM seeding form of a zone trait; the priced form is the
+   create-trait surplus spend with a zone target."
+  [state {:keys [zone label delta]}]
+  (cond
+    (nil? (:conflict state))
+    [:invalid {:code :conflict/none :msg "No active Conflict."}]
+    (not (contains? (get-in state [:conflict :zones]) zone))
+    [:invalid {:code :conflict/unknown-zone
+               :msg "Zone trait needs a known zone."}]
+    :else
+    [:valid (update-in state [:conflict :zone-traits zone]
+                       (fn [ts]
+                         (conj (vec ts)
+                               {:label (or label "Zone trait")
+                                :delta (or delta 1)
+                                :source {:kind :gm}})))]))
 
 ;; ---------- unified step (ADR-006): defmulti on :type ----------
 
@@ -1366,6 +1878,24 @@
 
 (defmethod step :conflict/keep-initiative [_dataset state cmd]
   (keep-initiative state (:spec cmd)))
+
+(defmethod step :conflict/seize-initiative [_dataset state cmd]
+  (seize-initiative state (:spec cmd)))
+
+(defmethod step :conflict/extra-move [_dataset state cmd]
+  (extra-move state (:spec cmd)))
+
+(defmethod step :conflict/attach-asset [_dataset state cmd]
+  (attach-asset state (:spec cmd)))
+
+(defmethod step :conflict/detach-asset [_dataset state cmd]
+  (detach-asset state (:spec cmd)))
+
+(defmethod step :conflict/place-asset [_dataset state cmd]
+  (place-asset state (:spec cmd)))
+
+(defmethod step :conflict/create-zone-trait [_dataset state cmd]
+  (create-zone-trait state (:spec cmd)))
 
 (defmethod step :conflict/attack [dataset state cmd]
   (attack dataset state (:spec cmd)))
