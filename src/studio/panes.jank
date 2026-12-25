@@ -53,6 +53,39 @@
 (defn- field-cmd [field]
   (fn [v] (char-cmd {:type :char/set-field :field field :value v})))
 
+(defn- draw-descriptor-rows!
+  "Render descriptor rows through existing components: label
+   names verb and price, disabled rows show their reason and
+   never emit, destructive rows take confirm gravity. No row
+   is primary. wrap maps a row cmd to an emit command."
+  [rows emit! wrap confirm-armed]
+  (let [{:keys [btn]} (controls emit!)]
+    (doseq [row rows]
+      (cond
+        (:disabled-reason row)
+        (components/muted!
+         (str (:label row) " [" (:disabled-reason row) "]"))
+        (= :destructive (:consequence row))
+        (components/danger-btn! (:label row) emit!
+                                (wrap (:cmd row)) confirm-armed)
+        :else
+        (btn (:label row) (wrap (:cmd row))))
+      (when (:teach-copy row)
+        (components/muted! (:teach-copy row))))))
+
+(defn- draw-banked-strip!
+  "Quiet banked-items strip: pending complications, owed
+   questions, earmarks, with their priced descriptor rows."
+  [items emit! confirm-armed]
+  (when (seq items)
+    (separator)
+    (text "Banked items")
+    (doseq [entry items
+            :when (not= :resolved (:tag entry))]
+      (components/amber! (:line entry))
+      (draw-descriptor-rows! (:rows entry) emit!
+                             char-cmd confirm-armed))))
+
 (defn- draw-roster! [slice emit!]
   (let [{:keys [btn check]} (controls emit!)
         ch (:active slice)]
@@ -390,7 +423,33 @@
                (nil? blocked)
                (cmd {:upgrade (:upgrade u) :asset-idx (:target u)}))
           nil)))
-    (components/muted! (:drives-note adv))))
+    (components/muted! (:drives-note adv))
+    ;; Catalog descriptor rows (same surface, no new tab):
+    ;; cost in label, requirement text, disabled reasons,
+    ;; acknowledgement checkbox gating the priced commit.
+    (separator)
+    (text "Advancement catalog:")
+    (doseq [row (:catalog-rows adv)]
+      (when (:requires-ack? row)
+        (check (str "Acknowledge requirement: " (:requirement row)
+                    "##ack-" (name (:id row)))
+               (boolean (:acknowledged? row))
+               (fn [v] {:cmd :ui/ack-talent
+                         :talent-id (keyword
+                                     (subs (name (:id row)) 7))
+                         :on? v})))
+      (when (:summary row)
+        (components/muted! (:summary row)))
+      (draw-descriptor-rows! [row] emit! char-cmd
+                             (:confirm-armed slice)))
+    (btn (if (:show-advancement-history? ui)
+           "Hide Advancement Points history"
+           "Show Advancement Points history")
+         (ui-set :show-advancement-history?
+                 (not (:show-advancement-history? ui))))
+    (when (:show-advancement-history? ui)
+      (doseq [entry (:history adv)]
+        (components/muted! (:line entry))))))
 
 (defn- spend-cmd [ui effect & [extra]]
   (char-cmd (merge {:type :char/spend-determination
@@ -508,18 +567,19 @@
                                                :ruling ruling}))))
                       [[:applies "Applies"] [:neither "Neither"]
                        [:contradicts "Contradicts"]]))
-          (doseq [item (:price-menu pt)]
-            (btn (str (:label item)
-                      (when (:price item)
-                        (str " (" (if (= :gain (get-in item [:price :direction])) "+" "-")
-                             (get-in item [:price :amount]) " "
-                             (name (get-in item [:price :pool])) ")"))
-                      (when (:disabled-reason item)
-                        (str " [" (:disabled-reason item) "]")))
-                 (:enabled? item)
-                 (char-cmd (:cmd item)))
-            (when (:teach-copy item)
-              (components/muted! (:teach-copy item))))
+          (doseq [participant (:participants pt)]
+            (text (str "Participant " (name (:actor-id participant))
+                       (when (:opponent? participant) " [opponent]")
+                       (when (:assistant? participant) " [assistant]")
+                       " Difficulty "
+                       (:effective-difficulty participant)))
+            (doseq [line (get-in participant
+                                 [:difficulty-breakdown :lines])]
+              (components/muted! (str "  " line)))
+            (draw-descriptor-rows! (:price-rows participant) emit!
+                                   char-cmd (:confirm-armed slice)))
+          (draw-descriptor-rows! (:price-menu pt) emit!
+                                 char-cmd (:confirm-armed slice))
           (components/row!
            #(btn "Roll declared test" (char-cmd {:type :test/resolve}))
            #(btn "Cancel test (refund prices)" (char-cmd {:type :test/cancel}))))
@@ -528,9 +588,14 @@
                      " successes " (get-in pt [:result :successes])
                      " difficulty " (get-in pt [:result :difficulty])
                      " surplus " (get-in pt [:result :excess-successes])))
-          (doseq [item (:spend-menu pt)]
-            (btn (str (:label item) " (" (:amount item) " Momentum)")
-                 (:enabled? item) (char-cmd (:cmd item))))
+          (doseq [participant (:participants pt)]
+            (when-let [r (:result participant)]
+              (text (str "Participant " (name (:actor-id participant))
+                         ": " (:successes r) " successes vs Difficulty "
+                         (:difficulty r)
+                         (if (:passed? r) " PASSED" " failed")))))
+          (draw-descriptor-rows! (:spend-menu pt) emit!
+                                 char-cmd (:confirm-armed slice))
           (doseq [spend (:surplus-spends pt)]
             (when (and (= :obtain-information (:on spend)) (not (:refunded? spend)))
               (btn "Refund obtain information (GM cannot answer)"
@@ -538,6 +603,8 @@
                               :ledger-seq (:seq spend)}))))
           (btn "Clear resolved test" (char-cmd {:type :test/clear})))
       nil)
+    (draw-banked-strip! (:banked-items pt) emit!
+                        (:confirm-armed slice))
     (when ledger
       (separator)
       (text (str "Pool ledger (" (:entry-count ledger) " entries)"))
@@ -730,7 +797,14 @@
            "!! LASGUN + SHIELD: atomic hazard - Great Convention violation !!"))
         (components/ink! "ZONES")
         (doseq [card (:zone-cards conf)]
-          (components/ink! (str "Zone: " (:label card)))
+          (components/ink! (str "Zone: " (:label card)
+                                (when (seq (:traits card))
+                                  (str " [" (apply str
+                                                   (interpose
+                                                    ", "
+                                                    (map :label
+                                                         (:traits card))))
+                                       "]"))))
           (doseq [c (:combatants card)]
             (text (str "  " (:label c) " [" (name (:tier c)) "/"
                        (name (:side c)) "] " (name (:status c))
@@ -831,17 +905,37 @@
                   " missed")
                 " (Difficulty "
                 (:difficulty (:last-attack conf)) ")")))
+        ;; Initiative descriptor rows: each side sees only its
+        ;; own price form, label stating verb, price, direction.
+        (text "Initiative (PC forms):")
+        (draw-descriptor-rows!
+         (get-in conf [:initiative :pc-rows]) emit!
+         (fn [cmd] {:cmd :conflict-cmd :event cmd})
+         (:confirm-armed slice))
+        (text "Initiative (enemy forms):")
+        (draw-descriptor-rows!
+         (get-in conf [:initiative :enemy-rows]) emit!
+         (fn [cmd] {:cmd :conflict-cmd :event cmd})
+         (:confirm-armed slice))
         (components/row!
-         #(btn ">> Keep the Initiative (extra action +1 Diff) <<"
-               (:can-keep-initiative? conf)
-               {:cmd :conflict :op :keep-initiative
-                :mode :extra-action})
          #(btn "Keep the Initiative (pass to ally)"
                (:can-keep-initiative? conf)
                {:cmd :conflict :op :keep-initiative
                 :mode :pass-to-ally})
          #(btn "Enemy acted (clear initiative lock)"
                {:cmd :conflict :op :end-turn :side :enemy}))
+        (doseq [asset (:assets conf)]
+          (when (seq (:rows asset))
+            (text (str "Asset " (name (:id asset))
+                       (when (:carrier-id asset)
+                         (str " carried by "
+                              (name (:carrier-id asset))))
+                       " in " (when (:zone asset)
+                                (name (:zone asset)))))
+            (draw-descriptor-rows!
+             (:rows asset) emit!
+             (fn [cmd] {:cmd :conflict-cmd :event cmd})
+             (:confirm-armed slice))))
         (separator)
         (components/muted! "Position & movement")
         (doseq [card (:zone-cards conf)]

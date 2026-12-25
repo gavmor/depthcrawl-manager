@@ -124,7 +124,10 @@
                             :pinned-expanded? :show-roll-math?
                             :map-expanded? :campaign-active?
                             :campaign-error :return-view :theme :house
-                            :confirm-armed]))))
+                            :confirm-armed :acknowledged-talents :retrain?
+                            :sacrifice-skill :sacrifice-focus
+                            :sacrifice-talent
+                            :show-advancement-history?]))))
 
 (defn- load-dataset-file! [file]
   (when-let [ds (loader/try-load-dataset (dataset-path file))]
@@ -182,7 +185,9 @@
 (defn- char-dispatch! [event]
   (swap! app-state
          (fn [app]
-           (let [r (character/step (:dataset app) (:party app) event)
+           (let [r (character/step-with-deps
+                    {:continuations router/campaign-continuations}
+                    (:dataset app) (:party app) event)
                  party (if (= :valid (first r))
                          (second r)
                          (:state (second r)))]
@@ -387,6 +392,21 @@
                                        :tier :notable
                                        :skill 6 :zone :mid}}})
                 :conflict-started)))
+    :conflict-cmd
+    (let [app @app-state
+          r (conflict/step (:dataset app) (:party app)
+                           (:event cmd))]
+      (party-result! r (:type (:event cmd))))
+    :ui/ack-talent
+    (swap! app-state
+           (fn [app]
+             (refresh-projections
+              (update app :acknowledged-talents
+                      (fn [acks]
+                        (if (:on? cmd)
+                          (conj (or acks #{}) (:talent-id cmd))
+                          (disj (or acks #{})
+                                (:talent-id cmd))))))))
     :ui/set (swap! app-state
                    (fn [app]
                      (refresh-projections

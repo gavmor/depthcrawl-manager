@@ -10,8 +10,53 @@
             [depthcrawl.engine :as engine]
             [depthcrawl.kernel :as kernel]
             [depthcrawl.macro :as macro]
+            [depthcrawl.descriptors :as descriptors]
             [depthcrawl.character.test :as ptest]
+            [depthcrawl.character.banked :as banked]
+            [depthcrawl.character.advancement :as advancement]
             [kit.ui-facade :as facade]))
+
+(defn facade-row
+  "Wrap a descriptor row in a kit.ui-facade constructor:
+   projections declare consequence, panes render it. Disabled
+   rows carry their reason; destructive rows carry confirm
+   gravity; no descriptor row is ever primary."
+  [row]
+  (assoc row :descriptor
+         (cond
+           (:disabled-reason row)
+           (facade/disabled-action (:id row) (:label row)
+                                   (or (:consequence row)
+                                       :state-changing)
+                                   (:cmd row)
+                                   (:disabled-reason row))
+           (= :destructive (:consequence row))
+           (facade/destructive (:id row) (:label row) (:cmd row))
+           :else
+           (facade/state-changing (:id row) (:label row)
+                                  (:cmd row)))))
+
+(defn banked-strip
+  "Banked items with their descriptor rows: the quiet strip
+   under the resolved test and in the ledger drawer."
+  [dataset party ui]
+  (mapv (fn [[tag item :as tagged]]
+          {:tag tag :item item :id (:id item)
+           :kind (:kind item) :label (:label item)
+           :actor-id (:actor-id item)
+           :pinned? (boolean (:pinned? item))
+           :resolution (:resolution item)
+           :range-widening (:range-widening item)
+           :line (str (name tag) " " (name (:kind item)) ": "
+                      (:label item)
+                      (when (:pinned? item) " [pinned]")
+                      (when (:resolution item)
+                        (str " (" (name (:resolution item)) ")")))
+           :rows (mapv facade-row
+                       (banked/rows dataset party tagged
+                                    (or (:seen-teach-keys ui)
+                                        #{})))})
+        (banked/items party)))
 
 ;; ---------- defaults (placeholder shapes owned by read side) ----------
 
@@ -145,7 +190,7 @@
                                         skills))))
        :can-finalize? (and dataset (empty? (character/validate-planned-draft dataset ch)))})))
 
-(defn- advancement-slice [dataset ch creation]
+(defn- advancement-slice [dataset party ch creation ui]
   (let [enabled? (boolean (if dataset
                             (character/advancement-eligible? dataset ch)
                             (complete-status? ch)))
@@ -226,7 +271,35 @@
                 :affordable? (and enabled? (>= ap 3))
                 :blocked-reason (when (:temporary? a)
                                   "Temporary asset")}))))
-     :drives-note "Drives change through Challenge and Recovery, never AP."}))
+     :drives-note "Drives change through Challenge and Recovery, never AP."
+     ;; catalog descriptor rows + per-character history: AP
+     ;; rows say Advancement Points, ambition rows say Ambition
+     :catalog-rows
+     (mapv (fn [d]
+             (facade-row
+              (merge (descriptors/row d dataset party
+                                      {:char-id (:id ch)})
+                     (select-keys d [:requirement :summary
+                                     :requires-ack?
+                                     :acknowledged?]))))
+           (advancement/catalog-descriptors
+            dataset party
+            {:char-id (:id ch)
+             :retrain? (boolean (:retrain? ui))
+             :acknowledged (or (:acknowledged-talents ui) #{})
+             :sacrifice-skill (:sacrifice-skill ui)
+             :sacrifice-focus (:sacrifice-focus ui)
+             :sacrifice-talent (:sacrifice-talent ui)}))
+     :history
+     (mapv (fn [e]
+             (assoc e :line
+                    (str (when (pos? (:applied e)) "+")
+                         (:applied e) " Advancement Points  "
+                         (:before e) "->" (:after e) "  "
+                         (:label e))))
+           (advancement/history party (:id ch)))
+     :history-invariants-hold?
+     (advancement/ledger-invariants-hold? party)}))
 
 (defn- drive-panel [dataset ch]
   {:determination (or (:determination ch) 0)
@@ -242,13 +315,14 @@
                    :can-recover? (= :crossed-out (:status e))}))})
 
 (defn character-sheet
-  ([party] (character-sheet nil party))
-  ([dataset party]
+  ([party] (character-sheet nil party {}))
+  ([dataset party] (character-sheet dataset party {}))
+  ([dataset party ui]
    (let [ch (active-char party)
          creation (when ch (creation-slice dataset ch))]
      (when ch
        {:creation creation
-        :advancement (advancement-slice dataset ch creation)
+        :advancement (advancement-slice dataset party ch creation ui)
         :drive-panel (drive-panel dataset ch)
         :id (:id ch)
         :active-char-id (:id ch)
@@ -426,9 +500,10 @@
    :determination-spend "Determination spend" :determination-gain "Determination gain"
    :scene-decay "Scene decay" :session-lifecycle "Session lifecycle"
    :adventure-start "Adventure start" :gm-adjustment "GM adjustment"
-   :reroll "Re-roll"})
+   :reroll "Re-roll" :complication-manifest "Complication manifested"
+   :extra-move "Extra move" :talent-effect "Talent effect"})
 
-(defn pool-ledger [party]
+(defn pool-ledger [party & [dataset ui]]
   (let [ledger (vec (:pool-ledger party))
         summary (fn [pool actor-id label current cap]
                   (let [es (filter #(and (= pool (:pool %))
@@ -467,6 +542,7 @@
                                         " overflowed)")))))
                    (take 12 (reverse ledger)))
      :entry-count (count ledger)
+     :banked-items (banked-strip dataset party (or ui {}))
      :invariants-hold? (character/ledger-invariants-hold? party)}))
 
 (defn pending-test [dataset party ui]
@@ -503,28 +579,85 @@
        :bonus-bought (get-in t [:dice :bonus-bought] 0)
        :allies (get-in t [:dice :allies])
        :automatic-successes (:automatic-successes t)
+       :participants
+       (mapv (fn [participant]
+               (let [prov (ptest/participant-provenance participant)]
+                 {:actor-id (:actor-id participant)
+                  :skill (:skill participant)
+                  :drive (:drive participant)
+                  :opponent? (boolean (:opponent? participant))
+                  :assistant? (boolean (:assistant? participant))
+                  :commanded-unit? (boolean
+                                    (:commanded-unit? participant))
+                  :difficulty prov
+                  :effective-difficulty (:effective prov)
+                  :difficulty-breakdown
+                  {:lines (vec (concat
+                                [(str "Base " (:base prov))]
+                                (map (fn [c]
+                                       (str (when (pos? (:delta c)) "+")
+                                            (:delta c) " "
+                                            (:label c)))
+                                     (:contributions prov))
+                                [(str "= Difficulty "
+                                      (:effective prov))]))}
+                  :bonus-bought (get-in participant
+                                        [:dice :bonus-bought] 0)
+                  :defeat-track (:defeat-track participant)
+                  :result (:result participant)
+                  ;; per-participant price rows: buying a die
+                  ;; for this participant ledgers with their id
+                  :price-rows
+                  (when (= :declared tg)
+                    (mapv facade-row
+                          (keep (fn [d]
+                                  (when (contains?
+                                         #{:buy-die-momentum
+                                           :buy-die-threat}
+                                         (:id d))
+                                    (let [row (descriptors/row
+                                               d dataset party t seen)]
+                                      (when row
+                                        (assoc row
+                                               :cmd (assoc (:cmd row)
+                                                           :participant-id
+                                                           (:actor-id
+                                                            participant)))))))
+                                ptest/declared-price-menu)))}))
+             (:participants t))
        :price-menu (when (= :declared tg)
-                     (vec (keep (fn [d]
-                                  (when ((:relevant? d) dataset party t)
-                                    (let [block ((:guard-fn d) dataset party t)]
-                                      {:id (:id d) :label (:label d)
-                                       :price ((:price-fn d) party t)
-                                       :enabled? (nil? block)
-                                       :disabled-reason (:msg block)
-                                       :teach-copy (when-not (contains? seen (:teach-key d))
-                                                     (:teach-copy d))
-                                       :cmd ((:to-cmd d) party t)})))
-                                ptest/declared-price-menu)))
+                     (mapv facade-row
+                           (descriptors/rows-for-phase
+                            (ptest/descriptor-registry dataset)
+                            :declared dataset party t seen)))
        :spend-menu (when (= :resolved tg)
-                     (mapv (fn [item]
-                             {:id (:id item) :label (:label item)
-                              :amount (:amount item)
-                              :enabled? (>= (get-in party [:pools :momentum] 0)
-                                            (or (:amount item) 0))
-                              :cmd {:type :test/spend-surplus
-                                    :on (:id item) :amount (:amount item)
-                                    :label (:label item)}})
-                           (ptest/spend-menu dataset)))
+                     (mapv facade-row
+                           (concat
+                            (descriptors/rows-for-phase
+                             (ptest/descriptor-registry dataset)
+                             :resolved dataset party t seen)
+                            ;; failed subtle/bold consequence choice
+                            (when (and (= :conflict-move
+                                          (get-in t [:intent :kind]))
+                                       (not (get-in t [:result
+                                                       :passed?])))
+                              [{:id :failure-enemy-shift
+                                :phase :resolved
+                                :label "Enemy moves one asset"
+                                :enabled? true
+                                :consequence :state-changing
+                                :cmd {:type
+                                      :test/failure-consequence
+                                      :choice :enemy-shift}}
+                               {:id :failure-no-extra-movement
+                                :phase :resolved
+                                :label "No extra movement"
+                                :enabled? true
+                                :consequence :state-changing
+                                :cmd {:type
+                                      :test/failure-consequence
+                                      :choice :none}}]))))
+       :banked-items (banked-strip dataset party ui)
        :result (:result t)
        :surplus-spends (:surplus-spends t)})))
 
@@ -549,7 +682,21 @@
                                 "Locked until an enemy acts")
                        :cost (:keep-initiative-cost c)
                        :last-kept-side (:last-kept-side c)
-                       :next-action-diff-mod (or (:next-action-diff-mod c) 0)}
+                       :holder (:initiative-holder c)
+                       :next-action-diff-mod (or (:next-action-diff-mod c) 0)
+                       ;; descriptor rows, each side only its
+                       ;; own price form, label stating direction
+                       :pc-rows (mapv facade-row
+                                      (conflict/initiative-rows
+                                       party {:side :pc
+                                              :mode :extra-action
+                                              :asset-id :asset-1}))
+                       :enemy-rows (mapv facade-row
+                                         (conflict/initiative-rows
+                                          party {:side :enemy
+                                                 :mode :extra-action
+                                                 :asset-id
+                                                 :opposing-asset}))}
           :roller (skill-roller party ui)
           :drive-panel (let [ch (active-char party)]
                          (when ch (drive-panel nil ch)))
@@ -580,6 +727,7 @@
                                          (contains? #{:pc :notable :major} (:tier combatant))
                                          (not (:resisted-defeat? combatant))))
                            :resist-defeat-cost rc}))
+                   :traits (vec (get (:zone-traits c) zone))
                    :assets (vec (keep (fn [[asset z]]
                                         (when (= z zone)
                                           {:id asset
@@ -587,6 +735,8 @@
                                            :quality (or (:quality (get (:assets c) asset)) 0)
                                            :defensive? (boolean (:defensive? (get (:assets c) asset)))
                                            :token (when (:defensive? (get (:assets c) asset)) :shield)
+                                           :placement (conflict/placement-of c asset)
+                                           :carrier-id (conflict/carrier-of c asset)
                                            :wielded? (boolean (:wielded? (get (:assets c) asset)))}))
                                       (:asset-zones c)))})
                 (keys (:zones c)))
@@ -665,8 +815,15 @@
                    :quality (or (:quality asset) 0)
                    :defensive? (boolean (:defensive? asset))
                    :wielded? (boolean (:wielded? asset))
-                   :zone (get (:asset-zones c) id)})
+                   :placement (conflict/placement-of c id)
+                   :carrier-id (conflict/carrier-of c id)
+                   :zone (conflict/effective-zone c id)
+                   :rows (mapv facade-row
+                               (conflict/asset-rows
+                                party {:asset-id id
+                                       :carrier-id (:owner asset)}))})
                 (sort-by first (:assets c)))
+          :zone-traits (:zone-traits c)
           :extra-action-granted? (boolean (:extra-action-granted? c))
           :pending-opposing-shift? (boolean (:pending-opposing-shift? c))
           :pending-enemy-shift? (boolean (:pending-enemy-shift? c))
@@ -708,7 +865,7 @@
                       :status (:status c)
                       :active? (= id (:active-id party))}))
                  (:order party))
-   :active (character-sheet dataset party)
+   :active (character-sheet dataset party ui)
    :options (or (:character dataset) {})
    :resource-bar (resource-bar party)
    :skill-roller (skill-roller party ui)
@@ -1239,10 +1396,10 @@
                              :route-off-guild
                              :map/route-loop}}
            :resource-bar (resource-bar party)
-           :character-sheet (character-sheet dataset party)
+           :character-sheet (character-sheet dataset party ui)
            :skill-roller (skill-roller party ui)
            :pending-test (pending-test dataset party ui)
-           :pool-ledger (pool-ledger party)
+           :pool-ledger (pool-ledger party dataset ui)
            :conflict (conflict-pane party ui)
            :character (character-pane dataset party ui)
            ;; observation law 1: pinned strip carries the same
@@ -1315,7 +1472,7 @@
            :resource-bar (resource-bar party)
             :skill-roller (skill-roller party ui)
             :pending-test (pending-test dataset party ui)
-            :pool-ledger (pool-ledger party)
+            :pool-ledger (pool-ledger party dataset ui)
             :options (or (:character dataset) {})
             :active-name (let [ch (active-char party)]
                            (when ch
@@ -1360,5 +1517,13 @@
                  (vals (:characters party)))
          (every? character/advancement-invariants-hold?
                  (vals (:characters party)))
-         (character/ledger-invariants-hold? party)))
+         (character/ledger-invariants-hold? party)
+         (character/banked-invariants-hold? party)
+         (character/advancement-ledger-invariants-hold? party)
+         ;; carried asset effective zone equals carrier zone,
+         ;; and the derived cache agrees with the derivation
+         (every? (fn [[asset-id _]]
+                   (= (get (:asset-zones conflict) asset-id)
+                      (conflict/effective-zone conflict asset-id)))
+                 (:assets conflict))))
 )
