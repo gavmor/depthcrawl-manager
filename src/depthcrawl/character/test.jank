@@ -1126,7 +1126,7 @@
                      p (if (:exposure? effect)
                          (first (banked/add-item
                                  p :active
-                                 {:kind :exposure
+                                 {:kind :exposure :pinned? true
                                   :label (str (:label talent) " bluff")
                                   :actor-id (:actor-id t)
                                   :source source
@@ -1293,7 +1293,13 @@
 (defn handle-spend-surplus [dataset party t cmd]
   (let [item (first (filter #(= (:on cmd) (:id %))
                             (spend-menu dataset party t)))
-        amount (or (:amount cmd) (:amount item))]
+        amount (or (:amount cmd) (:amount item))
+        ;; placement tagged union [:carrier id] is the RFC
+        ;; shape; :carrier-id is the shorthand
+        cmd (if (and (= :carrier (first (:placement cmd)))
+                     (nil? (:carrier-id cmd)))
+              (assoc cmd :carrier-id (second (:placement cmd)))
+              cmd)]
     (cond
       (nil? item) (invalid :test/unknown-spend "Unknown surplus spend.")
       (not (and (integer? amount) (pos? amount)))

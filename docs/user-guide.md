@@ -99,6 +99,8 @@ The header tabs are modes only — **1 Setup & Party**, **2 Delve**, **3 Conflic
 Pinned scene strip shows faction names, **Run Conflict** and
 **Unpin**; squad/traits/notes hide behind **Details**.
 
+Priced choices appear as descriptor rows on the surface where the moment happens, and every row label names the verb and the price including direction: **Keep Initiative (+2 Threat)** for PCs, **Seize Initiative (spend 2 Threat)** for enemies, **Manifest complication (spend 1 Threat)**, **Buy off complication (2 Momentum)**. Disabled rows stay visible with the reason. Complications rolled on a test become pending banked items under the resolved test and in the ledger drawer; manifest, hold, buy off, or pin them there, and **End Scene** expires exactly the unpinned complications. Talent effects appear only for the actor who has the talent, including **Re-roll** after resolution, which keeps the superseded result in history. Group and opposed tests stack participant rows under the lead, each with its own difficulty breakdown; assistant successes pool only when the lead scores at least one success. In Conflict, assets can attach to a carrier and follow them, zone traits add difficulty where they sit, and extra moves carry their price form. Advancement is a catalog of priced rows on the Setup sheet — requirement text with an acknowledgement checkbox where a talent demands one — with a per-character Advancement Points history behind its disclosure.
+
 Every generated result is a card with three zones: title, a
 distinct **read-aloud** pane (safe to read to players verbatim),
 and muted **GM notes**. Roll math hides behind **Roll math**.

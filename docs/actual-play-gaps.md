@@ -10,6 +10,8 @@ What the session *did* consist of, mechanically, was a handful of skill tests, e
 
 Each gap: **evidence** (timestamped), **current app state**, **proposed change**, **priority**.
 
+**Update 2026-12-25:** the remaining-affordances RFC shipped the banked-items lifecycle (gaps 5/11/24/33/63: pending complications auto-created on resolve, manifest at 1 or 2 Threat, hold, buy-off menu 2 Momentum / 1 Momentum + 1 Threat / 2 Threat, pin, End Scene expiry of exactly the unpinned, range widening), obtain-information banked questions, initiative keep/seize/extra-move price forms, talent effects, carrier placement, group/opposed participants, and the advancement ledger/catalog/history. Gap entries below keep their original evidence and current-state text as the historical record; where they say no banked list exists, that state is superseded by this note.
+
 ---
 
 ## 1. Teach-as-you-go roller

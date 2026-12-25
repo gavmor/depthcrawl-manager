@@ -29,111 +29,22 @@
    as ap/* scenarios (Shifting E15 M3, Kanly ep2 M4/M6,
    Garblag b1-s4 M4/M5, Shifting E18 M2/M5); Inherit ep4
    M4/M6 removed as rejected D-class fiat/preview. Thirty-
-   three live entries remain, all asserted red."
+   three live entries remained, all asserted red.
+   Promotion 2026-12-25 (remaining-affordances RFC): ten
+   more entries removed and rewritten as ap/naive-*
+   scenarios (Inherit ep6 M1-M5, Garblag M3/M6, Shifting
+   E18 M6, Inherit ep5 M7, Shifting E15 M5). Twenty-three
+   live entries remain, all asserted red; the three
+   stated-price divergences stay red by design."
   (:require [kit.scenarios :as kit-scenarios]
             [depthcrawl.scenarios :as scenarios]
             [depthcrawl.conflict :as conflict]
             [depthcrawl.character :as character]))
 
 (def inherit-ep6-catalog
-  [{:name "Inherit ep6 M1 - Dalesa acquires Other Memory"
-     :context :inherit/ep6-advancement
-     :init {:characters {:dalesa {:name "Dalesa"
-                                   :talents {:pranabendu {:name "Pranabendu"}
-                                             :voice {:name "Voice"}
-                                             :mask-of-power {:name "Mask of Power" :used? false}}
-                                   :advancement {}}}
-            :talent-catalog {:other-memory {:name "Other Memory" :cost-ap 9
-                                            :requires "undergo agony"
-                                            :benefit {:automatic-successes 3 :on :past-knowledge-test :share :genetic-memory}}}
-            :ui {:selected-character nil :panel nil}}
-     ;; Unstated: disposition of remaining AP, ambition linkage.
-     :cmds [{:type :gui/click :target :roster/character-card :character :dalesa}
-            {:type :gui/click :target :character/open-advancement :character :dalesa}
-            {:type :gui/type :field [:advancement :grant-ap] :character :dalesa :value 10}
-            {:type :gui/click :target :advancement/grant-ap :character :dalesa}
-            {:type :gui/drag :from [:talent-catalog :other-memory] :to [:characters :dalesa :talent-slots :final]}
-            {:type :gui/click :target :talent/acknowledge-requirement :character :dalesa :talent :other-memory :requirement "undergo agony"}
-            {:type :gui/click :target :advancement/confirm-spend :character :dalesa :talent :other-memory}]
-     :expect (fn [state]
-               (and (= 10 (get-in state [:characters :dalesa :advancement :granted-ap]))
-                    (= 9 (get-in state [:characters :dalesa :advancement :spent-ap]))
-                    (= "Other Memory" (get-in state [:characters :dalesa :talents :other-memory :name]))
-                    (= true (get-in state [:characters :dalesa :talents :other-memory :final?]))
-                    (= 9 (get-in state [:characters :dalesa :talents :other-memory :cost-ap]))
-                    (= {:automatic-successes 3 :on :past-knowledge-test :share :genetic-memory}
-                       (get-in state [:characters :dalesa :talents :other-memory :benefit]))))}
-    {:name "Inherit ep6 M2 - Dalesa changes Justice statement after 10 years"
-     :context :inherit/ep6-advancement
-     :init {:characters {:dalesa {:name "Dalesa" :drives {:justice {:statement "I will protect those in my care"}} :statement-history []}}
-            :ui {:selected-character nil :panel nil}}
-     :cmds [{:type :gui/click :target :roster/character-card :character :dalesa}
-            {:type :gui/type :field [:timeskip :years-elapsed] :value 10}
-            {:type :gui/click :target :drives/edit-statement :character :dalesa :drive :justice}
-            {:type :gui/type :field [:characters :dalesa :drives :justice :statement] :text "The universe owes you nothing"}
-            {:type :gui/click :target :drives/forced-toggle :character :dalesa :drive :justice :value false}
-            {:type :gui/click :target :drives/save-statement :character :dalesa :drive :justice}]
-     :expect (fn [state]
-               (and (= "The universe owes you nothing" (get-in state [:characters :dalesa :drives :justice :statement]))
-                    (some #(= {:drive :justice :from "I will protect those in my care" :to "The universe owes you nothing" :years-elapsed 10 :forced? false} %)
-                          (get-in state [:characters :dalesa :statement-history]))))}
-    {:name "Inherit ep6 M3 - Corrin restates drives and raises Discipline"
-     :context :inherit/ep6-advancement
-     :init {:characters {:corrin {:name "Corrin" :ambition {:text "glory through victorious battle"}
-                                  :drives {:power {:statement nil} :duty {:statement nil}}
-                                  :skills {:discipline 6} :advancement {}}}
-            :rules {:ap-per-skill-point 10 :skill-max 8 :boostable #{:skills}}
-            :ui {:selected-character nil :panel nil}}
-     :cmds [{:type :gui/click :target :roster/character-card :character :corrin}
-            {:type :gui/select :field [:characters :corrin :ambition :outcome] :value :not-victorious}
-            {:type :gui/click :target :drives/edit-statement :character :corrin :drive :power}
-            {:type :gui/type :field [:characters :corrin :drives :power :statement] :text "I will have what is owed to me"}
-            {:type :gui/click :target :drives/save-statement :character :corrin :drive :power}
-            {:type :gui/click :target :drives/edit-statement :character :corrin :drive :duty}
-            {:type :gui/type :field [:characters :corrin :drives :duty :statement] :text "What must be done must be done"}
-            {:type :gui/click :target :drives/save-statement :character :corrin :drive :duty}
-            {:type :gui/click :target :character/open-advancement :character :corrin}
-            {:type :gui/type :field [:advancement :grant-ap] :character :corrin :value 10}
-            {:type :gui/click :target :advancement/grant-ap :character :corrin}
-            {:cmd {:type :gui/drag :from [:advancement :ap] :to [:characters :corrin :drives :power :boost]}
-             :expect-invalid? true :expect-code :advancement/drives-cannot-be-boosted}
-            {:type :gui/drag :from [:advancement :ap] :to [:characters :corrin :skills :discipline]}
-            {:type :gui/click :target :advancement/confirm-skill-increase :character :corrin :skill :discipline}]
-     :expect (fn [state]
-               (and (= {:text "glory through victorious battle" :outcome :not-victorious} (get-in state [:characters :corrin :ambition]))
-                    (= 10 (get-in state [:characters :corrin :advancement :granted-ap]))
-                    (= 10 (get-in state [:characters :corrin :advancement :spent-ap]))
-                    (= 7 (get-in state [:characters :corrin :skills :discipline]))))}
-    {:name "Inherit ep6 M4 - Aurelius rearranges drive ratings"
-     :context :inherit/ep6-advancement
-     :init {:characters {:aurelius {:name "Aurelius"
-                                    :drives {:duty {:rating 8 :statement "I am House Houdin, House Houdin is me"}
-                                             :justice {:rating nil :statement nil}
-                                             :faith {:rating nil :statement nil}}}}
-            :ui {:selected-character nil :panel nil}}
-     :cmds [{:type :gui/click :target :roster/character-card :character :aurelius}
-            {:type :gui/click :target :drives/rearrange :character :aurelius}
-            {:type :gui/drag :from [:characters :aurelius :drives :duty :rating-chip] :item {:rating 8} :to [:characters :aurelius :drives :justice :rating]}
-            {:type :gui/drag :item {:rating-chip 7} :to [:characters :aurelius :drives :faith :rating]}
-            {:type :gui/click :target :drives/edit-statement :character :aurelius :drive :justice}
-            {:type :gui/type :field [:characters :aurelius :drives :justice :statement] :text "I will bring down House Atreides..."}
-            {:type :gui/click :target :drives/save-rearrangement :character :aurelius}]
-     :expect (fn [state]
-               (and (= 8 (get-in state [:characters :aurelius :drives :justice :rating]))
-                    (= "I will bring down House Atreides..." (get-in state [:characters :aurelius :drives :justice :statement]))
-                    (= 7 (get-in state [:characters :aurelius :drives :faith :rating]))))}
-    {:name "Inherit ep6 M5 - Pharos changes Power statement"
-     :context :inherit/ep6-advancement
-     :init {:characters {:pharos {:name "Pharos" :drives {:power {:statement "Knowledge is power"}} :statement-history []}}
-            :ui {:selected-character nil :panel nil}}
-     :cmds [{:type :gui/click :target :roster/character-card :character :pharos}
-            {:type :gui/click :target :drives/edit-statement :character :pharos :drive :power}
-            {:type :gui/type :field [:characters :pharos :drives :power :statement] :text "Power belongs to the righteous"}
-            {:type :gui/click :target :drives/save-statement :character :pharos :drive :power}]
-     :expect (fn [state]
-               (and (= "Power belongs to the righteous" (get-in state [:characters :pharos :drives :power :statement]))
-                    (some #(= {:drive :power :from "Knowledge is power" :to "Power belongs to the righteous"} %)
-                          (get-in state [:characters :pharos :statement-history]))))}])
+  ;; All five promoted 2026-12-25 (remaining-affordances RFC)
+  ;; as ap/naive-inherit-ep6-m1..m5 scenarios.
+  [])
 
 (def shifting-e15-catalog
   [{:name "M1 one asset move, free attach/detach, zone traits" :context :shifting-e15/conflict
@@ -175,22 +86,7 @@
             {:type :zone/search :character :scout :zone 3 :spend-momentum 2 :difficulty 1}]
      :expect (fn [s] (and (= 3 (get-in s [:last-roll :momentum-yield])) (= 6 (:peak-momentum s))
                           (true? (get-in s [:zones 2 :searched?])) (true? (get-in s [:zones 3 :searched?])) (= 2 (:momentum s))))}
-    {:name "M5 failed subtle/bold moves one enemy-chosen asset; normal failure does not" :context :shifting-e15/conflict
-     :init {:momentum 2 :threat 4 :initiative :party
-            :zones {1 {:id 1 :at [0 0] :traits #{}} 2 {:id 2 :at [0 1] :traits #{}} 3 {:id 3 :at [1 1] :traits #{}} 4 {:id 4 :at [1 2] :traits #{}} 5 {:id 5 :at [1 1] :traits #{}}}
-            :assets {:bomber {:id :bomber :owner :enemy :zone 2} :fremen {:id :fremen :owner :party :zone 1} :scouts {:id :scouts :owner :party :zone 2}}
-            :characters {:fremen-leader {:id :fremen-leader :zone 1}} :enemy-asset-moves []}
-     :cmds [{:type :action/resolve :asset :bomber :approach :bold :dice [17 20] :result :success}
-            {:type :asset/move-opponent :asset :fremen :from-zone 1 :to-zone 3 :diagonal? true}
-            {:type :action/resolve :character :fremen-leader :approach :subtle :successes 1 :result :failure}
-            {:type :asset/move-by-enemy :asset :fremen :from-zone 3 :to-zone 4 :zones-moved 1 :direction :north}
-            {:type :action/resolve :asset :scouts :approach :bold :result :failure}
-            {:type :asset/move-by-enemy :asset :scouts :from-zone 2 :to-zone 5 :zones-moved 1}
-            {:cmd {:type :asset/move-extra-zone :asset :fremen :spend-momentum 2} :expect-invalid? true :expect-code :no-momentum-extra-movement-after-failure}
-            {:type :asset/move :asset :scouts :approach :normal :result :failure}]
-     :expect (fn [s] (and (= [1 3 4] (get-in s [:assets :fremen :zone-history]))
-                          (= [1 1 0] (mapv :assets-moved (:failure-consequences s)))
-                          (= [false false false] (mapv :initiative-kept? (:failure-consequences s)))))}
+    
     {:name "M6 opposed standstill, bought dice, destroying commanded unit" :context :shifting-e15/conflict
      :init {:momentum 2 :threat 2 :initiative :party
             :characters {:commander {:id :commander :discipline 5} :attacker {:id :attacker :weapon {:quality 1 :bonus-dice 1}}}
@@ -291,32 +187,8 @@
              :asset {:id :seeded-info-courier-looks-like-him :label "Seeding info: courier looks like him"}}]
      :expect (fn [s] (and (= 3 (get-in s [:roll :successes])) (= 2 (get-in s [:roll :momentum-generated]))
                           (contains? (:assets s) :seeded-info-courier-looks-like-him)))}
-    {:name "Garblag b1-s4 M3 — Pranabindu reroll and acute hearing"
-     :context {:roll/skill :discipline :roll/specialty :observe :roll/drive :truth :roll/tn 14
-               :roll/successes-needed 4 :roll/focus {:below 8 :successes-per-die 2} :talent :pranabindu}
-     :init {:pools {:threat 0} :complications #{} :roll nil :history []}
-     :cmds [{:op :roll :skill :discipline :specialty :observe :drive :truth :tn 14 :successes-needed 4 :focus-below 8 :dice [1 10 14]}
-            {:op :talent/pranabindu-reroll :die-index 2 :from 14 :to 20}
-            {:op :threat/give :amount 1 :purpose :extra-die :die 10}]
-     :expect (fn [s] (and (= [1 10 20 10] (get-in s [:roll :dice])) (= 4 (get-in s [:roll :successes]))
-                          (= 1 (get-in s [:pools :threat])) (contains? (:complications s) :acute-hearing)))}
-            {:name "Garblag b1-s4 M6 — Mask of Power"
-     :context {:talent :mask-of-power :talent/uses-per-scene 1 :talent/activation-cost 0 :asset/kind :false-asset
-               :asset/difficulty-reduction 1 :asset/removed-after-conflict? true
-               :asset/on-creator-defeat {:bluff-exposed? true :complications? true}
-               :roll/skill {:name :communicate :value 5} :roll/drive {:name :duty :value 8} :roll/tn 13 :roll/statement-recorded? true}
-     :init {:scene {:mask-of-power-uses 0} :conflict {:active? true :creator-defeated? false}
-            :pools {:momentum 0 :threat 0 :determination 1} :assets #{} :flags #{} :roll nil :history []}
-     :cmds [{:op :talent/activate :talent :mask-of-power :cost 0
-             :creates {:id :mask-of-power :kind :false-asset :difficulty-reduction 1}}
-            [:expect-invalid {:op :talent/activate :talent :mask-of-power :cost 0
-                              :creates {:id :mask-of-power-again :kind :false-asset :difficulty-reduction 1}}]
-            {:op :roll :skill :communicate :skill-value 5 :drive :duty :drive-value 8 :tn 13
-             :statement-recorded? true :dice-count 3 :successes-before-determination 3}
-            {:op :determination/spend :amount 1 :purpose :increase-successes}
-            {:op :conflict/creator-defeated} {:op :conflict/end :reason :creator-defeated}]
-     :expect (fn [s] (and (= 1 (get-in s [:scene :mask-of-power-uses])) (= 4 (get-in s [:roll :successes]))
-                          (contains? (:flags s) :bluff-exposed) (contains? (:flags s) :complications-created)))}])
+    
+            ])
 
 (def shifting-e18-catalog
   [{:name :shifting-e18/m1-saba-subtle-retreat :context "Shifting E18, M1"
@@ -348,17 +220,7 @@
             [:gui/resolve-defence {:successes 2 :difficulty 3}] [:gui/enter-dice [11 14]]
             [:assert/successes {:attack 2}] [:assert/outcome :attack :fail]]
      :expect true}
-        {:name :shifting-e18/m6-saba-attack-slaughter-and-captives :context "Shifting E18, M6"
-     :init {:actors [:saba :defender :helper] :assets [:crysknife] :momentum :unknown :threat :unknown}
-     :cmds [[:gui/select-actor :saba] [:gui/choose-action {:kind :attack}]
-            [:assert/defence {:critical true :difficulty 3}] [:gui/help {:faces [12] :successes 1}]
-            [:gui/use :determination {:automatic-successes 1}] [:gui/use-asset :crysknife {:difficulty 2}]
-            [:assert/already-succeeded true] [:gui/buy-dice] [:gui/enter-dice [11 16 8 3]]
-            [:assert/thresholds {:target 16 :crit-threshold 8}] [:assert/successes {:total 6}]
-            [:assert/logged :slaughter] [:assert/count :prisoners 2]
-            [:gui/spend :momentum 2 {:for :create-asset}] [:gui/spend :momentum 2 {:for :asset :name :captives}]
-            [:assert/asset-exists :captives]]
-     :expect true}])
+        ])
 
 (def inherit-ep4-catalog
   [{:name :inherit-ep4/m1-faris-assists-aurelius-landing
@@ -461,18 +323,7 @@
      :expect (fn [s] (and (= 3 (:auto-successes (nth (:log s) 0))) (= 2 (:successes (nth (:log s) 1)))
                   (= :fail (:outcome (nth (:log s) 1))) (= 1 (:threat s))
                   (= [{:type :must-attack :actor :aurelius :target :faris}] (:pending s))))}
-    {:name :inherit-ep5-m7-corrin-master-at-arms
-     :context {:episode "Inherit ep5" :moment :M7 :surface :gui}
-     :init {:momentum 0 :threat 3 :actors {:corrin {:tn 16} :sardaukar {:half false}}
-            :assets {:corrin-weapon {:quality 1}} :pending [] :log []}
-     :cmds [{:type :record-contest-roll :talent :master-at-arms :talent-user :corrin :opponent :sardaukar :difficulty 2 :tn 16 :dice [13 12]}
-            {:type :raise-quality :actor :corrin :asset :corrin-weapon :from 1 :to 2 :paid {:threat 2} :reason :momentum-zero-double-threat}
-            {:type :buy-extra-die :actor :corrin :paid {:threat 1}}
-            {:type :roll :actor :corrin :tn 16 :dice [7 6 3] :difficulty 2}
-            {:type :mark-half :actor :sardaukar}
-            {:type :offer-attack :actor :corrin :target :sardaukar :momentum-cost 2 :difficulty-modifier 1}]
-     :expect (fn [s] (and (= 2 (get-in s [:assets :corrin-weapon :quality])) (= 6 (:successes (nth (:log s) 3)))
-                  (= 4 (:momentum s)) (true? (get-in s [:actors :sardaukar :half]))))}])
+    ])
 
 (def catalogs
   "Episode -> naive catalog (see ns docstring)."
@@ -532,6 +383,6 @@
    (mapv runnable catalog)))
 
 (defn all-red? [dataset]
-  (and (= 33 (count catalog))
+  (and (= 23 (count catalog))
        (every? (fn [[_ ok]] (not ok)) (raw-results dataset))
        (every? (fn [[_ ok]] (not ok)) (context-adapted-results dataset))))

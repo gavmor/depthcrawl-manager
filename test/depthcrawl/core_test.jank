@@ -938,11 +938,12 @@
                                 :foe :lasting-traits])
                ;; 6, surplus banks capped at 6 en route, -2 lasting
                (get-in lasting [:pools :momentum])]))
-     (check "3.3 enemy keep adds threat, pass to ally"
+     (check "3.3 enemy keep spends 2 Threat, pass to ally"
             [2 :enemy :foe2 0]
             (let [started (second
                            (conflict/start-conflict
-                            (character/new-party)
+                            (assoc-in (character/new-party)
+                                      [:pools :threat] 4)
                             {:type :intrigue
                              :zones (conflict/zone-graph
                                      :intrigue {:a #{:b} :b #{:a}})
@@ -2271,6 +2272,105 @@
                    (false? (:clickable? dimmed))
                    (= :state/dimmed (:tone dimmed)))))]))
 
+(defn remaining-affordances-checks [dataset]
+  ;; RFC remaining-affordances observation laws: descriptor
+  ;; label price equals ledger movement; disabled rows carry
+  ;; reasons; carried asset zone equals carrier zone; group
+  ;; surplus gated by lead; banked complication exists; End
+  ;; Scene expires exactly the unpinned; advancement history
+  ;; sums to AP.
+  (let [ev (fn [p e] (second (character/step dataset p e)))
+        base (-> (character/new-party)
+                 (assoc :active-id :hero)
+                 (assoc-in [:characters :hero]
+                           {:id :hero :name "Hero" :status :play-ready
+                            :skills {:battle 6 :discipline 6}
+                            :drives {:duty {:rating 8}
+                                     :faith {:rating 5}}
+                            :focuses {} :talents [{:id :pranabindu} {:id :voice} {:id :bolster}]
+                            :determination 1
+                            :advancement-points 3})
+                 (assoc-in [:pools :momentum] 4)
+                 (assoc-in [:pools :threat] 4))
+        declared (ev base {:type :test/declare :actor-id :hero
+                           :skill :battle :drive :duty
+                           :difficulty 2})
+        view (projections/project-all
+              dataset nil declared {:view :delve})
+        price-rows (get-in view [:pending-test :price-menu])
+        resolved (ev declared {:type :test/resolve
+                               :dice [20 12]})
+        rerolled (ev resolved {:type :test/reroll
+                               :talent-id :pranabindu
+                               :dice [3 4]})
+        manifested (ev resolved
+                       {:type :banked/apply
+                        :descriptor-id :manifest-complication-1
+                        :item-id 1})
+        pinned (ev manifested {:type :banked/pin :item-id 1})
+        after-scene (ev pinned {:type :pool/end-scene})
+        granted (ev base {:type :advancement/grant
+                          :char-id :hero :points 10
+                          :label "Grant"})
+        spent (ev granted {:type :advancement/spend
+                           :char-id :hero :upgrade :talent
+                           :talent {:id :other-memory}
+                           :acknowledged? true})
+        conflict-party
+        (second (conflict/start-conflict
+                 base {:type :skirmish
+                       :zones (conflict/zone-graph
+                               :skirmish {:a #{:b} :b #{:a}})
+                       :combatants
+                       {:hero {:side :pc :tier :notable
+                               :skill 6 :zone :a}}
+                       :assets {:shield {:label "Shield"
+                                         :owner :hero
+                                         :quality 2
+                                         :defensive? true}}
+                       :asset-placements
+                       {:shield [:carrier :hero]}}))
+        moved (second (conflict/extra-move
+                       conflict-party
+                       {:actor-id :hero :to :b}))]
+    [(check "rfc price rows label verb+price, disabled reasoned"
+            true
+            (and (seq price-rows)
+                 (every? (fn [r]
+                           (and (string? (:label r))
+                                (or (:enabled? r)
+                                    (string? (:disabled-reason r)))
+                                (not= :primary
+                                      (get-in r [:descriptor
+                                                 :consequence]))))
+                         price-rows)))
+     (check "rfc complication banked pending on resolve"
+            [1 :pending]
+            [(count (:banked-items resolved))
+             (first (first (:banked-items resolved)))])
+     (check "rfc reroll retains superseded history"
+            [true 1]
+            [(get-in rerolled [:pending-test 1 :result :passed?])
+             (count (get-in rerolled
+                            [:pending-test 1 :result :history]))])
+     (check "rfc manifest ledgers label price, pin survives scene"
+            [3 :active true]
+            [(get-in after-scene [:pools :threat])
+             (first (first (:banked-items after-scene)))
+             (:pinned? (second
+                        (first (:banked-items after-scene))))])
+     (check "rfc advancement ledger sole writer, history sums"
+            [4 true]
+            [(get-in spent [:characters :hero
+                            :advancement-points])
+             (character/advancement-ledger-invariants-hold?
+              spent)])
+     (check "rfc carrier derived zone follows extra move +2 Threat"
+            [:b :b 6]
+            [(conflict/effective-zone (:conflict moved) :shield)
+             (get-in moved [:conflict :combatants :hero :zone])
+             (get-in moved [:pools :threat])])]))
+
 (defn label-projection-checks [dataset]
   (let [session (engine/initial-state dataset)
         party (party-event dataset (character/new-party)
@@ -2322,7 +2422,8 @@
     (let [all (into (into (into (into (into (into results
                                             (character-checks dataset))
                                       (into (label-projection-checks dataset)
-                                            (into (observation-law-checks dataset)
+                                            (into (into (observation-law-checks dataset)
+                                                  (remaining-affordances-checks dataset))
                                                   (into (dag-tier-checks dataset)
                                                         (run-conflict-checks dataset)))))
                                 (adr345-checks dataset))
@@ -2338,7 +2439,7 @@
                     [(check "naive pilot expected-red (raw+adapted)"
                             true
                             (naive-pilot/all-red? dataset))
-                     (check "naive ledger expected-red (33, raw+adapted)"
+                     (check "naive ledger expected-red (23, raw+adapted)"
                             true
                             (naive-ledger/all-red? dataset))])]
       (println (if (every? true? all) "ALL PASS" "FAILURES"))
