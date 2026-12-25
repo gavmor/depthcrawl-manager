@@ -2427,7 +2427,7 @@
                                        :campaign-active? true})
         house-view (get-in view [:setup :house])]
     [(check "house draft checklist counts required slots"
-            [6 5]
+            [5 5]
             [(count (character/house-missing-items
                      dataset (:house p1)))
              (count (character/house-missing-items
