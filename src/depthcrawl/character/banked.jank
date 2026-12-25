@@ -259,7 +259,7 @@
 
 (defn- apply-priced [party cmd]
   (let [tagged (find-item party (:item-id cmd))
-        desc (descriptor (:descriptor cmd))]
+        desc (descriptor (or (:descriptor cmd) (:descriptor-id cmd)))]
     (cond
       (nil? tagged)
       (invalid :banked/no-item "No such banked item.")

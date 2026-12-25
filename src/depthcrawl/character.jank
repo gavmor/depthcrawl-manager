@@ -144,11 +144,20 @@
     (assoc (second result) :last-result [:valid ok-tag])
     (assoc party :last-result result)))
 
-(defn- advancement-event [dataset party event]
+(defn- advancement-event [dataset party event & [legacy?]]
   (let [result (advancement/step dataset party event)]
-    (if (= :valid (first result))
+    (cond
+      (= :valid (first result))
       (assoc (second result) :last-result [:valid (:type event)])
-      (assoc party :last-result result))))
+      ;; legacy contract: locked advancement is :blocked,
+      ;; not a malformed command
+      (and legacy?
+           (= :advancement/not-complete (:code (second result))))
+      (assoc party :last-result
+             [:blocked {:advancement
+                        [{:code :advancement-locked
+                          :msg "Advancement locked until creation is complete"}]}])
+      :else (assoc party :last-result result))))
 
 (defn party-step
   "Pure roster transitions; shell renders and persists."
@@ -442,13 +451,15 @@
           (advancement-event dataset party
                              {:type :advancement/grant
                               :char-id (:id ch)
-                              :points (:points event)})
+                              :points (:points event)}
+                             true)
           :char/spend-advancement
           (advancement-event dataset party
                              {:type :advancement/grant
                               :char-id (:id ch)
                               :points (- (or (:points event) 0))
-                              :label "Advancement Points spent (GM)"})
+                              :label "Advancement Points spent (GM)"}
+                             true)
           :char/skill-test
           (let [result (test/legacy-skill-test deps dataset party event)]
             (if (= :valid (first result))

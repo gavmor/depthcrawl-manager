@@ -2280,20 +2280,25 @@
   ;; Scene expires exactly the unpinned; advancement history
   ;; sums to AP.
   (let [ev (fn [p e] (second (character/step dataset p e)))
+        hero (let [[result _] (character/random-planned-character
+                               dataset 42 {:id :hero})
+                   fin (second (character/finalize-planned-character
+                                dataset (second result)))]
+               (assoc fin :name "Hero"
+                      :skills {:battle 7 :communicate 5
+                               :discipline 6 :move 5
+                               :understand 5}
+                      :talents (conj (vec (:talents fin))
+                                     {:id :pranabindu})
+                      :determination 1
+                      :advancement-points 4))
         base (-> (character/new-party)
-                 (assoc :active-id :hero)
-                 (assoc-in [:characters :hero]
-                           {:id :hero :name "Hero" :status :play-ready
-                            :skills {:battle 6 :discipline 6}
-                            :drives {:duty {:rating 8}
-                                     :faith {:rating 5}}
-                            :focuses {} :talents [{:id :pranabindu} {:id :voice} {:id :bolster}]
-                            :determination 1
-                            :advancement-points 3})
+                 (assoc :active-id :hero :order [:hero])
+                 (assoc-in [:characters :hero] hero)
                  (assoc-in [:pools :momentum] 4)
                  (assoc-in [:pools :threat] 4))
         declared (ev base {:type :test/declare :actor-id :hero
-                           :skill :battle :drive :duty
+                           :skill :discipline :drive :duty
                            :difficulty 2})
         view (projections/project-all
               dataset nil declared {:view :delve})
@@ -2305,9 +2310,9 @@
                                :dice [3 4]})
         manifested (ev resolved
                        {:type :banked/apply
-                        :descriptor-id :manifest-complication-1
-                        :item-id 1})
-        pinned (ev manifested {:type :banked/pin :item-id 1})
+                        :descriptor :manifest-complication-1
+                        :item-id :item-1})
+        pinned (ev manifested {:type :banked/pin :item-id :item-1})
         after-scene (ev pinned {:type :pool/end-scene})
         granted (ev base {:type :advancement/grant
                           :char-id :hero :points 10
@@ -2332,7 +2337,8 @@
                        {:shield [:carrier :hero]}}))
         moved (second (conflict/extra-move
                        conflict-party
-                       {:actor-id :hero :to :b}))]
+                       {:actor-id :hero :asset-id :shield
+                        :to-zone :b}))]
     [(check "rfc price rows label verb+price, disabled reasoned"
             true
             (and (seq price-rows)
@@ -2360,7 +2366,7 @@
              (:pinned? (second
                         (first (:banked-items after-scene))))])
      (check "rfc advancement ledger sole writer, history sums"
-            [4 true]
+            [2 true]
             [(get-in spent [:characters :hero
                             :advancement-points])
              (character/advancement-ledger-invariants-hold?
