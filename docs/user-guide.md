@@ -247,6 +247,12 @@ shifting table rows. Table text is placeholder; replace it in
   uncovering a new lead grants +1 (**New Lead (+1 Progress)**).
 - Go Around stays mapped-route bypass; it never pivots.
 
+## House creation
+
+House creation comes first in **Setup & Party**, above character creation, as it did at both recorded session zeros. **Create the house** seeds a draft record; nothing blocks play while it is unfinished. Choose a house type (Nascent, Minor, Major, Great), then domains as a broad field plus a granular specialty — one primary, and as many secondaries as the type allows (Minor one, Major two), with the contested secondary flagged because it guarantees enemies. Name the two house traits, domain and reputation, and name the house; those are the required slots on the **Remaining Requirements** checklist. Homeworld (with an optional generated system), banner, motto, ruler, consort, heir, and enemy houses are owed items: listed, deferrable, never blocking. Enemy-house attitude is an explicit d20 roll recorded beside the result (dislike, rival, loathe, kanly). Changing house type never deletes domains; the checklist flags any excess instead. **Clear house record** is confirm-gated.
+
+House traits join every character's derived trait stack. In a declared skill test, each named trait offers two labelled rows: apply it for 1 Momentum for an extra d20, or apply it to lower Difficulty by 1; the ledger and the difficulty breakdown name the trait either way. The active character's house role, family relationship, relationship cards (one interparty, one NPC), and secret top-three loyalties (house, faction, ideal/person, GM only) live at the bottom of the house section; setting new loyalties keeps the previous ranking as history.
+
 ## Characters
 
 Roster and creation live in **Setup & Party**; skill tests and

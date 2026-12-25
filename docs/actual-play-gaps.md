@@ -446,6 +446,8 @@ Session zero. House creation first (~1h), then archetypes/ skills/focuses/drives
 
 ## 37. House creation is absent entirely
 
+**Status (2026-12-25): closed.** House record in party state with type, primary/secondary domains (broad field + granular specialty), domain + reputation traits, homeworld, banner, motto/ruler/consort/heir, and enemy houses; Setup & Party house section above character creation; house traits apply in the pending test as two labelled rows (1 Momentum for +1 die, or Difficulty -1) with the trait named in ledger/provenance. Nascent/Great domain counts are labelled placeholders. See `docs/rfc-house-creation.md`.
+
 **Evidence.** House type chosen first (Nascent/Minor/Major/ Great; table picks newly-elevated Major, 0:15–0:25), one primary + two secondary domains with a shipbuilding must-have imposed by the GM's story hook (0:25–0:40), house traits Industrial (domain) + Hospitable (reputation), each applicable to a character for 1 Momentum for an extra d20 for the scene (0:52:30). Homeworld, name, banner, moons follow. Enemy houses generated last (gap 41).
 
 **Current state.** No house entity in party or campaign state; characters have a reputation trait and faction, but nothing records the house they belong to, its domains, or its traits. House-trait application is indistinguishable from a generic bonus-die purchase.
@@ -466,6 +468,8 @@ Session zero. House creation first (~1h), then archetypes/ skills/focuses/drives
 
 ## 39. Relationships, loyalties, and house roles absent
 
+**Status (2026-12-25): closed.** Per-character house role and family relationship, relationship cards (interparty/NPC, prompt + answer), and ranked secret top-three loyalties with previous rankings kept as history; projected GM-only in Setup & Party.
+
 **Evidence.** Each character picks family relationship + house role (employee vs family, spymaster/warmaster/ treasurer) + faction (1:04–1:18). Decuma-style relationship cards, one interparty + one NPC each, answered aloud (2:20–2:38). Secret top-three loyalties — house, faction, ideal/person — written for the GM, explicitly expected to change over the campaign (2:38–2:45).
 
 **Current state.** No relationship, loyalty, role, or family state on characters or party; concept/background free text only.
@@ -485,6 +489,8 @@ Session zero. House creation first (~1h), then archetypes/ skills/focuses/drives
 **Priority: Medium.**
 
 ## 41. Random generation tables: enemy houses and homeworld
+
+**Status (2026-12-25): closed.** Enemy attitude from an explicit d20 recorded beside the result (bands inferred equal-width, labelled in the dataset); homeworld system generation from explicit d4/d6/d10/d20/d100 dice recorded with the system. Bands are dataset placeholders.
 
 **Evidence.** Enemy-house attitude rolled on d20 — dislike/ rival/loathe/kanly equally likely — roll 6 = Rival, with read-aloud consequences (1:24–1:33). Homeworld system randomized with d4/d6/d10/d20/d100: moons, 16 celestial bodies, habitable planets, day/year length, continents, landmass (1:33–1:48). Table explicitly prefers fate over choosing: "things we wouldn't have thought of."
 
@@ -562,6 +568,8 @@ Second series, second session zero: Glass Cannon, two GMs splitting the series, 
 
 ## 47. House creation, second table: domains are granular, traits named, half deferred
 
+**Status (2026-12-25): closed.** Domains record broad field + granular specialty with a contested flag; every house field is independently deferrable as an owed item; a named-but-unfinished house is a legal draft.
+
 **Evidence.** GM fixes House Minor (0:16:30): one primary + one secondary domain. Domains are chosen broad-then-granular — artistic/machinery → set design (primary), espionage → information and secrets (secondary, 0:17:40–0:31:30) — and the secondary is explicitly the contested one that guarantees enemies. House traits Meticulous (domain) + Elusive (reputation), each usable to lower Difficulty (0:24:14, 0:36–0:40:50). Name House Houdin and banner (stylized H/butterfly) chosen late (0:41–0:43:30); homeworld skipped ("don't stress too much… you won't be there"), motto, ruler/consort/heir left to develop during character creation. No enemy-house generation at all — contrast Apostates ep0.
 
 **Current state.** Gap 37 stands unchanged: no house entity, domains, traits, banner, or homeworld in party/campaign state. This table also shows the deferred half is normal: a house record must tolerate named-but-unfinished fields.
@@ -594,6 +602,8 @@ Second series, second session zero: Glass Cannon, two GMs splitting the series, 
 
 ## 50. Trait stack: house, archetype, faction, reputation — as enablers
 
+**Status (2026-12-25): partial.** House traits join the derived stack and apply with provenance; archetype/faction labels remain dataset placeholders, and the roller trait picker naming the justifying trait for enabler use remains open.
+
 **Evidence.** Traits taught as possibility gates plus Difficulty shifters (1:08:40: "allows something to be possible or impossible… aid or take away from your roll"), then stacked per character: archetype trait (Commander/ Swordmaster/Spy/Envoy of House Houdin), faction trait (Bene Gesserit/Fremen/Mentat/Face Dancer), one reputation trait (Master of Innuendo, Obsequious, Underhanded, Passionate, 1:57–2:03), on top of the two house traits (gap 47).
 
 **Current state.** Character stack shape exists — role trait + faction bonus trait + reputation trait + declared traits, derived in `effective-traits` — but role/faction labels are placeholders, house traits absent, and trait application in a test is only the generic `:enable`/`:reduce-diff` modifier with a free-text label, unlinked to the trait that justified it.
@@ -613,6 +623,8 @@ Second series, second session zero: Glass Cannon, two GMs splitting the series, 
 **Priority: Medium.**
 
 ## 52. Creation as performance and hand-off: secretary GM, owed items, two GMs
+
+**Status (2026-12-25): partial.** House owed items and per-character relationship/loyalty records landed; per-player owed-items grouping, GM hand-off notes, and co-GM record remain open.
 
 **Evidence.** Lists (focuses, talents, assets, drive statements) sent to players beforehand; choices deferred between sessions ("if you hate how it works… change it later", talents/assets/ambition finished later, ambition may wait until ep1/ep4, 1:33, 2:03–end); personal details emailed for character art; GM "played secretary", recorded traits, missed statements, asks players to check their own sheets. Two GMs split the series front/back half, exquisite-corpse style (0:01:48).
 

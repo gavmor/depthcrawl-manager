@@ -2377,6 +2377,114 @@
              (get-in moved [:conflict :combatants :hero :zone])
              (get-in moved [:pools :threat])])]))
 
+(defn house-checks [dataset]
+  ;; RFC house-creation: draft checklist, owed items, type
+  ;; change keeps domains, invalid commands untouched, trait
+  ;; stack derivation, loyalty history, save/load roundtrip,
+  ;; observation laws (checklist agrees with record; stack
+  ;; house traits are exactly the record's; owed = deferred).
+  (let [ev (fn [p e] (second (character/step dataset p e)))
+        bad (fn [p e] (first (character/step dataset p e)))
+        p0 (character/new-party)
+        p1 (ev p0 {:type :house/create})
+        p2 (ev p1 {:type :house/set-field :field :type
+                   :value :major})
+        p3 (-> p2
+               (ev {:type :house/add-domain
+                    :domain {:role :primary :field :industrial
+                             :specialty "Shipbuilding"}})
+               (ev {:type :house/add-domain
+                    :domain {:role :secondary :field :economic
+                             :specialty "Trade"}})
+               (ev {:type :house/add-domain
+                    :domain {:role :secondary :field :military
+                             :specialty "House troops"}})
+               (ev {:type :house/set-trait :kind :domain
+                    :label "Industrial"})
+               (ev {:type :house/set-trait :kind :reputation
+                    :label "Hospitable"})
+               (ev {:type :house/set-field :field :name
+                    :value "Test"}))
+        demoted (ev p3 {:type :house/set-field :field :type
+                        :value :minor})
+        with-char (ev p3 {:type :party/new :mode :planned})
+        ch (active with-char)
+        loy1 (ev with-char
+                 {:type :house/set-loyalties
+                  :loyalties [{:kind :house} {:kind :faction}]})
+        loy2 (ev loy1
+                 {:type :house/set-loyalties
+                  :loyalties [{:kind :ideal :label "Truth"}]})
+        campaign {:campaign/active? true
+                  :session (engine/initial-state dataset)
+                  :party p3}
+        loaded (second (router/campaign-step
+                        dataset campaign
+                        {:type :campaign/load
+                         :payload :state/snapshot-self}))
+        view (projections/project-all dataset nil with-char
+                                      {:view :setup
+                                       :campaign-active? true})
+        house-view (get-in view [:setup :house])]
+    [(check "house draft checklist counts required slots"
+            [6 5]
+            [(count (character/house-missing-items
+                     dataset (:house p1)))
+             (count (character/house-missing-items
+                     dataset (:house p2)))])
+     (check "house complete when required slots filled"
+            [:complete []]
+            [(character/house-status dataset (:house p3))
+             (character/house-missing-items dataset (:house p3))])
+     (check "house owed items are exactly deferred fields"
+            #{:homeworld :banner :motto :ruler :consort :heir
+              :enemy-houses}
+            (set (map :id (character/house-owed-items
+                           (:house p3)))))
+     (check "house type change keeps domains, flags excess"
+            [3 [:secondary-domains]]
+            [(count (get-in demoted [:house :domains]))
+             (mapv :id (character/house-missing-items
+                        dataset (:house demoted)))])
+     (check "house invalid commands rejected untouched"
+            [:invalid :invalid :invalid]
+            [(bad p3 {:type :house/create})
+             (bad p3 {:type :house/set-field :field :type
+                      :value :bogus})
+             (bad p3 {:type :house/roll-enemy-attitude
+                      :id :enemy-99 :roll 21})])
+     (check "house traits head the derived stack"
+            ["Industrial" "Hospitable"]
+            (vec (take 2 (character/effective-traits-with-house
+                          dataset with-char ch))))
+     (check "house clear leaves no orphan trait"
+            false
+            (boolean (some #(= "Industrial" %)
+                           (character/effective-traits-with-house
+                            dataset
+                            (ev with-char {:type :house/clear})
+                            ch))))
+     (check "loyalties keep previous ranking as history"
+            [[1] 1]
+            [(mapv :rank (:loyalties (active loy2)))
+             (count (:loyalty-history (active loy2)))])
+     (check "house survives campaign save/load roundtrip"
+            (:house p3)
+            (get-in loaded [:party :house]))
+     (check "law house checklist agrees with record"
+            (character/house-missing-items dataset (:house p3))
+            (:missing-items (projections/house-pane
+                             dataset p3 {})))
+     (check "law house view title and actions declare consequence"
+            [true true]
+            [(boolean (and (:title-line house-view)
+                           (not= "" (:title-line house-view))))
+             (every? #(some? (:consequence %))
+                     (:actions house-view))])
+     (check "dataset house section validates"
+            true
+            (:valid? (schema/validate-dataset dataset)))]))
+
 (defn label-projection-checks [dataset]
   (let [session (engine/initial-state dataset)
         party (party-event dataset (character/new-party)
@@ -2429,7 +2537,8 @@
                                             (character-checks dataset))
                                       (into (label-projection-checks dataset)
                                             (into (into (observation-law-checks dataset)
-                                                  (remaining-affordances-checks dataset))
+                                                  (into (remaining-affordances-checks dataset)
+                                                        (house-checks dataset)))
                                                   (into (dag-tier-checks dataset)
                                                         (run-conflict-checks dataset)))))
                                 (adr345-checks dataset))

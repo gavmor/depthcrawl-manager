@@ -27,7 +27,8 @@ gaps ([acceptance](docs/actual-play-acceptance.md),
 [pending-test RFC](docs/rfc-pending-test.md),
 [design language](docs/design-language.md),
 [UI facade RFC](docs/rfc-ui-facade.md),
-[remaining-affordances RFC](docs/rfc-remaining-affordances.md)).
+[remaining-affordances RFC](docs/rfc-remaining-affordances.md),
+[house-creation RFC](docs/rfc-house-creation.md)).
 
 ## Architecture
 

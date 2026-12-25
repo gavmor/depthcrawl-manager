@@ -86,14 +86,14 @@ Session zero, 2h52m: house creation, then characters, then relationship cards an
 
 | Moment (episode time) | Scenario | Representable? |
 |---|---|---|
-| House Major, 1 primary + 2 secondary domains, traits Industrial/Hospitable (0:15–0:52) | `ap/ep0-house-major-domains-traits-gap` | **Gap**: no house entity/domains/traits |
-| Enemy houses, d20 roll 6 = Rival (1:18–1:33) | `ap/ep0-enemy-house-rival-roll-gap` | **Gap**: no enemy-house state/tables |
+| House Major, 1 primary + 2 secondary domains, traits Industrial/Hospitable (0:15–0:52) | `ap/ep0-house-major-domains-traits` | **Yes**: Major, 1+2 domains, Industrial/Hospitable; other domains/name reconstructed |
+| Enemy houses, d20 roll 6 = Rival (1:18–1:33) | `ap/ep0-enemy-house-rival-roll` | **Yes**: roll 6 = Rival recorded, major rival + minor enemy; bands inferred |
 | Warrior archetype, four focuses (1:48–1:53) | `ap/ep0-warrior-archetype-focuses` | Partial: placeholder archetype, free focus labels |
 | Spy archetype, +5 points to skill total 28 (1:53–2:00) | `ap/ep0-spy-skill-points-to-28` | Yes, via placeholder archetype |
 | Drive statements for ratings 6–8 (2:00–2:15) | `ap/ep0-drive-statements-top-three` | Yes |
 | Faction mandatory talent counts in three (2:08–2:13) | `ap/ep0-faction-mandatory-talent` | Partial: placeholder factions/talents |
 | Bold parameterized per skill, duplicate rejected (2:08–2:13) | `ap/ep0-bold-talent-parameterized` | Yes |
-| Relationship cards + secret top-three loyalties (2:20–2:42) | `ap/ep0-relationship-cards-loyalties-gap` | **Gap**: no relationship/loyalty state |
+| Relationship cards + secret top-three loyalties (2:20–2:42) | `ap/ep0-relationship-cards-loyalties` | **Yes**: interparty + NPC cards, secret top-three loyalties; text reconstructed |
 | Talents/assets/ambition deferred off-camera (2:13–end) | `ap/ep0-creation-deferred-off-camera` | Partial: checklist shows missing slots |
 
 ## Episode 16 (DUNE16 Finale)
@@ -119,7 +119,7 @@ Glass Cannon session zero, 2h07m: House Minor created first, then four character
 
 | Moment (episode time) | Scenario | Representable? |
 |---|---|---|
-| House Minor, set design + secrets, Meticulous/Elusive, Houdin banner; homeworld deferred (0:16–0:43) | `ap/its-ep0-house-minor-set-design-secrets-gap` | **Gap**: no house entity (gap 37/47) |
+| House Minor, set design + secrets, Meticulous/Elusive, Houdin banner; homeworld deferred (0:16–0:43) | `ap/its-ep0-house-minor-set-design-secrets` | **Yes**: Minor Houdin, set design + secrets, deferred fields owed |
 | Commander skills to 28, Inspiration + Tactics focuses (1:02–1:22) | `ap/its-ep0-commander-skills-focuses` | Partial: numbers/focus labels yes; no Commander archetype |
 | Envoy Understand 8 overtakes primary Communicate 6, ruled legal (1:10–1:16) | `ap/its-ep0-envoy-understand-overtakes-primary` | Yes |
 | Face Dance (GM-granted NPC talent), Hidden Motives, Always Watching (0:52–1:43) | `ap/its-ep0-spy-face-dancer-gm-talent-gap` | **Gap**: talents absent, rejected (gap 48/49) |

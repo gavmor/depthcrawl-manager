@@ -22,7 +22,7 @@ Coverage grades: **Representable** (app state + command + scenario or test), **P
 1. **Pools are the game.** Momentum appears in every triaged episode of every series (Apostates 6–15: 231 mentions/10 eps; Inherit 1–8,10: 459/9; Shifting: 647/23; Garblag: 304/16). Threat nearly as universal. Determination is table-dependent: central at Garblag (78/15 eps) and Apostates (48/9 in ep6–15), near-absent at Shifting Sands (15 mentions, 6/23 eps, mostly E18) — "determination that we never use" (ss-post 0:11:22).
 2. **Conflict is real but concentrated.** Zones/initiative are dense in Inherit (zone 62, keep-initiative 58, move subtly/boldly 61 across 9 eps; eps 2/4/5/10 carry it), Shifting E02–E05 and E15–E18 (zone 97/13 eps, initiative 57/8), and Kanly. Apostates barely touches it (zone 9 mentions/3 eps in ep6–15, defeat 0 in all 17).
 3. **Advancement is the rarest exercised system.** Keyword hits: Inherit ep5–6 only (10 AP granted ep6), Shifting E08/E12 (1 AP each) + E00 XP-trigger teach, Garblag b2-s0 mention. Inherit ep6 spends 10 AP per character after a timeskip, mostly reported rather than decided on mic (Corrin decided on mic); spend forms pinned, earning triggers still unexercised.
-4. **Creation is house-first everywhere it is recorded** (Apostates ep0, Inherit ep0, Garblag b2-s0, Shifting E00–E01) — and house creation is absent in-app (gaps 37/47).
+4. **Creation is house-first everywhere it is recorded** (Apostates ep0, Inherit ep0, Garblag b2-s0, Shifting E00–E01) — and house creation landed 2026-12-25 (RFC house-creation; gaps 37/47 closed).
 
 ## Inventory
 
@@ -96,11 +96,11 @@ Coverage grades: **Representable** (app state + command + scenario or test), **P
 
 | Mechanic | Where / frequency | App coverage |
 |---|---|---|
-| House creation: type, domains, traits, enemy houses, homeworld | Apostates ep0, Inherit ep0, Garblag b2-s0, Shifting E00–E01 | Absent (gaps 37/41/47) |
+| House creation: type, domains, traits, enemy houses, homeworld | Apostates ep0, Inherit ep0, Garblag b2-s0, Shifting E00–E01 | Implemented 2026-12-25; Nascent/Great counts and attitude bands placeholder/inferred |
 | Archetype/faction, skills 28, focuses, drives permutation + statements 6–8 | All creation episodes | Representable structure; content placeholder (gaps 38/48) |
 | Mandatory talent choice lists, parameterized talents (Bold per skill) | Inherit ep0 Fremen pick-one; Apostates ep0 54 talents | Partial/absent (gap 48) |
 | Creation in Play, async hand-off, owed items | Apostates ep0–1; Inherit ep0; Garblag b2-s0 | Representable in-play; hand-off/owed absent (gaps 40/52) |
-| Relationships, loyalties, house roles | Apostates ep0; Inherit ep0 | Absent (gap 39) |
+| Relationships, loyalties, house roles | Apostates ep0; Inherit ep0 | Implemented 2026-12-25, loyalties with history |
 | Advancement points: triggers (4 Threat at once, ambition), grants (10 AP), spends | Inherit ep5–6; Shifting E00 teach, E08/E12 +1; Garblag b2-s0/b1-s4 confusion | Representable spend, pinned by ep6 segment scenarios; triggers absent |
 
 ### Present in app, absent from corpus
@@ -109,6 +109,6 @@ Depthcrawl loop (Entrance/deeper/around, Getting Lost, Seeking, generated tables
 
 ## Reading the inventory
 
-- **Build pressure, by frequency × absence:** pool ledger/banked items and roller adjudication (statement toggle, crit display, difficulty provenance) tax every roll in every series; trait/talent effects and supporting characters are Shifting/Inherit staples with no app state; house creation is universal at session zero and absent.
+- **Build pressure, by frequency × absence:** pool ledger/banked items and roller adjudication (statement toggle, crit display, difficulty provenance) tax every roll in every series; trait/talent effects and supporting characters are Shifting/Inherit staples with no app state; house creation was universal at session zero and absent until 2026-12-25.
 - **Validated as built:** core test, bonus dice, assist, conflict zones/initiative/defeat/resist/target-asset — exercised in anger at three tables (Inherit, Shifting, Kanly), with price divergences (Keep Initiative, complication buy-off) as the open config question.
 - **Unvalidated:** AP earning triggers, and everything in the app-only list above.
