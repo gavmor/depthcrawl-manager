@@ -187,6 +187,84 @@
 (defn- ss-started [party spec]
   (second (conflict/start-conflict party spec)))
 
+;; Inherit the Sand (Glass Cannon) fixture for Batch B.
+;; Ratings are stated where the transcript gives a target
+;; number or crit threshold (Dalessa Communicate 8 + Power 8
+;; = TN 16, Discipline 7 + Truth 6 = TN 13; Corrin Battle 8
+;; + Power 8, Battle 8 + Faith 7; Faris Communicate 6 +
+;; Duty 6 = TN 12, Discipline 5 + Faith 5 = TN 10; Aurelius
+;; Communicate 6 + Truth 7, Discipline 5 + Duty 8 = TN 13),
+;; otherwise plausible fixtures, not the cast's sheets.
+(defn- its-drives [ratings]
+  (into {} (map (fn [[d r]]
+                  [d {:rating r :status :active
+                      :statement (str "Statement of " (name d))}])
+                ratings)))
+
+(defn- its-char [id skills ratings overrides]
+  (merge {:id id :status :complete :determination 1
+          :skills (merge {:battle 5 :communicate 5
+                          :discipline 5 :move 5
+                          :understand 5} skills)
+          :drives (its-drives ratings)
+          :focuses [] :talents [] :assets []}
+         overrides))
+
+(defn- its-party
+  ([] (its-party {}))
+  ([overrides]
+   (merge (-> (character/new-party)
+              (assoc :characters
+                     {:dalessa
+                      (its-char :dalessa
+                                {:communicate 8 :discipline 7
+                                 :understand 6}
+                                {:power 8 :justice 7 :truth 6
+                                 :faith 5 :duty 4}
+                                {:talents [{:id :voice}
+                                           {:id :mask-of-power}
+                                           {:id :pranabindu}]
+                                 :focuses
+                                 [{:skill :discipline
+                                   :label "Command"}]})
+                      :corrin
+                      (its-char :corrin
+                                {:battle 8 :discipline 6
+                                 :move 6}
+                                {:power 8 :faith 7 :duty 6
+                                 :justice 5 :truth 4}
+                                {:talents
+                                 [{:id :master-at-arms}
+                                  {:id :to-fight-someone-is-to-know-them
+                                   :param :battle}]
+                                 :focuses
+                                 [{:skill :battle
+                                   :label "Long blades"}
+                                  {:skill :discipline
+                                   :label "Survival"}]})
+                      :faris
+                      (its-char :faris
+                                {:communicate 6 :discipline 5
+                                 :move 4 :understand 6}
+                                {:truth 8 :justice 7 :duty 6
+                                 :faith 5 :power 4}
+                                {:focuses
+                                 [{:skill :discipline
+                                   :label "Body Control"}]})
+                      :aurelius
+                      (its-char :aurelius
+                                {:communicate 6 :understand 7
+                                 :discipline 5}
+                                {:duty 8 :truth 7 :justice 6
+                                 :faith 5 :power 4}
+                                {:talents
+                                 [{:id :advisor
+                                   :param :communicate}]})}
+                     :order [:dalessa :corrin :faris :aurelius]
+                     :active-id :dalessa
+                     :pools {:momentum 0 :threat 0}))
+          overrides)))
+
 
 (def catalog
   [{:name "scenario: entrance depth 0"
@@ -3424,6 +3502,947 @@
     :expect (fn [c]
               (true? (get-in c [:party :conflict
                                 :pending-enemy-shift?])))}
+
+
+   ;; ---- Batch B promotion (2026-12-25): Inherit the Sand
+   ;; ep2, ep5, ep4, ep6 advancement segment, per
+   ;; docs/promotion-shortlist.md. Stated dice, prices, pool
+   ;; totals, and outcomes are binding; per-field provenance
+   ;; tags separate stated from reconstructed. Divergences
+   ;; are named in the scenario name/provenance and asserted
+   ;; as current app behaviour, never translated away; the
+   ;; corresponding naive entries stay red in the ledgers.
+   {:name "ap/its-ep2-mind-palace-discipline-truth"
+    :context :character
+    :provenance {:source :batch-b-ep2 :dice :stated
+                 :difficulty :stated :ratings :reconstructed
+                 :talent :absent-from-dataset}
+    :init (fn [_] (its-party {:active-id :aurelius}))
+    :cmds [{:type :test/declare :actor-id :aurelius
+            :skill :discipline :drive :truth
+            :base-difficulty 2}
+           {:cmd {:type :test/apply-talent
+                  :talent-id :mind-palace
+                  :effect-kind :enabler}
+            :expect-invalid? true
+            :expect-code :talent/unknown}
+           {:type :test/resolve :dice [6 6]}]
+    ;; narrated (0:25:20-0:29:07): Mind Palace recall,
+    ;; Discipline+Truth, Difficulty 2, two 6s, 2 successes.
+    ;; GAP 49/72: Mind Palace is not in the talent catalog.
+    :expect (fn [p]
+              (and (= 2 (:successes (:last-skill-test p)))
+                   (:passed? (:last-skill-test p))
+                   (= [6 6] (:dice (:last-skill-test p)))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/its-ep2-waived-move-award-keep-declined-gap"
+    :context :campaign
+    :provenance {:source :batch-b-ep2 :prices :stated
+                 :pools :reconstructed
+                 :divergence :no-waive-or-form-state}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (its-party {:active-id :faris
+                          :pools {:momentum 0 :threat 0}})
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish {:room #{:hallway}
+                                  :hallway #{:room :stairwell}
+                                  :stairwell #{:hallway}})
+               :asset-zones {:faris-asset :room}
+               :assets {:faris-asset {:owner :faris
+                                      :quality 0
+                                      :label "Faris"}}
+               :combatants
+               {:faris {:side :pc :tier :pc :skill 4
+                        :zone :room}
+                :guard {:side :enemy :tier :notable
+                        :skill 6 :zone :hallway}}})))
+    :cmds [{:type :conflict/place-asset
+            :spec {:asset-id :faris-asset
+                   :placement [:zone :hallway]}}
+           {:type :pool/award :pool :momentum :amount 1
+            :actor-id :faris
+            :label "Award: face-dance was so cool"}
+           {:type :conflict/create-zone-trait
+            :spec {:zone :hallway :label "Bright"
+                   :delta 0}}
+           {:type :conflict/create-zone-trait
+            :spec {:zone :hallway :label "Quiet"
+                   :delta 0}}]
+    ;; narrated (1:05:25-1:08:43): move roll waived (guard
+    ;; would not know), +1 Momentum award, keep for +2 Threat
+    ;; declined, hallway traits Bright/Quiet. GAP 7/71: no
+    ;; waive-roll record and no face-dance form state; the
+    ;; combatant token also stays behind its asset.
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= :hallway
+                        (get-in p [:conflict :asset-zones
+                                   :faris-asset]))
+                     (= :room
+                        (get-in p [:conflict :combatants
+                                   :faris :zone]))
+                     (= 1 (get-in p [:pools :momentum]))
+                     (= 2 (count (get-in p [:conflict
+                                            :zone-traits
+                                            :hallway])))
+                     (nil? (get-in p [:characters :faris
+                                      :form]))
+                     (nil? (:pending-test p))
+                     (boolean (some #(= :award (:reason %))
+                                    (:pool-ledger p)))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/its-ep2-voice-determination-advisor-divergence"
+    :context :character
+    :provenance {:source :batch-b-ep2 :dice :stated
+                 :difficulty :stated :pools :stated
+                 :divergence :threat-price-and-dice-replacement}
+    :init (fn [_] (its-party {:pools {:momentum 1
+                                      :threat 5}}))
+    :cmds [{:type :test/declare :actor-id :dalessa
+            :skill :communicate :drive :power
+            :base-difficulty 3}
+           {:type :test/add-difficulty :delta 1
+            :kind :threat-spend
+            :label "GM spends Threat"}
+           {:type :test/buy-die :payment :momentum}
+           {:type :test/rule-statement :ruling :applies}
+           {:type :test/add-automatic-successes
+            :successes 2 :kind :determination
+            :label "Determination"}
+           {:type :test/add-automatic-successes
+            :successes 1 :kind :voice :label "Voice"}
+           {:type :test/resolve :dice [20 17 17]}
+           {:cmd {:type :test/reroll :talent-id :advisor
+                  :dice [17 17 17]}
+            :expect-invalid? true}]
+    ;; narrated (1:13:30-1:17:15): Difficulty 3, GM spends
+    ;; 2 Threat to make 4 (Threat 5 -> 3), 1 Momentum buys a
+    ;; die, Determination automatic critical (2), Voice
+    ;; +1 Threat for 1 automatic success, table rolls ONE
+    ;; die (auto successes replace dice in their reading):
+    ;; 20, Advisor reroll free, 17, TN 16, 3 successes,
+    ;; fails Difficulty 4. DIVERGENCE (gap 65): app charges
+    ;; 1 Threat for +1 Difficulty, auto successes add to a
+    ;; full 3-die pool, and Advisor reroll is actor-held
+    ;; and Momentum-priced, so the ally reroll is invalid.
+    :expect (fn [p]
+              (and (= 4 (:difficulty (:last-skill-test p)))
+                   (= 3 (:successes (:last-skill-test p)))
+                   (not (:passed? (:last-skill-test p)))
+                   (= 0 (get-in p [:pools :momentum]))
+                   (= 5 (get-in p [:pools :threat]))
+                   (= 0 (get-in p [:characters :dalessa
+                                   :determination]))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/its-ep2-seize-two-threat-nonlethal-attack"
+    :context :campaign
+    :provenance {:source :batch-b-ep2 :dice :stated
+                 :prices :stated :pools :stated
+                 :defence-successes :stated
+                 :defence-dice :reconstructed
+                 :divergence :no-nonlethal-intent}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (its-party {:active-id :corrin
+                          :pools {:momentum 0 :threat 4}})
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish {:room #{:hallway}
+                                  :hallway #{:room}})
+               :asset-zones {:knife :hallway}
+               :assets {:knife {:owner :corrin
+                                :quality 0 :wielded? true
+                                :label "Knife"}}
+               :combatants
+               {:corrin {:side :pc :tier :pc :skill 8
+                         :zone :hallway}
+                :guard {:side :enemy :tier :minor
+                        :skill 6 :zone :hallway}}})))
+    :cmds [{:type :conflict/seize-initiative
+            :spec {:side :pc :mode :pass-to-ally
+                   :ally-id :corrin}}
+           {:type :conflict/declare-attack
+            :spec {:attacker-id :corrin :target-id :guard
+                   :asset-id :knife
+                   :defense-dice [5 6]
+                   :defense-target 11
+                   :test-spec {:char-id :corrin
+                               :skill :battle
+                               :drive :faith
+                               :focus? true
+                               :focus-label "Long blades"}}}
+           {:type :test/resolve :dice [7 3]}]
+    ;; narrated (1:17:29-1:22:24): seize for +2 Threat
+    ;; (Threat up to 6) so Corrin acts, non-lethal intent,
+    ;; guard defence 2 successes sets Difficulty 2, Battle 8
+    ;; + Faith 7, Long blades focus, dice 7+3 = 4 successes,
+    ;; +2 Momentum, guard knocked out. GAP 71: no non-lethal
+    ;; intent or accidental-kill branch; app status is the
+    ;; generic minor defeat.
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= 6 (get-in p [:pools :threat]))
+                     (= 2 (get-in p [:pools :momentum]))
+                     (= :pc (get-in p [:conflict
+                                       :initiative-holder]))
+                     (= 2 (:difficulty
+                           (:last-skill-test p)))
+                     (= 4 (:successes (:last-skill-test p)))
+                     (= :defeated
+                        (get-in p [:conflict :combatants
+                                   :guard :status]))
+                     (nil? (get-in p [:conflict
+                                      :non-lethal?]))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/its-ep2-mask-of-power-discipline-truth"
+    :context :character
+    :provenance {:source :batch-b-ep2 :dice :stated
+                 :difficulty :stated :prices :stated
+                 :pools :reconstructed}
+    :init (fn [_] (its-party {:pools {:momentum 0
+                                      :threat 4}}))
+    :cmds [{:type :test/declare :actor-id :dalessa
+            :skill :discipline :drive :truth
+            :base-difficulty 3 :focus? true
+            :focus-label "Command"}
+           {:type :test/apply-talent
+            :talent-id :mask-of-power
+            :effect-kind :enabler}
+           {:type :test/buy-die :payment :threat}
+           {:type :test/resolve :dice [4 10 13]}]
+    ;; narrated (1:45:08-1:47:44): Mask of Power blackmail
+    ;; bluff, Discipline 7 + Truth, TN 13, Difficulty 3,
+    ;; +1 Threat buys a die, dice 4+10+13 = 4 successes,
+    ;; +1 Momentum. Exposure banks pinned.
+    :expect (fn [p]
+              (and (= 4 (:successes (:last-skill-test p)))
+                   (:passed? (:last-skill-test p))
+                   (= 1 (get-in p [:pools :momentum]))
+                   (= 5 (get-in p [:pools :threat]))
+                   (boolean
+                    (some #(and (= :active (first %))
+                                (= :exposure
+                                   (:kind (second %)))
+                                (:pinned? (second %)))
+                          (:banked-items p)))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/its-ep2-hidden-motives-harmless-trait-gap"
+    :context :character
+    :provenance {:source :batch-b-ep2 :successes :stated
+                 :dice :reconstructed
+                 :difficulty :reconstructed
+                 :talent :absent-from-dataset}
+    :init (fn [_] (its-party {:active-id :aurelius}))
+    :cmds [{:type :test/declare :actor-id :aurelius
+            :skill :communicate :drive :truth
+            :base-difficulty 2}
+           {:cmd {:type :test/apply-talent
+                  :talent-id :hidden-motives
+                  :effect-kind :enabler}
+            :expect-invalid? true
+            :expect-code :talent/unknown}
+           {:type :test/resolve :dice [6 7]}]
+    ;; narrated (2:01:00-2:02:13): Hidden Motives, opponent
+    ;; failure would create the trait "I am harmless"; GM
+    ;; waives the opponent roll, Communicate 6 + Truth 7,
+    ;; 2 successes, trait created free. GAP 49/72: talent
+    ;; absent, no opponent-failure trigger, no trait lands.
+    :expect (fn [p]
+              (and (= 2 (:successes (:last-skill-test p)))
+                   (:passed? (:last-skill-test p))
+                   (empty? (:scene-traits p))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/its-ep2-getaway-threat-bump-drive-challenge-divergence"
+    :context :character
+    :provenance {:source :batch-b-ep2 :dice :stated
+                 :prices :stated :pools :stated
+                 :divergence :threat-price-for-difficulty}
+    :init (fn [_] (-> (its-party {:pools {:momentum 0
+                                          :threat 7}})
+                      (assoc-in [:characters :dalessa
+                                 :determination] 0)))
+    :cmds [{:type :test/declare :actor-id :dalessa
+            :skill :communicate :drive :power
+            :base-difficulty 2}
+           {:type :test/add-difficulty :delta 1
+            :kind :threat-spend
+            :label "GM spends Threat"}
+           {:type :test/add-difficulty :delta 1
+            :kind :threat-spend
+            :label "GM spends Threat"}
+           {:type :test/rule-statement
+            :ruling :contradicts}
+           {:type :test/resolve-contradiction
+            :choice :challenge}
+           {:type :test/buy-die :payment :threat}
+           {:type :test/buy-die :payment :threat}
+           {:type :test/resolve :dice [1 8 9 16]}]
+    ;; narrated (2:18:54-2:24:02): audit Threat 7 /
+    ;; Momentum 0 (producer arbitrates a forgotten face-
+    ;; change spend), GM spends 3 Threat to bump Difficulty
+    ;; 2 -> 4 (Threat 4), drive statement challenged for
+    ;; +1 Determination and a big complication, dice bought
+    ;; for 1 then 2 Threat (Threat back to 7), dice
+    ;; 1+8+9+16 at TN 16 = 5 successes, +1 Momentum,
+    ;; Determination held. DIVERGENCE (gap 65): app charges
+    ;; 1 Threat per +1 Difficulty (2 total, ending Threat
+    ;; 8), and challenge crosses the drive out without the
+    ;; table's forced complication.
+    :expect (fn [p]
+              (and (= 4 (:difficulty (:last-skill-test p)))
+                   (= 5 (:successes (:last-skill-test p)))
+                   (:passed? (:last-skill-test p))
+                   (= 1 (get-in p [:pools :momentum]))
+                   (= 8 (get-in p [:pools :threat]))
+                   (= 1 (get-in p [:characters :dalessa
+                                   :determination]))
+                   (= :crossed-out
+                      (get-in p [:characters :dalessa
+                                 :drives :power :status]))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/its-ep5-asset-in-zone-move-difficulty-divergence"
+    :context :campaign
+    :provenance {:source :batch-b-ep5 :difficulty :stated
+                 :quality :stated :dice :reconstructed
+                 :divergence :asset-count-not-in-move-difficulty}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (its-party {:active-id :corrin})
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish
+                       {:corrin-left #{:dresden-right}
+                        :dresden-right #{:corrin-left :body}
+                        :body #{:dresden-right}})
+               :asset-zones {:crysknife :corrin-left
+                             :dresden-crysknife
+                             :dresden-right
+                             :bodkin :dresden-right}
+               :assets {:crysknife {:owner :corrin
+                                    :quality 0
+                                    :wielded? true
+                                    :label "Crysknife"}
+                        :dresden-crysknife
+                        {:owner :dresden :quality 1
+                         :wielded? true
+                         :label "Crysknife"}
+                        :bodkin {:owner :dresden
+                                 :quality 0
+                                 :wielded? true
+                                 :label "Bodkin"}}
+               :combatants
+               {:corrin {:side :pc :tier :pc :skill 8
+                         :zone :corrin-left}
+                :dresden {:side :enemy :tier :major
+                          :skill 5 :zone :body}}})))
+    :cmds [{:type :conflict/declare-move
+            :spec {:asset-id :crysknife
+                   :path [:dresden-right]
+                   :approach :subtly
+                   :test-spec {:char-id :corrin
+                               :skill :battle
+                               :drive :power
+                               :focus? true
+                               :focus-label "Long blades"}}}
+           {:type :test/resolve :dice [8 6]}]
+    ;; narrated teach (0:43:14-0:47:28): move Difficulty is
+    ;; base 2, +1 per asset in the destination zone, +1
+    ;; more for that asset's Quality: bodkin (Quality 0)
+    ;; zone is Difficulty 3, crysknife (Quality 1) zone is
+    ;; Difficulty 4. DIVERGENCE (gap 66): app move is base
+    ;; 2 plus zone traits only; destination assets and
+    ;; their Quality contribute nothing automatically.
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= 2 (:difficulty
+                           (:last-skill-test p)))
+                     (= 4 (:successes (:last-skill-test p)))
+                     (= :dresden-right
+                        (get-in p [:conflict :asset-zones
+                                   :crysknife]))
+                     (not (boolean
+                           (some #(= :asset (:kind %))
+                                 (get-in p [:last-skill-test
+                                            :difficulty-provenance
+                                            :contributions]))))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/its-ep5-dresden-seizes-subtle-body-keep-gap"
+    :context :campaign
+    :provenance {:source :batch-b-ep5 :dice :stated
+                 :prices :stated :pools :reconstructed
+                 :divergence :enemy-free-keep-after-subtle}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (-> (its-party {:active-id :corrin
+                              :pools {:momentum 0
+                                      :threat 2}})
+                  (assoc-in [:characters :dresden]
+                            (its-char :dresden
+                                      {:battle 7}
+                                      {:power 8 :faith 7
+                                       :duty 6 :justice 5
+                                       :truth 4}
+                                      {}))
+                  (update :order conj :dresden))
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish
+                       {:dresden-guard #{:corrin-right}
+                        :corrin-right #{:dresden-guard
+                                        :corrin-body}
+                        :corrin-body #{:corrin-right}})
+               :asset-zones {:dresden-crysknife
+                             :dresden-guard}
+               :assets {:dresden-crysknife
+                        {:owner :dresden :quality 1
+                         :wielded? true
+                         :label "Crysknife"}}
+               :combatants
+               {:corrin {:side :pc :tier :pc :skill 8
+                         :zone :corrin-body}
+                :dresden {:side :enemy :tier :major
+                          :skill 5
+                          :zone :dresden-guard}}})))
+    :cmds [{:type :conflict/seize-initiative
+            :spec {:side :enemy :mode :extra-action}}
+           {:type :conflict/declare-move
+            :spec {:asset-id :dresden-crysknife
+                   :path [:corrin-right]
+                   :approach :subtly :side :enemy
+                   :test-spec {:char-id :dresden
+                               :skill :battle
+                               :drive :power
+                               :focus? true}}}
+           {:type :test/resolve :dice [3 17]}
+           {:cmd {:type :conflict/keep-initiative
+                  :spec {:side :enemy
+                         :mode :extra-action}}
+            :expect-invalid? true}]
+    ;; narrated (0:47:37-0:51:11): GM spends 2 Threat to
+    ;; seize initiative for Dresden, subtle move Battle+
+    ;; Power TN 15 crit 7, dice 3+17 = 2 successes into the
+    ;; empty guard, then keep initiative free after the
+    ;; subtle move and move onto the body at Difficulty 3
+    ;; (shield +1). DIVERGENCE (gap 66): the enemy keep
+    ;; form charges 2 Threat even when the subtle move set
+    ;; the keep cost to 0, so at Threat 0 it is invalid.
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= 0 (get-in p [:pools :threat]))
+                     (= :enemy
+                        (get-in p [:conflict
+                                   :initiative-holder]))
+                     (= 2 (:successes (:last-skill-test p)))
+                     (= :corrin-right
+                        (get-in p [:conflict :asset-zones
+                                   :dresden-crysknife]))
+                     (= 0 (get-in p [:conflict
+                                     :keep-initiative-cost]))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/its-ep5-corrin-keep-quality-subtle-divergence"
+    :context :campaign
+    :provenance {:source :batch-b-ep5 :dice :stated
+                 :prices :stated :pools :stated
+                 :divergence :quality-and-extra-action-prices}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (its-party {:active-id :corrin
+                          :pools {:momentum 6 :threat 0}})
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish
+                       {:corrin-guard #{:dresden-body}
+                        :dresden-body #{:corrin-guard}})
+               :asset-zones {:crysknife :corrin-guard}
+               :assets {:crysknife {:owner :corrin
+                                    :quality 0
+                                    :wielded? true
+                                    :label "Crysknife"}}
+               :combatants
+               {:corrin {:side :pc :tier :pc :skill 8
+                         :zone :corrin-guard}
+                :dresden {:side :enemy :tier :major
+                          :skill 5
+                          :zone :dresden-body}}})))
+    :cmds [{:type :conflict/keep-initiative
+            :spec {:side :pc :mode :extra-action}}
+           {:type :conflict/declare-move
+            :spec {:asset-id :crysknife
+                   :path [:dresden-body]
+                   :approach :subtly
+                   :test-spec {:char-id :corrin
+                               :skill :battle
+                               :drive :power
+                               :focus? true
+                               :focus-label "Long blades"}}}
+           {:type :test/apply-talent
+            :talent-id :master-at-arms
+            :asset-id :crysknife
+            :effect-kind :quality-raise}
+           {:type :test/resolve :dice [8 6]}]
+    ;; narrated (0:55:11-0:57:54): Momentum 6, keep
+    ;; initiative for 2, raise crysknife Quality 0 -> 1 for
+    ;; 2 more Momentum (scene-long, keepable through
+    ;; advancement), down to Momentum 2, subtle move
+    ;; Difficulty 2 Battle 8 + Power 8 dice 8+6 = 4
+    ;; successes, back up to Momentum 4. DIVERGENCE (gap
+    ;; 66): app Master at Arms quality raise costs 1
+    ;; Momentum and is test-local, and move Difficulty
+    ;; ignores the keep extra-action +1 modifier (attack
+    ;; and target-asset forms include it), so Difficulty
+    ;; stays 2 and final Momentum is 5, not 4.
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= 2 (:difficulty
+                           (:last-skill-test p)))
+                     (= 4 (:successes (:last-skill-test p)))
+                     (= 5 (get-in p [:pools :momentum]))
+                     (= 1 (count (get-in p [:last-skill-test
+                                            :quality-raises])))
+                     (= 0 (get-in p [:conflict :assets
+                                     :crysknife :quality]))
+                     (= :dresden-body
+                        (get-in p [:conflict :asset-zones
+                                   :crysknife]))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/its-ep5-extended-totals-major-characters"
+    :context :campaign
+    :provenance {:source :batch-b-ep5
+                 :requirements :stated
+                 :divergence :requirement-source-improvised}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (its-party {})
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish {:arena #{:gate} :gate #{:arena}})
+               :combatants
+               {:corrin {:side :pc :tier :pc :skill 8
+                         :zone :arena}
+                :dalessa {:side :pc :tier :pc :skill 7
+                          :zone :arena}
+                :faris {:side :pc :tier :pc :skill 7
+                        :zone :arena}
+                :aurelius {:side :pc :tier :pc :skill 8
+                           :zone :arena}}})))
+    :cmds []
+    ;; narrated (1:12:06-1:12:51): extended tasks to kill
+    ;; or incapacitate Majors, totals Corrin 8 (Battle),
+    ;; Dalessa 7 (Justice, not Power 8), Faris 7 (Truth),
+    ;; Aurelius 8 (Duty). App tracks match the totals only
+    ;; because combatant Skill is seeded with them; the
+    ;; requirement source (skill vs drive, GM-chosen) is
+    ;; not recorded (gap 67).
+    :expect (fn [c]
+              (let [p (:party c)
+                    tracks (get-in p [:conflict
+                                      :defeat-tracks])]
+                (and (= 8 (get-in tracks
+                                  [:corrin :requirement]))
+                     (= 7 (get-in tracks
+                                  [:dalessa :requirement]))
+                     (= 7 (get-in tracks
+                                  [:faris :requirement]))
+                     (= 8 (get-in tracks
+                                  [:aurelius :requirement]))
+                     (nil? (get-in tracks
+                                   [:dalessa
+                                    :requirement-source]))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/its-ep5-to-fight-someone-trait-spend"
+    :context :character
+    :provenance {:source :batch-b-ep5 :prices :stated
+                 :dice :reconstructed
+                 :difficulty :reconstructed}
+    :init (fn [_] (its-party {:active-id :corrin
+                              :pools {:momentum 0
+                                      :threat 0}}))
+    :cmds [{:type :test/declare :actor-id :corrin
+            :skill :battle :drive :power
+            :base-difficulty 2 :focus? true
+            :focus-label "Long blades"}
+           {:type :test/resolve :dice [8 6]}
+           {:type :test/spend-surplus :on :create-trait
+            :amount 2
+            :label "Sardaukar susceptible to poison: tincture crate"}]
+    ;; narrated (1:12:51-1:14:58): To Fight Someone Is to
+    ;; Know Them, win with the chosen skill gains 2 bonus
+    ;; Momentum spendable now (not bankable) on information
+    ;; or a trait; trait chosen, poison tincture crate.
+    ;; GAP 67: no conflict-win trigger grants the bonus;
+    ;; surplus banking plus a 2-Momentum trait spend is the
+    ;; representable route, and the talent's own surplus
+    ;; menu prices the read at 1 Momentum.
+    :expect (fn [p]
+              (and (= 4 (:successes (:last-skill-test p)))
+                   (= 0 (get-in p [:pools :momentum]))
+                   (boolean
+                    (some #(= "Sardaukar susceptible to poison: tincture crate"
+                              (:label %))
+                          (:scene-traits p)))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/its-ep5-alenia-voice-resist-divergence"
+    :context :character
+    :provenance {:source :batch-b-ep5 :successes :stated
+                 :prices :stated :pools :stated
+                 :dice :reconstructed
+                 :divergence :npc-voice-spend-direction}
+    :init (fn [_] (its-party {:active-id :aurelius
+                              :pools {:momentum 0
+                                      :threat 3}}))
+    :cmds [{:type :test/declare :actor-id :aurelius
+            :skill :discipline :drive :duty
+            :base-difficulty 0}
+           {:type :test/add-difficulty :delta 3
+            :kind :talent :label "Voice"}
+           {:type :test/buy-die :payment :threat}
+           {:type :test/resolve :dice [5 9 20]}]
+    ;; narrated (1:47:22-1:50:02): Alenia spends all 3
+    ;; Threat on Voice automatic successes to set
+    ;; Difficulty 3 to resist "kill the Tleilaxu";
+    ;; Aurelius Discipline+Duty TN 13, +1 Threat buys a
+    ;; die, 2 successes and a natural 20, fails, compelled
+    ;; to move and attack Faris. DIVERGENCE (gap 65): app
+    ;; Voice gains Threat for a PC and has no NPC-spend
+    ;; form, so the contribution is unpriced and Threat
+    ;; ends at 4, not 1; no compelled-action state exists.
+    :expect (fn [p]
+              (and (= 3 (:difficulty (:last-skill-test p)))
+                   (= 2 (:successes (:last-skill-test p)))
+                   (not (:passed? (:last-skill-test p)))
+                   (= 1 (:complications
+                         (:last-skill-test p)))
+                   (= 4 (get-in p [:pools :threat]))
+                   (nil? (:compelled-action p))
+                   (boolean
+                    (some #(= "Voice" (:label %))
+                          (get-in p [:last-skill-test
+                                     :difficulty-provenance
+                                     :contributions])))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/its-ep4-session-pools-decay-gift"
+    :context :character
+    :provenance {:source :batch-b-ep4 :pools :stated
+                 :prices :stated
+                 :divergence :gm-momentum-gift}
+    :init (fn [_] (its-party {:pools {:momentum 0
+                                      :threat 6}}))
+    :cmds [{:type :pool/end-scene}
+           {:type :pool/award :pool :momentum :amount 2
+            :label "Session gift: not enough zero-Difficulty checks"}]
+    ;; narrated (0:11:20-0:12:19): session opens Threat 6 /
+    ;; Momentum 0, Momentum loses 1 per scene, GM gifts 2
+    ;; Momentum and keeps 6 Threat, house-minor starting
+    ;; Threat 4 recalled. Decay floors at 0; the gift is a
+    ;; ledgered award, not a lifecycle rule (gap 68).
+    :expect (fn [p]
+              (and (= 2 (get-in p [:pools :momentum]))
+                   (= 6 (get-in p [:pools :threat]))
+                   (boolean (some #(= :scene-decay
+                                      (:reason %))
+                                  (:pool-ledger p)))
+                   (boolean (some #(= :award (:reason %))
+                                  (:pool-ledger p)))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/its-ep4-voice-transfer-assist-divergence"
+    :context :character
+    :provenance {:source :batch-b-ep4 :dice :stated
+                 :difficulty :stated :prices :stated
+                 :lead-dice :reconstructed
+                 :lead-skill :reconstructed
+                 :divergence :ally-dice-and-threat-price}
+    :init (fn [_] (its-party {:active-id :aurelius
+                              :pools {:momentum 2
+                                      :threat 4}}))
+    :cmds [{:type :test/declare :actor-id :aurelius
+            :skill :communicate :drive :duty
+            :base-difficulty 3}
+           {:type :test/add-difficulty :delta 1
+            :kind :threat-spend
+            :label "GM spends Threat"}
+           {:type :test/add-automatic-successes
+            :successes 2 :kind :voice
+            :label "Voice (transferred)"}
+           {:type :test/add-ally :ally-id :corrin}
+           {:type :test/resolve :dice [18 19]
+            :ally-dice {:corrin 8}}]
+    ;; narrated (0:20:43-0:26:05): daunting Difficulty 3,
+    ;; GM spends 2 Threat to make 4 so everyone can aid,
+    ;; Duchess Voice +2 Threat for 2 automatic successes
+    ;; transferred to Aurelius (Threat back to 6, Momentum
+    ;; 2), Corrin Discipline+Faith TN 12 dice 8+9 = 2
+    ;; successes, Aurelius already at 4 before rolling.
+    ;; DIVERGENCE (gap 65): app charges 1 Threat for the
+    ;; Difficulty raise, Voice automatic successes belong
+    ;; to the lead test, and an ally contributes one die,
+    ;; so the same stated dice total 3 and fail.
+    :expect (fn [p]
+              (and (= 4 (:difficulty (:last-skill-test p)))
+                   (= 3 (:successes (:last-skill-test p)))
+                   (not (:passed? (:last-skill-test p)))
+                   (= 2 (get-in p [:pools :momentum]))
+                   (= 5 (get-in p [:pools :threat]))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/its-ep4-always-watching-landing-fractured-leg"
+    :context :character
+    :provenance {:source :batch-b-ep4 :dice :stated
+                 :difficulty :stated :pools :stated
+                 :faris-dice :reconstructed}
+    :init (fn [_]
+            (-> (its-party {:active-id :faris
+                            :pools {:momentum 2
+                                    :threat 4}})
+                (assoc-in [:characters :faris :talents]
+                          [{:id :always-watching}])))
+    :cmds [{:type :test/declare :actor-id :faris
+            :skill :communicate :drive :duty
+            :base-difficulty 2}
+           {:type :test/apply-talent
+            :talent-id :always-watching
+            :effect-kind :difficulty-contribution}
+           {:type :test/resolve :dice [5 18]}
+           {:type :test/declare :actor-id :aurelius
+            :skill :move :drive :duty
+            :base-difficulty 2}
+           {:type :test/add-difficulty :delta -2
+            :kind :talent
+            :label "Always Watching assist"}
+           {:type :test/resolve :dice [16 20]}]
+    ;; narrated (0:29:28-0:33:02): Always Watching lowers
+    ;; Difficulty by 2, Faris Communicate 6 + Duty 6 TN 12
+    ;; at Difficulty 0, 1 success, banks 1 Momentum and
+    ;; lowers the landing to Difficulty 0; Aurelius rolls
+    ;; 16+20, complication, Momentum 3 / Threat 4, rough
+    ;; landing gives Faris the fractured-leg trait.
+    ;; GAP 68: complication is banked pending, but the
+    ;; named trait and its +1 Difficulty are not state.
+    :expect (fn [p]
+              (and (= 0 (:difficulty (:last-skill-test p)))
+                   (= 0 (:successes (:last-skill-test p)))
+                   (:passed? (:last-skill-test p))
+                   (= 1 (:complications
+                         (:last-skill-test p)))
+                   (= 3 (get-in p [:pools :momentum]))
+                   (= 4 (get-in p [:pools :threat]))
+                   (boolean
+                    (some #(= :pending (first %))
+                          (:banked-items p)))
+                   (empty? (get-in p [:characters :faris
+                                      :traits]))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/its-ep4-worm-sign-zone-conflict-setup"
+    :context :campaign
+    :provenance {:source :batch-b-ep4 :prices :stated
+                 :pools :stated :dice :reconstructed
+                 :divergence :environmental-opponent}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (its-party {:active-id :faris
+                          :pools {:momentum 3
+                                  :threat 4}})
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish
+                       {:crash #{:sand}
+                        :sand #{:crash :rocks}
+                        :rocks #{:sand :cave}
+                        :cave #{:rocks}})
+               :asset-zones {:faris-asset :crash
+                             :worm :sand}
+               :assets {:faris-asset {:owner :faris
+                                      :quality 0
+                                      :label "Faris"}
+                        :worm {:owner :enemy
+                               :quality 0
+                               :label "Sandworm"}}
+               :combatants
+               {:faris {:side :pc :tier :pc :skill 4
+                        :zone :crash}
+                :worm {:side :enemy :tier :major
+                       :skill 6 :zone :sand}}})))
+    :cmds [{:type :pool/adjust :pool :threat :delta -2
+            :label "GM spends Threat: worm sign"}
+           {:type :conflict/create-zone-trait
+            :spec {:zone :sand :label "Worm sign"
+                   :delta 0}}
+           {:type :conflict/declare-move
+            :spec {:asset-id :faris-asset
+                   :path [:sand] :approach :subtly
+                   :test-spec {:char-id :faris
+                               :skill :move
+                               :drive :duty}}}
+           {:type :test/add-difficulty :delta 1
+            :kind :trait :label "Fractured leg"}
+           {:type :test/resolve :dice [18 19]}]
+    ;; narrated (0:34:23-0:40:37): GM spends 2 Threat to
+    ;; create worm sign (Momentum 3 / Threat 2), 5x3 zone
+    ;; grid to the cave, fractured leg +1 Difficulty,
+    ;; subtle/bold Difficulty 2, subtle keep free at +1
+    ;; next, bold moves an enemy asset, extra move 2
+    ;; Momentum or +2 Threat, worm one action per round.
+    ;; GAP 68: no environmental-opponent turn economy, no
+    ;; grid geometry, and the leg trait is a hand-written
+    ;; contribution; the failed move pends an enemy shift.
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= 3 (get-in p [:pools :momentum]))
+                     (= 2 (get-in p [:pools :threat]))
+                     (= 3 (:difficulty
+                           (:last-skill-test p)))
+                     (not (:passed?
+                           (:last-skill-test p)))
+                     (true? (get-in p [:conflict
+                                       :pending-enemy-shift?]))
+                     (boolean
+                      (some #(= "Worm sign" (:label %))
+                            (get-in p [:conflict
+                                       :zone-traits
+                                       :sand])))
+                     (nil? (get-in p [:conflict :grid]))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/its-ep4-siech-dweller-asset-two-momentum"
+    :context :character
+    :provenance {:source :batch-b-ep4 :prices :stated
+                 :dice :reconstructed
+                 :difficulty :reconstructed}
+    :init (fn [_] (its-party {:pools {:momentum 4
+                                      :threat 0}}))
+    :cmds [{:type :test/declare :actor-id :dalessa
+            :skill :communicate :drive :power
+            :base-difficulty 0}
+           {:type :test/resolve :dice [2 3]}
+           {:type :test/spend-surplus :on :create-asset
+            :amount 2
+            :label "Sympathetic siech dweller waving you in"}]
+    ;; narrated (1:36:24-1:38:41): create the asset of a
+    ;; sympathetic siech dweller for 2 Momentum; benefit
+    ;; is -1 Difficulty next round for everyone moving
+    ;; toward the dweller, stacking with rocky terrain.
+    ;; Sandworm hooks (1:34:27) are declared the same way
+    ;; with no price or roll stated. GAP 51/69: the asset
+    ;; is a character label; no person/supporting state,
+    ;; placement, or scoped difficulty benefit.
+    :expect (fn [p]
+              (and (= 2 (:successes (:last-skill-test p)))
+                   (= 4 (get-in p [:pools :momentum]))
+                   (boolean
+                    (some #(= "Sympathetic siech dweller waving you in"
+                              (:label %))
+                          (get-in p [:characters :dalessa
+                                     :assets])))
+                   (nil? (:supporting-characters p))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/its-ep4-leaking-fuel-trait-threat-spend-gap"
+    :context :character
+    :provenance {:source :batch-b-ep4 :prices :stated
+                 :pools :stated
+                 :divergence :gm-trait-by-threat}
+    :init (fn [_] (its-party {:pools {:momentum 2
+                                      :threat 6}}))
+    :cmds [{:type :pool/adjust :pool :threat :delta -2
+            :label "GM spends Threat: add trait"}]
+    ;; narrated (0:26:25-0:27:19): after the Voice-assisted
+    ;; success, GM spends 2 Threat to add the trait
+    ;; "leaking fuel" to the ornithopter, forcing a landing
+    ;; at Difficulty 1. GAP 55/68: scene traits are created
+    ;; only by a 2-Momentum surplus spend; a GM Threat
+    ;; spend creates no trait state.
+    :expect (fn [p]
+              (and (= 2 (get-in p [:pools :momentum]))
+                   (= 4 (get-in p [:pools :threat]))
+                   (empty? (:scene-traits p))
+                   (boolean (some #(= :gm-adjustment
+                                      (:reason %))
+                                  (:pool-ledger p)))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/its-ep6-aurelius-advisor-understand-advancement"
+    :context :character
+    :provenance {:source :batch-b-ep6-segment
+                 :prices :stated
+                 :reported :off-camera-purchase}
+    :init (fn [ds]
+            (seed-complete-pc
+             ds :aurelius
+             {:talents [{:id :advisor :param :communicate}
+                        {:id :bold :param :understand}
+                        {:id :cautious :param :understand}]}))
+    :cmds [{:type :advancement/grant
+            :char-id :aurelius :points 10
+            :label "Advancement grant"}
+           {:type :advancement/spend :char-id :aurelius
+            :upgrade :talent
+            :talent {:id :advisor :param :understand}}]
+    ;; narrated (0:30:33-0:31:16): 10 AP granted, purchase
+    ;; reported not decided on mic: Advisor (Understand)
+    ;; augmenting Advisor (Communicate) for 9 AP, reroll
+    ;; on either test. Param variant coexists; 1 AP left.
+    :expect (fn [p]
+              (let [ch (get-in p [:characters :aurelius])]
+                (and (= 1 (:advancement-points ch))
+                     (= 2 (count (filter #(= :advisor
+                                             (:id %))
+                                         (:talents ch))))
+                     (boolean
+                      (some #(and (= :spend-talent
+                                     (:reason %))
+                                  (= -9 (:applied %)))
+                            (:advancement-ledger p)))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/its-ep6-faris-discipline-advancement"
+    :context :character
+    :provenance {:source :batch-b-ep6-segment
+                 :prices :stated
+                 :ratings :reconstructed
+                 :reported :off-camera-purchase}
+    :init (fn [ds]
+            (seed-complete-pc
+             ds :faris
+             {:skills {:battle 5 :communicate 6
+                       :discipline 5 :move 4
+                       :understand 6}
+              :focuses [{:skill :discipline
+                         :label "Body Control"}
+                        {:skill :communicate
+                         :label "Deception"}
+                        {:skill :understand
+                         :label "Observation"}
+                        {:skill :move
+                         :label "Stealth"}]}))
+    :cmds [{:type :advancement/grant :char-id :faris
+            :points 10 :label "Advancement grant"}
+           {:type :advancement/spend :char-id :faris
+            :upgrade :skill :skill :discipline}]
+    ;; narrated (0:31:21-0:31:58): 10 AP spent on the
+    ;; Discipline skill (Body Control focus), reported
+    ;; after the timeskip; starting rating unstated, so
+    ;; 5 -> 6 is reconstructed. Skill spend is 10 AP,
+    ;; drives cannot be bought (Corrin teach, 0:19:02).
+    :expect (fn [p]
+              (let [ch (get-in p [:characters :faris])]
+                (and (= 0 (:advancement-points ch))
+                     (= 6 (get-in ch [:skills :discipline]))
+                     (boolean
+                      (some #(and (= :spend-skill
+                                     (:reason %))
+                                  (= -10 (:applied %)))
+                            (:advancement-ledger p)))
+                     (projections/invariants-hold? p))))}
 
 ])
 

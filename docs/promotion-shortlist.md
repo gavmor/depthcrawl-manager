@@ -1,6 +1,6 @@
 # Promotion Shortlist — Triage Episodes → Acceptance Suite
 
-Ranked selection of episodes/moments to promote from cheap triage (keyword grep) to deep mining (timestamped moments → `ap/*` scenarios + numbered gaps + bookkeeping counters), per `podcast-to-acceptance-suite.md`. Sources: `mechanics-inventory.md` (67 episodes, four series) and the triage notes. Batch A was promoted 2026-12-23 (21 scenarios, gaps 59–64); the rest remains selection only.
+Ranked selection of episodes/moments to promote from cheap triage (keyword grep) to deep mining (timestamped moments → `ap/*` scenarios + numbered gaps + bookkeeping counters), per `podcast-to-acceptance-suite.md`. Sources: `mechanics-inventory.md` (67 episodes, four series) and the triage notes. Batch A was promoted 2026-12-23 (21 scenarios, gaps 59–64) and Batch B on 2026-12-25 (21 scenarios, gaps 65–72); the rest remains selection only.
 
 Baseline suite at ranking: 86 `ap/*` scenarios — Apostates ep0, 1–5, 16; Inherit the Sand ep0, 9; Kanly ep7. After Batch A: 107. Everything below was judged against the 86 baseline: a moment already pinned by an existing scenario earns no credit for recurring.
 
@@ -88,7 +88,7 @@ Advancement point earned in play (0:31:13), Voice used at full strength with buy
 ## Suggested batching
 
 - **Batch A (Shifting Sands conflict forms): PROMOTED 2026-12-23** — E01, E02, E04+E05, 21 scenarios (`ap/ss-*`), gaps 59–64, counters scored. Supporting-character, zone-trait, abstract-zone, buy-off, and NPC-conversion blind spots are now pinned as gap assertions.
-- **Batch B (Inherit conflict + advancement):** ep2, ep5, ep4, ep6 segment — est. 20–26 scenarios. Second-table conflict validation plus the only AP-spend candidate.
+- **Batch B (Inherit conflict + advancement): PROMOTED 2026-12-25** — ep2, ep5, ep4, ep6 advancement segment, 21 scenarios (`ap/its-ep{2,5,4,6}-*`, suite 136 → 157 after intervening remaining-affordances promotions), gaps 65–72, counters scored for all four episodes. Ep6 purchases were mostly reported after the timeskip (Corrin decided on mic), so spend forms/prices/leftovers are pinned, not AP earning. The ep4 "defeat of multiple minors" moment is dialogue fiction and carries no scenario. Voice price/direction/transfer/resist, duel asset Difficulty, enemy free keep, and Quality-raise price divergences are asserted under divergence names; naive entries stay red.
 - **Batch C (finale/price forms + Garblag):** SS E15+E18, Kanly ep2, Garblag b1-s4 — est. 13–17 scenarios. Pins Keep Initiative and Determination price/lifecycle divergences across tables.
 
 Batches are independent; A first on evidence quality (detailed notes, sketched names), B first if conflict-as-built validation at a second table is the pressing question. Full Tier 1+2 promotion adds an estimated 58–78 scenarios, roughly doubling the suite, with the new coverage concentrated exactly where the inventory grades Absent.

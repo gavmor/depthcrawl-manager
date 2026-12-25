@@ -779,6 +779,96 @@ Role To Cast, edited actual play (~55–69 min/episode): intrigue and supporting
 Determination spends (near-unused at this table until E18), advancement, delve/macro travel, house warfare. Keep Initiative price is contextual, not divergent: free after subtle move (E02), 2 Momentum otherwise, corrected live from 1 (E05 0:24:59) — gap 56's Kanly price of 1 remains the outlier. Momentum scene-end decay is assumed throughout (E01/E02/E05) with no lifecycle state (gap 17/53).
 
 
+## Inherit the Sand Batch B (ep2, ep5, ep4, ep6 segment)
+
+Glass Cannon: first full conflict taught from scratch (ep2), sandworm zone escape (ep4), duel-zone conflict with Difficulty/quality density (ep5), and the ten-year advancement segment (ep6). Promoted per `promotion-shortlist.md` Batch B after the remaining-affordances release `main-531b20f`; 21 new scenarios `ap/its-ep{2,5,4,6}-*`, provenance-tagged per field. Stated divergences stay red in the naive ledgers and are asserted as current app behaviour under divergence names, not accommodated. Transcripts remain local; timestamps and paraphrase only.
+
+## 65. Voice price, direction, transfer, and resist: four forms, one priced
+
+**Evidence.** Voice priced explicitly as add 1–3 Threat for that many automatic Communicate successes (ep2 1:15:12), then read as replacing dice: Determination critical (2) + Voice (1) + one rolled die, Advisor reroll free, 20→17, 3 successes fails Difficulty 4 (ep2 1:13:30–1:17:15). GM Difficulty raises cost 2 Threat for +1 (ep2 1:13:41) and 3 Threat for +2 (ep2 2:19:20). Voice automatic successes transfer to an ally's test (ep4 0:23:43), and an NPC spends 3 Threat on Voice to set a resist Difficulty of 3, failure compelling the target to attack an ally (ep5 1:47:22–1:50:02).
+
+**Current state.** App Voice gains Threat for the lead actor's Communicate test and automatic successes add to a full dice pool; Difficulty raise is 1 Threat per +1; Advisor reroll is actor-held and Momentum-priced; there is no ally-transfer entry, no NPC-spend Voice form, and no compelled-action state. Scenarios assert the app totals (Threat ending 5/8/5/4 where the table had 4/7/6/1) under divergence names.
+
+**Proposed change.** Automatic-success entries carry source actor, beneficiary, and direction (PC gain / NPC spend); Difficulty-raise price as dataset/config with provenance; ally reroll as a talent effect on another actor's pending test; compelled action as a banked pending item with a named target.
+
+**Priority: High** — Voice is this table's signature mechanic and every form diverges.
+
+## 66. Duel asset Difficulty, Quality raise, and enemy free keep
+
+**Evidence.** Move Difficulty taught as base 2 + assets in the destination zone + their Quality (bodkin Quality 0 zone Difficulty 3, crysknife Quality 1 zone Difficulty 4, ep5 0:46:48); shield adds +1 to body moves, Quality cancels it (ep5 0:48:37, 0:53:04). Quality raise costs 2 Momentum, lasts the scene, and can be kept through advancement (ep5 0:55:37). Enemy subtle move keeps initiative free (ep5 0:50:18); Master at Arms pricing is argued as 1 Threat instead of 2, starter card vs sheet (ep5 1:54:17).
+
+**Current state.** App move Difficulty is base 2 plus zone traits; destination assets/Quality contribute nothing automatically. Master at Arms quality raise costs 1 Momentum (fallback +2 Threat) and is test-local, not scene-long or advancement-keepable; move Difficulty also ignores the keep extra-action +1 modifier that attack and target-asset forms include, so the ep5 keep/quality/subtle sequence ends at Momentum 5 where the table had 4. Enemy keep charges 2 Threat even after a subtle move set the keep cost to 0, so the free enemy keep is invalid at Threat 0.
+
+**Proposed change.** Destination-zone asset contributions in move difficulty provenance (asset + Quality, defensive flag deciding sign); scene-scoped Quality raise with an advancement-keep path; enemy keep descriptor honouring the subtle-move zero cost.
+
+**Priority: High** for duel/conflict-as-built validation at a second table.
+
+## 67. Defeat requirement source and conflict-win talent trigger
+
+**Evidence.** Major extended totals are GM-assigned from different ratings: Corrin 8 Battle, Dalessa 7 Justice (explicitly not Power 8), Faris 7 Truth, Aurelius 8 Duty (ep5 1:12:06–1:12:51); Dresden's total is 5 against Corrin's 8 (ep5 0:46:18). To Fight Someone Is to Know Them grants 2 bonus Momentum on a conflict win with the chosen skill, spendable immediately on information or a trait, not bankable (ep5 1:13:13).
+
+**Current state.** Defeat requirement is combatant Skill + defensive Quality with no recorded source; totals match only when Skill is seeded with the stated total. No conflict-win trigger grants bonus Momentum; the talent's surplus menu prices a read at 1 Momentum after a test, a different shape.
+
+**Proposed change.** Requirement provenance (skill/drive/GM-assigned, rating named) on the defeat track; conflict-end trigger descriptors granting spend-now Momentum with a restricted spend menu.
+
+**Priority: Medium-High.**
+
+## 68. Environmental opponent, GM trait spends, and session pool policy
+
+**Evidence.** Sandworm conflict on a 5×3 zone grid: worm sign created for 2 Threat, fractured leg +1 Difficulty, worm one action per round, GM can spend Threat to move it two zones, extra move 2 Momentum or +2 Threat (ep4 0:34:23–0:45:28). GM spends 2 Threat to add the trait "leaking fuel" (ep4 0:26:25). Session opens Threat 6 / Momentum 0 with scene decay, then a 2-Momentum GM gift because zero-Difficulty checks were under-supplied (ep4 0:11:20).
+
+**Current state.** Zones and price forms exist; there is no environmental-opponent turn economy, no grid geometry, no named trait state for the leg or the fuel leak (scene traits come only from a 2-Momentum surplus spend), and pool gifts are ledgered awards with no session-start policy surface.
+
+**Proposed change.** Conflict opponent kind (environmental: fixed actions/round, Threat-priced extra movement, devour zone), GM trait creation priced in Threat with scope/expiry, named character traits carrying difficulty contributions, and a session-start pool policy record (starting Threat by house type, decay, gifts with reason).
+
+**Priority: High** — the environmental conflict form is otherwise unpinned.
+
+## 69. Person assets and declared assets: benefit without state
+
+**Evidence.** Sandworm hooks declared as an asset with no price or roll (ep4 1:34:27); sympathetic siech dweller created for 2 Momentum, benefit −1 Difficulty next round for everyone moving toward them, stacking with rocky terrain (ep4 1:36:24). Create-asset price menu recited as 2 Momentum or 2 Threat (ep4 0:50:41), and a duplicate asset created on the far side of the lights (ep2 2:02:11).
+
+**Current state.** Created assets are character labels (or carrier-placed conflict assets); no person/supporting state, placement, scoped benefit, expiry, or declaration provenance. Gap 51/59/64 family, now with a priced person asset at a second table.
+
+**Proposed change.** Asset record gains kind (equipment/person/intangible), placement, benefit descriptor (scoped difficulty contribution with expiry), and provenance (declared/rolled/spent, price paid).
+
+**Priority: Medium-High.**
+
+## 70. Advancement: reported purchases pin spend forms, not earning
+
+**Evidence.** Ten-year timeskip, 10 AP each: Other Memory talent 9 AP with agony requirement (ep6 0:13:17), Corrin Discipline 6→7 decided on mic after the teach that drives cannot be bought (ep6 0:18:55), Aurelius Advisor (Understand) augmenting Advisor (Communicate) 9 AP reported (ep6 0:30:33), Faris Discipline skill 10 AP reported (ep6 0:31:21). Statement changes and drive rearrangement ride the same segment. Shortlist verification: purchases were mostly off-camera and reported, so this pins spend forms/prices/leftovers, not AP earning triggers.
+
+**Current state.** Grant/spend/ledger, param-variant talents, statement history, drive rearrangement, and ambition outcome are representable and now scenario-pinned for all four characters. Earning triggers and the timeskip itself (years elapsed as a campaign event) remain unmodelled.
+
+**Proposed change.** Timeskip/act-boundary event carrying AP grants, statement/drive changes, and ambition outcomes as one auditable bundle; earning-trigger prompts remain the open half.
+
+**Priority: Medium** — spend side validated, earning side still unexercised.
+
+## 71. Waived rolls, face-dance form, and non-lethal intent
+
+**Evidence.** Move roll waived because the guard would not know, +1 Momentum for the face-dance, keep declined (ep2 1:05:25); face-dance into Aurelius and into a mother as social moves (ep4 0:21:56, 0:28:15), healing improvisation from body control (ep4 0:51:16). Non-lethal attack with an accidental-kill branch on a natural 20 (ep2 1:19:50).
+
+**Current state.** No waive/no-roll record (gap 7), no form/disguise state, no non-lethal intent or outcome-branch state; the guard's app status is generic minor defeat. Place-asset plus a ledgered award is the representable route and is asserted as such.
+
+**Proposed change.** Ruling record in the banked-items surface (waived test, reason, award), declared form trait with scope, and attack intent (lethal/non-lethal) recorded on the pending test without outcome-branch machinery.
+
+**Priority: Medium.**
+
+## 72. Talent catalog: Mind Palace, Hidden Motives, Face Dance absent
+
+**Evidence.** Mind Palace recall at Difficulty 2 (ep2 0:25:20) and layout recall in the dark (ep2 2:05:25); Hidden Motives creates a mistaken-belief trait when an opponent fails, opponent roll waived by the GM (ep2 2:01:00); Face Dance granted by fiat in ep0 and used as identity, healing, and social leverage throughout ep2/ep4. Always Watching, Mask of Power, Voice, Master at Arms, and To Fight Someone are in the catalog with effects; these three are not.
+
+**Current state.** Applying Mind Palace or Hidden Motives is invalid (`:talent/unknown`); no opponent-failure trigger, recall enabler, or form state exists. Gap 48/49 reconfirmed with named missing rows.
+
+**Proposed change.** Catalog entries with closed-vocabulary effects: recall enabler (Difficulty 0 Understand, Momentum buys facts), opponent-failure trait creation, and GM-granted custom talent recorded with provenance.
+
+**Priority: Medium-High.**
+
+## What Batch B does not evidence
+
+Delve generation, macro travel, house creation in play, supporting characters, and AP earning triggers. Enemy seize declined (ep5 1:30:43) and the ep4 "defeat one, two, or three" line (2:11:02, dialogue fiction) are recorded without scenarios. Keep Initiative price at this table is the app price (2 Momentum, free after subtle, +2 Threat form); gap 56's Kanly price of 1 remains the outlier. Determination audit at ep2 2:20:41 confirms spend-then-challenge-to-regain as the lifecycle the pending test implements.
+
+
+
 ---
 
 ## Bookkeeping counters — standing scoreboard
@@ -810,5 +900,9 @@ Counting rules: one count per distinct timestamped instance; recurring recitatio
 | Shifting Sands E02 | 6 | 2 | 8 | 7 | 2 | Skirmish unresolved into E03; buy-off menu; decay discovered after the fact (gaps 60/62/63) |
 | Shifting Sands E04 | 5 | 2 | 6 | 5 | 2 | Difficulty ledger re-derived aloud; blackmail asset still owed (gaps 59/63/64) |
 | Shifting Sands E05 | 5 | 3 | 7 | 4 | 2 | Spy reduction forgotten; keep-initiative price corrected 1 → 2 (gaps 60/64) |
+| Inherit the Sand ep2 | ≥9 | ≥4 | ≥12 | ≥10 | ≥3 | Conflict taught from scratch; producer arbitrates Momentum audit (2:19:36); banked complications and hostage carried out (gaps 65/71/72) |
+| Inherit the Sand ep5 | ≥10 | ≥4 | ≥14 | ≥10 | ≥2 | Duel Difficulty/quality prices recited per move; enemy seize declined; compelled attack owed into next round (gaps 65–67) |
+| Inherit the Sand ep4 | ≥12 | ≥5 | ≥16 | ≥12 | ≥3 | Worm zone conflict; pool audit before most moves; fractured leg and leaking fuel carried (gaps 65/68/69) |
+| Inherit the Sand ep6 (advancement segment) | ≥4 | ≥2 | ≥4 | ≥3 | ≥1 | 10 AP recounted per character; Aurelius purchase forgotten then recalled; 1 AP leftovers (gap 70) |
 
 Falsification shape: a conflict- or delve-heavy episode with low counters weakens the thesis that bookkeeping, not missing machinery, is the legacy cost; high counters in an episode whose machinery is fully present strengthen it. Kanly ep7 is the first such data point. The counters also give the pool-ledger build a before/after measure: same counters, app-assisted table, per `docs/gm-usability-test.md`.
