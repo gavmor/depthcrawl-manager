@@ -2725,6 +2725,248 @@
     :expect (fn [p] (and (= 7 (:difficulty (:last-skill-test p)))
                          (not (:passed? (:last-skill-test p)))))}
 
+   ;; ---- Naive-ledger promotions (2026-12-24) ----
+   ;; Eight entries whose core affordance landed with the
+   ;; pending test / pool ledger, rewritten in app vocabulary
+   ;; and removed from the expected-red ledgers. Provenance
+   ;; tags distinguish stated packet values from reconstructed
+   ;; dice, pools, and fixture ratings.
+   {:name "ap/its-ep2-major-defeat-track-eight"
+    :context :campaign
+    :provenance {:source :naive-pilot-m4 :successes :stated
+                 :requirement :stated :dice :reconstructed}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (-> (conflict-fixture 0)
+                 (assoc-in [:conflict :combatants :notable-foe :skill] 8)
+                 (assoc-in [:conflict :combatants :notable-foe :tier] :major)
+                 (assoc-in [:conflict :assets :blade :quality] 0)
+                 (assoc-in [:conflict :defeat-tracks :notable-foe]
+                           {:progress 0 :requirement 8}))))
+    :cmds [{:type :conflict/declare-attack
+            :spec (assoc attack-spec :target-id :notable-foe)}
+           {:type :test/resolve :dice [2 3]}]
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= 2 (get-in p [:conflict :defeat-tracks
+                                     :notable-foe :progress]))
+                     (= 8 (get-in p [:conflict :defeat-tracks
+                                     :notable-foe :requirement]))
+                     (= :active (get-in p [:conflict :combatants
+                                           :notable-foe :status]))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/ss-e15-thopter-crits-free-keep-extra-zone"
+    :context :campaign
+    :provenance {:source :naive-shifting-e15-m3 :dice :stated
+                 :prices :stated :pools :stated}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (assoc (ss-party {:pools {:momentum 2 :threat 4}})
+                     :active-id :saba)
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish {:z0 #{:z1} :z1 #{:z0 :z2}
+                                  :z2 #{:z1 :z3} :z3 #{:z2}})
+               :asset-zones {:thopter :z0}
+               :assets {:thopter {:owner :saba :quality 0
+                                  :label "Thopter"}}
+               :combatants {:saba {:side :pc :tier :pc :skill 6
+                                   :zone :z0}
+                            :guard {:side :enemy :tier :notable
+                                    :skill 6 :zone :z3}}})))
+    :cmds [{:type :conflict/declare-move
+            :spec {:asset-id :thopter :path [:z1]
+                   :approach :subtly
+                   :test-spec {:char-id :saba :skill :move
+                               :drive :duty}}}
+           {:type :test/add-ally :ally-id :janus}
+           {:type :test/resolve :dice [3 2]
+            :ally-dice {:janus 1}}
+           {:type :conflict/keep-initiative
+            :spec {:side :pc :mode :extra-action}}
+           {:cmd {:type :conflict/keep-initiative
+                  :spec {:side :pc :mode :extra-action}}
+            :expect-invalid? true
+            :expect-code :conflict/keep-initiative-locked}
+           {:type :conflict/declare-move
+            :spec {:asset-id :thopter :path [:z2 :z3]
+                   :approach :subtly :extra-zone? true
+                   :test-spec {:char-id :saba :skill :move
+                               :drive :duty}}}
+           {:type :test/resolve :dice [2 7]}]
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= :z3 (get-in p [:conflict :asset-zones
+                                       :thopter]))
+                     (= 4 (get-in p [:pools :momentum]))
+                     (boolean (some #(= :extra-zone (:reason %))
+                                    (:pool-ledger p)))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/kanly-ep2-resists-voice-difficulty-three"
+    :context :character
+    :provenance {:source :naive-kanly-ep2-m4 :difficulty :stated
+                 :prices :stated :dice :reconstructed}
+    :init (fn [_] (ap-party {:pools {:momentum 1 :threat 1}}))
+    :cmds [{:type :test/declare :skill :communicate
+            :drive :justice :base-difficulty 0}
+           {:type :test/add-difficulty :delta 3 :kind :talent
+            :label "Voice"}
+           {:type :test/buy-die :payment :momentum}
+           {:type :test/resolve :dice [1 2 19]}]
+    :expect (fn [p]
+              (and (= 3 (:difficulty (:last-skill-test p)))
+                   (= 3 (:successes (:last-skill-test p)))
+                   (:passed? (:last-skill-test p))
+                   (= 0 (get-in p [:pools :momentum]))
+                   (boolean (some #(and (= :talent (:kind %))
+                                        (= "Voice" (:label %)))
+                                  (get-in p [:last-skill-test
+                                             :difficulty-provenance
+                                             :contributions])))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/kanly-ep2-architect-extended-investigation"
+    :context :character
+    :provenance {:source :naive-kanly-ep2-m6 :dice :stated
+                 :requirement :reconstructed}
+    :init (fn [_] (ap-party))
+    :cmds [{:type :extended/start :id :architect-investigation
+            :label "Architect team investigation" :requirement 5}
+           {:type :test/declare :skill :discipline
+            :drive :justice :base-difficulty 1}
+           {:type :test/resolve :dice [15 2]}
+           {:type :extended/advance :id :architect-investigation
+            :points 1}]
+    :expect (fn [p]
+              (and (= [15 2] (:dice (:last-skill-test p)))
+                   (= 1 (:successes (:last-skill-test p)))
+                   (= 1 (get-in p [:extended-tests
+                                   :architect-investigation
+                                   :progress]))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/garblag-b1s4-bodkin-reduces-difficulty"
+    :context :character
+    :provenance {:source :naive-garblag-b1s4-m4 :dice :stated
+                 :prices :stated :difficulty :reconstructed}
+    :init (fn [_] (ap-party))
+    :cmds [{:type :test/declare :skill :battle :drive :duty
+            :base-difficulty 2 :focus? true
+            :focus-label "Short blades"}
+           {:type :test/add-difficulty :delta -1 :kind :asset
+            :label "Bodkin"}
+           {:type :test/resolve :dice [14 15]}]
+    :expect (fn [p]
+              (and (= 1 (:difficulty (:last-skill-test p)))
+                   (= 1 (:successes (:last-skill-test p)))
+                   (= 2 (count (:dice (:last-skill-test p))))
+                   (boolean (some #(and (= :asset (:kind %))
+                                        (= "Bodkin" (:label %))
+                                        (= -1 (:delta %)))
+                                  (get-in p [:last-skill-test
+                                             :difficulty-provenance
+                                             :contributions])))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/garblag-b1s4-ambition-momentum-burned"
+    :context :character
+    :provenance {:source :naive-garblag-b1s4-m5 :prices :stated
+                 :dice :reconstructed :difficulty :reconstructed}
+    :init (fn [_] (ap-party {:pools {:momentum 2 :threat 0}}))
+    :cmds [{:type :char/set-field :field :ambition
+            :value "Experience"}
+           {:type :test/declare :skill :communicate
+            :drive :justice :base-difficulty 2}
+           {:type :test/buy-die :payment :momentum}
+           {:type :test/resolve :dice [19 8 2]}]
+    :expect (fn [p]
+              (and (= "Experience"
+                      (get-in p [:characters :cassandra :ambition]))
+                   (= 2 (:successes (:last-skill-test p)))
+                   (= 1 (get-in p [:pools :momentum]))
+                   (= 1 (get-in p [:characters :cassandra
+                                   :determination]))
+                   (boolean (some #(= :bonus-die (:reason %))
+                                  (:pool-ledger p)))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/ss-e18-thopter-third-die-seven-successes"
+    :context :campaign
+    :provenance {:source :naive-shifting-e18-m2 :dice :stated
+                 :prices :stated :pools :reconstructed}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (assoc (ss-party {:pools {:momentum 2 :threat 0}})
+                     :active-id :saba)
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish {:z0 #{:z1} :z1 #{:z0 :z2}
+                                  :z2 #{:z1}})
+               :asset-zones {:thopter :z0}
+               :assets {:thopter {:owner :saba :quality 0
+                                  :label "Thopter"}}
+               :combatants {:saba {:side :pc :tier :pc :skill 6
+                                   :zone :z0}
+                            :guard {:side :enemy :tier :notable
+                                    :skill 6 :zone :z2}}})))
+    :cmds [{:type :conflict/declare-move
+            :spec {:asset-id :thopter :path [:z1 :z2]
+                   :approach :subtly :extra-zone? true
+                   :test-spec {:char-id :saba :skill :move
+                               :drive :duty}}}
+           {:type :test/buy-die :payment :momentum}
+           {:type :test/add-ally :ally-id :janus}
+           {:type :test/resolve :dice [1 5 6]
+            :ally-dice {:janus 2}}]
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= 7 (:successes (:last-skill-test p)))
+                     (= :z2 (get-in p [:conflict :asset-zones
+                                       :thopter]))
+                     (= 4 (get-in p [:pools :momentum]))
+                     (boolean (some #(= :bonus-die (:reason %))
+                                    (:pool-ledger p)))
+                     (boolean (some #(= :extra-zone (:reason %))
+                                    (:pool-ledger p)))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/ss-e18-saba-subtle-help-free-keep"
+    :context :campaign
+    :provenance {:source :naive-shifting-e18-m5 :dice :stated
+                 :pools :stated :difficulty :stated}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (assoc (ss-party {:pools {:momentum 3 :threat 0}})
+                     :active-id :saba)
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish {:z0 #{:z1} :z1 #{:z0}})
+               :asset-zones {:saba-asset :z0}
+               :assets {:saba-asset {:owner :saba :quality 0
+                                     :label "Saba"}}
+               :combatants {:saba {:side :pc :tier :pc :skill 6
+                                   :zone :z0}
+                            :guard {:side :enemy :tier :notable
+                                    :skill 6 :zone :z1}}})))
+    :cmds [{:type :conflict/declare-move
+            :spec {:asset-id :saba-asset :path [:z1]
+                   :approach :subtly
+                   :test-spec {:char-id :saba :skill :move
+                               :drive :duty :focus? false}}}
+           {:type :test/add-ally :ally-id :janus}
+           {:type :test/resolve :dice [2 4 5]
+            :ally-dice {:janus 2}}
+           {:type :conflict/keep-initiative
+            :spec {:side :pc :mode :extra-action}}]
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= 4 (:successes (:last-skill-test p)))
+                     (= 5 (get-in p [:pools :momentum]))
+                     (= :pc (get-in p [:conflict :last-kept-side]))
+                     (projections/invariants-hold? p))))}
+
 ])
 
 (def contexts

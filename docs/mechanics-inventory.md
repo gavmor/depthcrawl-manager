@@ -1,6 +1,6 @@
 # Mechanics Inventory — Full Actual-Play Corpus
 
-Inventory of mechanics **used** across the transcribed corpus, against app coverage. Companion to `actual-play-gaps.md` (gaps 1–64, deep-mined episodes) and `actual-play-acceptance.md` (107 `ap/*` scenarios after Shifting Sands Batch A promotion).
+Inventory of mechanics **used** across the transcribed corpus, against app coverage. Companion to `actual-play-gaps.md` (gaps 1–64, deep-mined episodes) and `actual-play-acceptance.md` (121 `ap/*` scenarios after pending-test and naive-ledger promotion).
 
 ## Corpus and evidence grades
 
@@ -30,7 +30,7 @@ Coverage grades: **Representable** (app state + command + scenario or test), **P
 
 | Mechanic | Where / frequency | App coverage |
 |---|---|---|
-| 2d20 skill+drive vs TN, Difficulty 0–5 | All series, every play episode; Difficulty mentions: Inherit 204, Shifting 350, Apostates 66 (ep6–15), Garblag 47 | Representable; difficulty *provenance* (who raised/lowered, why) is gap 14/30 |
+| 2d20 skill+drive vs TN, Difficulty 0–5 | All series, every play episode; Difficulty mentions: Inherit 204, Shifting 350, Apostates 66 (ep6–15), Garblag 47 | Representable, including difficulty provenance contributions (gaps 14/30 closed) |
 | Difficulty 0 graded / information rolls | Apostates ep1–5, 15; Inherit ep5; Shifting E01–E02 | Representable; UI frames as trivial pass (gap 4/23/35) |
 | Focus crit (≤ Skill) | All series; focus mentions Inherit 137, Shifting 125, Garblag 105, Apostates 82 (ep6–15) | Representable in core; threshold not displayed (gaps 3/13/19) |
 | Natural 20 complication | All series; complication mentions Inherit 94, Shifting 85, Garblag 41, Apostates 36 | Partial: counted, no bank/activation prompt (gaps 5/11/24/33) |
@@ -46,23 +46,23 @@ Coverage grades: **Representable** (app state + command + scenario or test), **P
 
 | Mechanic | Where / frequency | App coverage |
 |---|---|---|
-| Momentum earn (surplus), bank, cap 6, scene-end decay | Every episode; decay explicit Shifting E01–E02, Inherit ep9 | Representable earn/bank; decay/lifecycle partial (gap 17); no ledger (gaps 9/28) |
-| Buy bonus dice, escalating 1/2/3, Momentum or Threat | All series, price recited constantly | Representable; price display/recitation is the friction (gap 53) |
-| Threat earn/spend: raise Difficulty, NPC dice, reinforcements | All series; Shifting E02 reinforcements 2 Threat | Partial: modifier + manual adjust, no threat-spend command |
+| Momentum earn (surplus), bank, cap 6, scene-end decay | Every episode; decay explicit Shifting E01–E02, Inherit ep9 | Representable: ledger sole writer, scene decay and New Adventure lifecycle (gaps 9/17/28 closed) |
+| Buy bonus dice, escalating 1/2/3, Momentum or Threat | All series, price recited constantly | Representable with price-menu descriptors and ledger entries (gap 53 largely closed) |
+| Threat earn/spend: raise Difficulty, NPC dice, reinforcements | All series; Shifting E02 reinforcements 2 Threat | Representable for Threat raise/NPC dice via priced pending-test entries; reinforcements remain manual |
 | NPC surplus Momentum → Threat conversion | Shifting E02–E03 | Absent |
-| Create trait / create asset (2 Momentum) | Inherit create-trait 23, create-asset 29; Shifting E00–E02, E08; Apostates ep3 surplus→trait | Partial: declaration exists; trait state/pricing gap 20/55 |
-| Obtain information (1 Momentum/question) | Apostates ep2; Inherit 2 mentions; Shifting via Passive Scrutiny free | Partial: manual adjust, no banked question (gap 11) |
-| Narrative purchases (Momentum/Threat buys fiction) | Apostates finale; Inherit ep9 (4 Threat) | Absent as command; manual adjust only (gap 44) |
-| Roleplay Momentum awards; Determination bennie awards | Apostates ep4–5 | Absent as command (gaps 29/31) |
-| Pool audits / retro-reconstruction | Every series; counters in gaps doc scoreboard | Absent: no ledger/auto-proposed gains (gaps 9/17/28) |
+| Create trait / create asset (2 Momentum) | Inherit create-trait 23, create-asset 29; Shifting E00–E02, E08; Apostates ep3 surplus→trait | Partial: surplus create-trait/asset priced and ledgered; trait effect state gap 20/55 |
+| Obtain information (1 Momentum/question) | Apostates ep2; Inherit 2 mentions; Shifting via Passive Scrutiny free | Partial: obtain-information spend/refund ledgered; banked question absent (gap 11) |
+| Narrative purchases (Momentum/Threat buys fiction) | Apostates finale; Inherit ep9 (4 Threat) | Partial: dataset narrative-purchase descriptors ledgered (gap 44 largely closed) |
+| Roleplay Momentum awards; Determination bennie awards | Apostates ep4–5 | Partial: award-with-reason ledgered (gap 29 largely closed; bennie policy gap 31) |
+| Pool audits / retro-reconstruction | Every series; counters in gaps doc scoreboard | Representable: audit projection over ledger entries (gaps 9/17/28 closed) |
 
 ### Determination, drives, statements
 
 | Mechanic | Where / frequency | App coverage |
 |---|---|---|
-| Drive statement align/contradict adjudication | All series; statement mentions Inherit 87, Garblag 68, Shifting 48 | Partial: `:aligned?` caller-asserted, no toggle (gaps 2/18) |
-| Determination: set die to 1 / reroll / auto successes | Garblag determination 78/15 eps (kanly-ep2 ×22); Apostates ep1,16; Inherit ep9 (+2 auto); Shifting E18 | Representable spend; +2-auto form gap 54; refresh gap 58 |
-| Determination refresh / award lifecycle | Kanly ep7 refresh-all; Apostates ep5 bennie | Absent (gaps 31/58) |
+| Drive statement align/contradict adjudication | All series; statement mentions Inherit 87, Garblag 68, Shifting 48 | Representable: pending-test statement ruling and contradicted gate (gaps 2/18 closed) |
+| Determination: set die to 1 / reroll / auto successes | Garblag determination 78/15 eps (kanly-ep2 ×22); Apostates ep1,16; Inherit ep9 (+2 auto); Shifting E18 | Representable including Determination +2; New Adventure refresh ruled (gaps 54/58 closed) |
+| Determination refresh / award lifecycle | Kanly ep7 refresh-all; Apostates ep5 bennie | Partial: New Adventure reset and award ledger; mid-adventure refresh/bennie policy open (gap 31) |
 | Ambition (long-term drive, advancement link) | Garblag ambition 28/7 eps, creation sessions; Apostates/Inherit ep0 | Partial: field exists, no advancement linkage surfaced (gap 51 family) |
 
 ### Assets, traits, talents
@@ -72,7 +72,7 @@ Coverage grades: **Representable** (app state + command + scenario or test), **P
 | Assets as enablers (must-have to attempt), Quality | All series; asset mentions Shifting 265, Inherit 168, Garblag 125, Apostates 55 | Partial: quality/defensive representable; enabler prompt, provenance, conspicuousness gaps 21/34/51 |
 | Asset creation in play / granted / declined | Inherit create-asset 29; Apostates ep5; Shifting E04 asset 38 mentions | Partial (above) |
 | Trait stack: house/archetype/faction/reputation/scene/zone traits | Shifting trait 172/21 eps, zone traits E02/E05/E08; Inherit trait 110 | Partial: declaration trait only; stack application gap 50/55 |
-| Talents as effects: Voice (Threat→auto successes) | Inherit voice 85 mentions (eps 2/4/5), Shifting E09/E12/live2 buy-off, Apostates ep16 Other Memory | Absent: automatic successes unrepresentable (gaps 42/49) |
+| Talents as effects: Voice (Threat→auto successes) | Inherit voice 85 mentions (eps 2/4/5), Shifting E09/E12/live2 buy-off, Apostates ep16 Other Memory | Partial: Voice/Determination/generic automatic-success entries representable; talent content/effects gap 49 |
 | Talents: Passive Scrutiny, Subtle Step, Calculated Prediction, Putting Theory Into Practice, Mask of Power, Mind Palace, Master at Arms, Hidden Motives, To Fight Someone, Always Watching, Bolster reroll, Hyperawareness | Shifting (Scrutiny/Subtle Step near-every episode), Inherit (Mind Palace 10, Mask 8, Master at Arms 6), Apostates (Bolster ep4) | Absent as effects; placeholder content (gaps 25/38/48/49) |
 | Supporting characters: minor free / notable priced (3, +1 reputation trait), shared pool | Shifting E00–E01, E04, E06; notable 19 mentions | Absent |
 | House as shared character / architect-scale play | Shifting E01, E12 resources; Garblag house 794 mentions | Absent (gap 37/47) |

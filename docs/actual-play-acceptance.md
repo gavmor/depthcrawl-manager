@@ -1,6 +1,6 @@
 # Actual-Play Acceptance Suites — Apostates, Inherit the Sand, Kanly, Shifting Sands Batch A
 
-Each mechanical moment from `docs/actual-play-gaps.md` is translated into a scenario in `src/depthcrawl/scenarios.jank` (single-sourced catalog, run by tests and CLI checks via the generic `kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/epN-*` (Apostates), `ap/its-epN-*` (Inherit the Sand), `ap/kanly-epN-*` (Garblag), `ap/ss-eNN-*` (Shifting Sands). Suite: 107 `ap/*` scenarios. Dice are explicit; where the transcript does not state a die value, dice are reconstructed to reproduce the narrated outcome (successes / complications / pool movement), not claimed as the table's literal rolls. Character ratings are plausible fixtures, not the cast's actual sheets.
+Each mechanical moment from `docs/actual-play-gaps.md` is translated into a scenario in `src/depthcrawl/scenarios.jank` (single-sourced catalog, run by tests and CLI checks via the generic `kit.scenarios` runner from cljn-cosmo kit 0.3.14), named `ap/epN-*` (Apostates), `ap/its-epN-*` (Inherit the Sand), `ap/kanly-epN-*` (Garblag), `ap/ss-eNN-*` (Shifting Sands). Suite: 121 `ap/*` scenarios (107 episode scenarios, six pending/lifecycle mechanism scenarios, and eight naive-ledger promotions). Dice are explicit; where the transcript does not state a die value, dice are reconstructed to reproduce the narrated outcome (successes / complications / pool movement), not claimed as the table's literal rolls. Character ratings are plausible fixtures, not the cast's actual sheets.
 
 ## Episode 1 (DUNE01)
 
@@ -104,7 +104,7 @@ Session zero, 2h52m: house creation, then characters, then relationship cards an
 |---|---|---|
 | Understand+Truth read, 2 successes (0:18:58) | `ap/ep16-understand-truth-two-successes` | Yes; difficulty unstated |
 | Communicate+Charm, Threat Diff 3, exactly 3 (0:28:15) | `ap/ep16-communicate-charm-threat-three` | Partial: modifier + manual adjust |
-| Other Memory 3 automatic successes, Determination reroll (0:31:46) | `ap/ep16-other-memory-auto-successes-gap` | **Gap**: no automatic successes |
+| Other Memory 3 automatic successes, Determination reroll (0:31:46) | `ap/ep16-other-memory-auto-successes-gap` | Partial: generic automatic-success entry exists; Other Memory talent content/effect absent |
 | Password, Secret languages, complication bought (0:53:20) | `ap/ep16-password-secret-languages-complication` | Partial: counted; no activation/bank |
 | Opposed Communicate+Power, Determination auto-1, +3 Momentum (1:01:40) | `ap/ep16-opposed-communicate-power-determination` | Partial: margin faked as Diff 1 |
 | Group assist, 7 vs 4 (1:17:15) | `ap/ep16-group-assist-seven-vs-four` | Partial: no opposed/group command |
@@ -124,7 +124,7 @@ Glass Cannon session zero, 2h07m: House Minor created first, then four character
 | Envoy Understand 8 overtakes primary Communicate 6, ruled legal (1:10–1:16) | `ap/its-ep0-envoy-understand-overtakes-primary` | Yes |
 | Face Dance (GM-granted NPC talent), Hidden Motives, Always Watching (0:52–1:43) | `ap/its-ep0-spy-face-dancer-gm-talent-gap` | **Gap**: talents absent, rejected (gap 48/49) |
 | Warrior To Fight Someone… + Fremen Master at Arms from choice list (1:33–1:38) | `ap/its-ep0-warrior-fremen-mandatory-choice-gap` | Partial: first talent exists as label; choice-list talent absent |
-| Voice: +Threat for automatic Communicate successes (1:43) | `ap/its-ep0-voice-automatic-successes-gap` | **Gap**: no automatic successes (gap 42/49) |
+| Voice: +Threat for automatic Communicate successes (1:43) | `ap/its-ep0-voice-automatic-successes-gap` | Partial: Voice priced entry exists; talent absent from dataset (gap 49) |
 | Always Watching −2 Difficulty to 0, successes build Momentum (1:40–1:42) | `ap/its-ep0-always-watching-difficulty-zero` | Partial: two generic −1 modifiers |
 | Three assets incl. hostage (intangible) + coded dots (1:45–1:57) | `ap/its-ep0-assets-hostage-and-coded-dots` | Partial: label + tangible only (gap 51) |
 | Trait stack archetype + faction + reputation (1:57–2:03) | `ap/its-ep0-trait-stack-placeholder-labels` | Partial: shape yes, labels placeholder (gap 50) |
@@ -141,7 +141,7 @@ Conflict candidate 1: 1h49m escape from Atreides forces. **No conflict machinery
 | Worm leap Diff 2, 3 Momentum = 2 dice, 4 successes (0:33:28) | `ap/its-ep9-worm-leap-three-momentum-two-dice` | Yes |
 | 2 Threat given instead of Momentum for dice (0:38:35) | `ap/its-ep9-threat-for-extra-dice` | Partial: manual adjust (gap 53) |
 | GM spends 4 Threat, sky fills with ornithopters (0:46:19) | `ap/its-ep9-threat-four-narrative-purchase-gap` | **Gap**: unrecorded |
-| Determination +2 automatic successes, Diff 3 (0:49:41) | `ap/its-ep9-determination-two-auto-successes-gap` | **Gap**: auto-1 only (gap 54) |
+| Determination +2 automatic successes, Diff 3 (0:49:41) | `ap/its-ep9-determination-two-auto-successes-gap` | Yes via pending-test Determination entry (gap 54 closed) |
 | Create asset Diff 2, weapons online (1:08:53) | `ap/its-ep9-create-asset-weapons-online` | Partial: roll/asset unlinked |
 | Complication = opposite trait Rough Takeoff (1:13:41) | `ap/its-ep9-complication-opposite-trait-gap` | **Gap**: no trait state (gap 55) |
 | New scene Momentum decay 2→1, Threat 8 (1:26:29) | `ap/its-ep9-scene-momentum-decay-gap` | Partial: manual (gap 53) |
@@ -159,7 +159,7 @@ Conflict candidate 2, 2h26m: **first conflict machinery in anger in the corpus.*
 | Exposed, half attribute, 6 to kill (0:59:23, 1:08:02) | `ap/kanly-ep7-exposed-notable-attack` | Partial: track 3/6, no exposed |
 | Statement align/challenge, Determination auto-crit Diff 3 (0:37:17) | `ap/kanly-ep7-determination-statement-auto-crit` | Yes |
 | Gut wound, complication range 18–20 (1:20:47) | `ap/kanly-ep7-lasting-wound-complication-range-gap` | **Gap** (gap 57) |
-| Determination refresh for everybody (1:13:14) | `ap/kanly-ep7-determination-refresh-gap` | **Gap** (gap 58) |
+| Determination refresh for everybody (1:13:14) | `ap/kanly-ep7-determination-refresh-gap` | Partial: New Adventure reset exists; mid-adventure refresh is not the ruled lifecycle (gap 58) |
 | Diff 3 banks 2 Momentum (1:52:33) | `ap/kanly-ep7-graded-diff-three-banks-two` | Yes |
 
 
@@ -216,3 +216,18 @@ Edited actual play, 1:08:24 feed. Supporting characters taught and used, one int
 ## Coverage expectation
 
 As more episodes are promoted per `promotion-shortlist.md`, each adds scenarios in its series namespace; mechanics not yet exercised by play (delve generation, macro travel, advancement spends) remain covered only by rules-text scenarios until an episode reaches them. Conflict, zones, defeat tracks, resist, and Keep Initiative are now exercised in anger at two tables (Kanly, Shifting Sands). Gaps above are acceptance failures recorded as assertions of current behavior, so closing a gap flips a scenario deliberately.
+
+## Naive-ledger promotions (2026-12-24)
+
+Eight blind naive entries whose core affordance landed with the pending test and pool ledger were rewritten in app vocabulary with per-field `:provenance` tags and removed from the expected-red ledgers; two D-class entries were removed as rejected fiat/preview machinery. The live naive ledger is 39 entries (34 partial, five still red after disposition), documented in `naive-agent-acceptance.md`.
+
+| Naive entry | Promoted scenario | Representable? |
+|---|---|---|
+| Inherit ep2 m4, Major defeat track Battle 8 | `ap/its-ep2-major-defeat-track-eight` | Yes: progress 2 toward requirement 8, target active |
+| Shifting Sands E15 M3, thopter crits/free keep/extra zone | `ap/ss-e15-thopter-crits-free-keep-extra-zone` | Yes: ally successes, banking, free keep once, extra-zone charge ledgered |
+| Kanly ep2 M4, resists Voice | `ap/kanly-ep2-resists-voice-difficulty-three` | Yes: Voice difficulty contribution in provenance, bought die, 3 successes |
+| Kanly ep2 M6, architect extended investigation | `ap/kanly-ep2-architect-extended-investigation` | Yes: recorded face, extended progress 1 |
+| Garblag b1-s4 M4, bodkin correction | `ap/garblag-b1s4-bodkin-reduces-difficulty` | Yes: −1 asset contribution, no extra die |
+| Garblag b1-s4 M5, ambition/Momentum burned | `ap/garblag-b1s4-ambition-momentum-burned` | Yes: ambition field, priced bonus die, Determination untouched |
+| Shifting Sands E18 M2, thopter third die | `ap/ss-e18-thopter-third-die-seven-successes` | Yes: bought die, ally, 7 successes, extra-zone charge ledgered |
+| Shifting Sands E18 M5, subtle help/free keep | `ap/ss-e18-saba-subtle-help-free-keep` | Yes: 4 successes, Momentum 3→5, free keep |

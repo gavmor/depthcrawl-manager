@@ -14,6 +14,8 @@ Each gap: **evidence** (timestamped), **current app state**, **proposed change**
 
 ## 1. Teach-as-you-go roller
 
+**Status (2026-12-24): largely closed.** Pending-test roller sequences declare, statement ruling, price menu, resolve, and surplus spends, with teach copy on price descriptors; remaining work is copy coverage, not the surface.
+
 **Evidence.** First roll at 0:31:30 is explicitly a teaching roll: GM names the skill (Communicate), the player chooses the drive (Duty), GM explains target number, Difficulty 1, and success counting, framing it as easing into the system. Every later mechanic gets the same treatment at first appearance — Determination at 1:50:39, ally assistance at 2:16:00 (explained from scratch: one die, own target number, successes add).
 
 **Current state.** The roller (`skill-roller` in `src/studio/projections.jank`) presents skill, drive, difficulty, modifiers, assist, and bonus dice as a flat control cluster. It assumes the GM already knows the sequence and the vocabulary. There is no first-use explanation anywhere; the user guide explains, but nobody reads a guide mid-scene.
@@ -23,6 +25,8 @@ Each gap: **evidence** (timestamped), **current app state**, **proposed change**
 **Priority: High.** This is how the game is actually taught at the table; the tool should carry that load instead of the GM's memory.
 
 ## 2. Statement-applicability adjudication
+
+**Status (2026-12-24): closed.** Statement ruling is pending-test state (`:applies`/`:neither`/`:contradicts`), contradicted gate blocks rolling until Refuse/Comply/Challenge.
 
 **Evidence.** Drive choice was never a silent list pick. At 0:41:23 the sparring contest's drive is negotiated through motivation (“duty to my mentor, not the house”). At 1:49:32, the group Understand roll, each player argues drive + statement applicability — “does ‘those who have true power seldom need use it’ apply?” — the table negotiates and the GM rules. This was the longest negotiation in every roll that had one. At 1:50:39 a statement ruling positive is what unlocks the Determination spend.
 
@@ -63,6 +67,8 @@ Each gap: **evidence** (timestamped), **current app state**, **proposed change**
 **Priority: Medium-High.** Matches real GM workflow; prevents dropped threads across sessions (it persists in campaign save).
 
 ## 6. Determination vs Momentum disambiguation
+
+**Status (2026-12-24): largely closed.** Pool ledger projection labels Momentum (group), Threat, and Determination (personal, statement) with per-pool audit.
 
 **Evidence.** 2:17:22: a player asks where Determination is on the sheet; the GM accidentally calls it “your one point of momentum per session.” If the GM conflates them, players have no chance. The two pools also differ in kind: Momentum is a shared group pool (cap 6), Determination is per-character (max 3) and statement-gated.
 
@@ -107,6 +113,8 @@ Evidence base: **“DUNE02 | Apostates of Dune”** (2h50m), same feed, transcri
 Revised ordering, by observed friction: **pool accounting first**, then the extended test as workhorse, the banked-items list, missing assets, crit threshold, difficulty negotiation, teach moments, and the mechanic-free stretches that still frame it all.
 
 ## 9. Pool accounting is the #1 friction
+
+**Status (2026-12-24): closed as bookkeeping surface.** Append-only pool ledger is sole pool writer; surplus, spends, awards, refunds, overflow, and lifecycle carry reasons and before/after arithmetic.
 
 **Evidence.** Pools enter at 0:20:02 (3 successes build 3 Momentum on a Difficulty 0 teaching roll) and never leave. The GM slips pools mid-sentence at 0:26:46 — “spend momentum to up that to three… or I mean spend a threat” — raising Difficulty 2→3 with Threat. A player asks “it costs one momentum or one determination?” at 0:37:03. Momentum spends need a menu recited aloud (0:37:54–0:39:35: extra die, create trait/asset for 2, obtain information at one question per point, refund if the GM cannot answer, 0:39:18). Determination count is unknown at 0:27:46 (“I don't know how many I have”), triggering a book lookup (0:27:50–0:28:16: one at adventure start, max three). At 1:54:16 the table notes “a decent stack of momentum” and the GM coaches spending freely because hoarded Momentum does nothing (1:54:29–1:54:47). At 2:18:18 the GM admits “I forgot to put the two additional momentum from Cassandra's” roll. Threat buys dice escalatingly in the duel (2:18:51, then two more at 2:19:04).
 
@@ -158,6 +166,8 @@ Revised ordering, by observed friction: **pool accounting first**, then the exte
 
 ## 14. Difficulty is negotiated, not declared
 
+**Status (2026-12-24): closed.** Difficulty is base plus ordered provenance contributions; Threat raise is priced and ledgered before bonus dice, floor 0 and no upper clamp.
+
 **Evidence.** Difficulty is argued into existence: Threat raises it (0:26:40, 0:36:14–0:36:25, 1:52:37), a talent lowers it to 0 (2:02:05–2:02:12), a player asks “what is the difficulty?” (2:12:57) and the GM reasons aloud from the operative's elite status to Difficulty 2 (2:13:16–2:13:29). Drive choice is likewise negotiated (Duty vs Power, 0:35:41–0:36:11) and statement applicability ruled conversationally (0:36:32–0:37:01; neutral ruling at 1:56:31–1:56:43).
 
 **Current state.** Difficulty is a number input; its provenance (base, Threat raise, talent reduction) is not recorded, and statement ruling has no toggle (gap 2).
@@ -199,6 +209,8 @@ Mechanics sparser than ep2: first roll 0:30:42, roughly eight test events, no co
 
 ## 17. Pool ledger and session lifecycle
 
+**Status (2026-12-24): closed.** Ledger plus End Scene Momentum decay and New Adventure Threat/Determination reset, distinct from New Session.
+
 **Evidence.** Momentum retro-reconstructed aloud from three earlier rolls, 3+1+1, to a total of 5 (0:49:28); whether it expires at session end asked on the spot (0:49:51). Determination refill negotiated the same way: two carried in, one per session, spends confused (1:10:38–1:11:12).
 
 **Current state.** Pools are bare numbers (gap 9); no ledger, no session-boundary expiry/carryover rule in state, no refill.
@@ -208,6 +220,8 @@ Mechanics sparser than ep2: first roll 0:30:42, roughly eight test events, no co
 **Priority: High** (gap 9 upgraded).
 
 ## 18. Statement adjudication and its price
+
+**Status (2026-12-24): closed.** See gap 2; Determination price is on the descriptor and statement ruling is in the pending test.
 
 **Evidence.** Drive choice argued in character terms before nearly every roll (Duty as *not* going beyond the job, 0:32:28; Truth torn against Duty, 1:29:10). Statement activation priced as "burn one of those momentum" (1:09:22), then reroll cost — Momentum or Determination — negotiated (1:10:26).
 
@@ -317,6 +331,8 @@ Mechanics cluster early (0:13–0:47), one Communicate set-piece (1:30–1:37), 
 
 ## 28. Pool ledger, again — starting Threat and verbal audits
 
+**Status (2026-12-24): closed.** See gaps 9/17; verbal audit is a ledger projection.
+
 **Evidence.** GM announces starting Threat 8 (0:13:48), spends it down across the episode to "this last threat" (1:53:36); players audit Momentum aloud before spending ("do we have two?", 1:37:13). Statement activation again mistakenly priced in Momentum instead of Determination (0:24:58–0:25:12); determination-vs-focus confusion recurs (0:40:12).
 
 **Current state.** Pools are bare numbers; spends are manual adjusts with no reason (gap 9).
@@ -327,6 +343,8 @@ Mechanics cluster early (0:13–0:47), one Communicate set-piece (1:30–1:37), 
 
 ## 29. Momentum awarded for roleplay
 
+**Status (2026-12-24): largely closed.** Award-with-reason is ledgered; scene-card one-tap placement remains presentation.
+
 **Evidence.** GM awards 1 Momentum for a sibling connection moment (0:19:52) and again for Pyrrha choosing to stay in the room (1:18:39) — no roll involved either time.
 
 **Current state.** Manual pool adjust, indistinguishable from corrections.
@@ -336,6 +354,8 @@ Mechanics cluster early (0:13–0:47), one Communicate set-piece (1:30–1:37), 
 **Priority: Medium.** Cheap; makes the economy's social half visible.
 
 ## 30. Difficulty provenance, reconfirmed
+
+**Status (2026-12-24): closed.** See gap 14.
 
 **Evidence.** Diff 3 raised to 4 by Threat, lowered back by composure focus (0:13:57–0:15:00); Diff 1 raised to 3 by three Threat (0:23:35–0:23:44) with stakes stated aloud (success = plan works, failure = plan proceeds badly); targeted Diff raise for one character (0:38:51).
 
@@ -482,6 +502,8 @@ Eight roll events, every one Communicate or Understand; Determination spent twic
 
 ## 42. Automatic-success talents have no representation
 
+**Status (2026-12-24): mechanism closed, content open.** Priced automatic-success entries exist (Voice, Determination +2, generic talent/asset kinds); Other Memory and most talent content/effects remain dataset work (gap 49).
+
 **Evidence.** Other Memory: "whenever you attempt a test to recall past events… you score three automatic successes" (0:31:46). Understand 6 + Faith 5, dice 20 + 9, Determination rerolls the 20, total 4 successes against Difficulty 3, +1 Momentum. Applicability negotiated narratively before rolling.
 
 **Current state.** Resolution has auto-ones (Determination) but no automatic successes; the same dice fail Difficulty 3 in the scenario. Talents are creation entries with no mechanical triggers (gap 25).
@@ -501,6 +523,8 @@ Eight roll events, every one Communicate or Understand; Determination spent twic
 **Priority: High** (gaps 22/26/27 reconfirmed at the campaign's climax; this is the observed set-piece form).
 
 ## 44. Pool spends as narrative purchases
+
+**Status (2026-12-24): largely closed.** Narrative purchases are dataset surplus descriptors ledgered by reason; complication activation state remains gaps 5/11/24.
 
 **Evidence.** GM spends 1 Threat "to create a very big problem" — Sardaukar broadcast (1:41:20). Player spends Momentum to make the transmission a video message (1:44:00). Complications bought with Threat at 0:53:20 and 1:47:30, promptly this time.
 
@@ -556,6 +580,8 @@ Second series, second session zero: Glass Cannon, two GMs splitting the series, 
 
 ## 49. Talent effects are the creation payload, and none are representable
 
+**Status (2026-12-24): partial.** Automatic-success and difficulty-contribution shapes landed; talent catalog, rerolls, once-per-scene limits, and most named effects remain open.
+
 **Evidence.** Talents are chosen by their effects, read aloud (1:33–1:45): Voice (add 1–3 Threat, that many automatic Communicate successes), Always Watching (−2 Difficulty to detect danger, possibly to 0, where successes still build Momentum), Mind Palace (Difficulty 0 Understand recall, Momentum buys facts), Binding Promise (spend Momentum; NPC must spend Threat to break it), Mask of Power (once/scene create blackmail asset; exposure complication if defeated), Master at Arms (spend Momentum to raise asset Quality at conflict start), Hidden Motives (opponent fails Understand/Communicate against you → create mistaken-belief trait), Advisor (ally rerolls a die), To Fight Someone Is to Know Them (+2 Momentum on conflict win, spendable on information/trait), Prana-Bindu (reroll Discipline/Move body tests).
 
 **Current state.** Dataset has 12 talents, most narrated ones absent (scenarios assert rejection); no talent has an effect in resolution — automatic successes (gap 42), difficulty reduction (only as generic modifiers), rerolls, trait/asset creation, and once-per-scene limits are all unmodelled.
@@ -604,6 +630,8 @@ Skill tests, pools in play, conflict, extended tests, advancement, enemy houses,
 
 ## 53. Pool prices are negotiated aloud, every time
 
+**Status (2026-12-24): largely closed.** Bonus-die price menu, Threat payment, narrative purchase, scene decay, and audit are ledgered; prices are shown on controls.
+
 **Evidence.** Spend 3 Momentum = 2 dice (0:33:28); give GM 2 Threat instead of spending last Momentum (0:38:35); GM spends 4 Threat to fill sky with ornithopters (0:46:19); new scene decay 2→1 Momentum vs 8 Threat (1:26:29); verbal pool audit before nearly every roll.
 
 **Current state.** Escalating bonus-die price exists; threat-for-dice, narrative purchases, scene decay are manual `:pool/adjust` with no record.
@@ -613,6 +641,8 @@ Skill tests, pools in play, conflict, extended tests, advancement, enemy houses,
 **Priority: High** (third table, same friction).
 
 ## 54. Determination adds two automatic successes
+
+**Status (2026-12-24): closed.** Determination +2 automatic successes is a priced pending-test entry gated on statement applies.
 
 **Evidence.** Diff 3 cargo-bag roll, 1 success rolled, Determination spent for +2 automatic successes (0:49:41).
 
@@ -661,6 +691,8 @@ Conflict/zones/initiative/defeat/extended/advancement. Escape set-piece ran enti
 **Priority: Medium-High.**
 
 ## 58. Determination refresh mid-session
+
+**Status (2026-12-24): closed by ruling.** Determination resets to 1 at New Adventure, not scene/session; talent-bonus seam remains unpopulated.
 
 **Evidence.** Everybody refreshes Determination (1:13:14), spent again in second fight (1:42:21).
 
@@ -719,6 +751,8 @@ Role To Cast, edited actual play (~55–69 min/episode): intrigue and supporting
 **Priority: Medium-High.**
 
 ## 63. Complication buy-off / ignore price menu
+
+**Status (2026-12-24): still open.** Buy-off can be ledgered as a spend, but complication pending/bought-off/banked/manifested lifecycle state does not exist.
 
 **Evidence.** Natural-20 complication bought off with 2 Threat instead of manifesting (E02 0:55:21) — inverse of Apostates gap 24, where the GM pays Threat to manifest. E04 prices ignoring a complication as a menu: 2 Momentum, or 1 Momentum + 1 Threat, or 2 Threat, with retroactive spend asked (0:55:41). Complications also stack and move patrols in E05.
 

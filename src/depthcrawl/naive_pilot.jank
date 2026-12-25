@@ -16,7 +16,9 @@
    Semantic adaptation is a judgement step documented in
    docs/naive-agent-acceptance.md, never done silently here.
    When a mutation makes a naive scenario pass, core_test's
-   all-red check fails on purpose: promote or reclassify it."
+   all-red check fails on purpose: promote or reclassify it.
+   Promotion 2026-12-24: m4 removed and rewritten as
+   ap/its-ep2-major-defeat-track-eight; six remain red."
   (:require [kit.scenarios :as kit-scenarios]
             [depthcrawl.scenarios :as scenarios]
             [depthcrawl.conflict :as conflict]))
@@ -123,26 +125,6 @@
                       (get-in state [:pending-test :outcome-branches]))
                    (false? (get-in state [:characters :guard :defeated?]))))}
 
-   {:name "inherit-ep2/m4-corrin-struck-extended-defeat-track"
-    :context :inherit-ep2/hallway-ambush
-    ;; Unstated: pools, initiative, and Corrin's starting Determination.
-    :init {:characters {:corrin {:major? true
-                                 :battle 8
-                                 :defeat-track {:progress 0 :required 8}
-                                 :struck? false
-                                 :defeated? false}
-                        :guard {:weapon {:name :knife :quality 0}}}}
-    :cmds [{:type :ui/select-character :character :guard}
-           {:type :ui/select-target :character :corrin}
-           {:type :ui/click :control :attack :weapon :knife}
-           {:type :ui/type-roll :successes 2}
-           {:type :ui/click :control :apply-weapon-quality :quality 0}
-           {:type :ui/click :control :resolve-attack}]
-    :expect (fn [state]
-              (and (true? (get-in state [:characters :corrin :struck?]))
-                   (false? (get-in state [:characters :corrin :defeated?]))
-                   (= {:progress 2 :required 8}
-                      (get-in state [:characters :corrin :defeat-track]))))}
 
    {:name "inherit-ep2/m5-faris-stairwell-free-keep-group-action"
     :context :inherit-ep2/stairwell
@@ -215,7 +197,7 @@
 
 (def expected-red
   "Scenario names expected to fail until a judged mutation
-   lands. All seven, at pilot time."
+   lands. Six remain after the 2026-12-24 promotion."
   (mapv :name catalog))
 
 (defn raw-results

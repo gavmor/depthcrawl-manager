@@ -2338,7 +2338,7 @@
                     [(check "naive pilot expected-red (raw+adapted)"
                             true
                             (naive-pilot/all-red? dataset))
-                     (check "naive ledger expected-red (42, raw+adapted)"
+                     (check "naive ledger expected-red (33, raw+adapted)"
                             true
                             (naive-ledger/all-red? dataset))])]
       (println (if (every? true? all) "ALL PASS" "FAILURES"))

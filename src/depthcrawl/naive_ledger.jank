@@ -24,7 +24,12 @@
    cmds, and fn expects stay verbatim. API-shape deviation
    is itself classified E in docs/naive-agent-acceptance.md.
    When a judged mutation makes a scenario pass, core_test's
-   all-red check fails on purpose: promote or reclassify."
+   all-red check fails on purpose: promote or reclassify.
+   Promotion 2026-12-24: seven entries removed and rewritten
+   as ap/* scenarios (Shifting E15 M3, Kanly ep2 M4/M6,
+   Garblag b1-s4 M4/M5, Shifting E18 M2/M5); Inherit ep4
+   M4/M6 removed as rejected D-class fiat/preview. Thirty-
+   three live entries remain, all asserted red."
   (:require [kit.scenarios :as kit-scenarios]
             [depthcrawl.scenarios :as scenarios]
             [depthcrawl.conflict :as conflict]
@@ -160,22 +165,7 @@
             {:type :initiative/keep :character :pilot :pay-with :threat :amount 2}]
      :expect (fn [s] (and (= 0 (:momentum s)) (= 6 (:threat s)) (= [0 2 0] (mapv :momentum-cost (:keep-history s)))
                           (= 2 (:threat-paid (last (:keep-history s)))) (= 1 (get-in s [:last-own-action :difficulty-modifier]))))}
-    {:name "M3 thopter two zones, crits, free keep once, paid extra zone" :context :shifting-e15/conflict
-     :init {:momentum 2 :threat 4 :initiative :party
-            :zones {0 {:id 0 :at [0 0] :traits #{}} 1 {:id 1 :at [1 0] :traits #{}} 2 {:id 2 :at [2 0] :traits #{}} 3 {:id 3 :at [3 0] :traits #{}}}
-            :assets {:thopter {:id :thopter :owner :party :zone 0}}
-            :characters {:pilot {:id :pilot :zone 0 :attached-to :thopter} :assistant {:id :assistant :zone 0}}
-            :turn {:kept? false :next-difficulty-modifier 0} :peak-momentum 2}
-     :cmds [{:type :asset/move :asset :thopter :from-zone 0 :to-zone 2 :zones-moved 2}
-            {:type :action/assist :character :assistant :successes 2}
-            {:type :action/resolve :character :pilot :dice [3 2] :crits 2 :assist-successes 2 :total-successes 6}
-            {:type :initiative/keep :character :pilot}
-            {:cmd {:type :initiative/keep :character :pilot} :expect-invalid? true :expect-code :initiative-already-kept}
-            {:type :asset/move-extra-zone :asset :thopter :from-zone 2 :to-zone 3 :spend-momentum 2}]
-     :expect (fn [s] (and (= 3 (get-in s [:assets :thopter :zone])) (= 6 (get-in s [:last-roll :total-successes]))
-                          (= 4 (get-in s [:last-roll :momentum-gained])) (= 6 (:peak-momentum s))
-                          (= 0 (get-in s [:turn :keep-momentum-cost])) (= 4 (:momentum s))))}
-    {:name "M4 scout extra die, kept difficulty, searching colossal zones" :context :shifting-e15/conflict
+        {:name "M4 scout extra die, kept difficulty, searching colossal zones" :context :shifting-e15/conflict
      :init {:momentum 5 :threat 4 :initiative :party :peak-momentum 5
             :zones {2 {:id 2 :at [2 0] :traits #{:colossal} :searched? false} 3 {:id 3 :at [3 0] :traits #{:colossal} :searched? false}}
             :characters {:scout {:id :scout :zone 2}} :turn {:kept? true :next-difficulty-modifier 1}}
@@ -276,17 +266,7 @@
             {:type :gui/recovery-roll :die :d20 :effect :regain-determination}]
      :expect (fn [s] (and (contains? (:flags s) :determination-critical-spent)
                           (false? (get-in s [:last-test :countess-stopped?])) (= 1 (get-in s [:pools :determination]))))}
-    {:name :kanly-ep2/m4-caelan-resists-voice
-     :context {:character :caelan :opposition :voice
-               :test {:kind :contested-conflict :difficulty 3 :skill :communicate :drive :justice :focus nil}
-               :threat-left 1 :unstated [:threat-spend :starting-momentum :die-faces]}
-     :init {:pools {:momentum 1 :threat 1} :character {:name :caelan :skill :communicate :drive :justice} :flags #{} :last-test nil}
-     :cmds [{:type :gui/open-contested-conflict :opposition :voice :difficulty 3 :skill :communicate :drive :justice :focus nil}
-            {:type :gui/spend-momentum :amount 1 :purpose :buy-dice} {:type :gui/roll-test-dice :dice 3}
-            {:type :gui/resolve-test :successes 3 :resisted? true}]
-     :expect (fn [s] (and (= 3 (get-in s [:last-test :difficulty])) (= 3 (get-in s [:last-test :successes]))
-                          (true? (get-in s [:last-test :resisted?]))))}
-    {:name :kanly-ep2/m5-pranabindu-slow-poison-baron-alive
+        {:name :kanly-ep2/m5-pranabindu-slow-poison-baron-alive
      :context {:character :caelan :test {:skill :power :drive :discipline :technique :pranabindu-slow-poison}
                :unstated [:difficulty :total-dice :other-faces :determination-basis :recovery]}
      :init {:pools {:determination 1} :character {:name :caelan :skill :power :drive :discipline} :baron {:alive? true} :flags #{} :last-test nil}
@@ -294,16 +274,7 @@
             {:type :gui/spend-determination :amount 1 :effect :automatic-critical :critical-face 17}
             {:type :gui/resolve-test :baron-alive? true}]
      :expect (fn [s] (and (= 17 (get-in s [:last-test :critical-face])) (true? (get-in s [:baron :alive?]))))}
-    {:name :kanly-ep2/m6-architect-team-asset-extended-investigation
-     :context {:team-asset {:kind :team-asset :level :architect}
-               :extended-task {:purpose :investigate :skill :discipline :drive :justice}
-               :unstated [:requirement :interval :total-dice :other-faces :completion]}
-     :init {:team-asset {:kind :team-asset :level :architect}
-            :extended-task {:purpose :investigate :progress 0 :requirement nil :interval nil} :flags #{} :last-test nil}
-     :cmds [{:type :gui/open-extended-task :purpose :investigate :team-asset {:kind :team-asset :level :architect} :skill :discipline :drive :justice}
-            {:type :gui/roll-extended-task-test :recorded-face 15 :successes 1}
-            {:type :gui/apply-extended-task-progress :successes 1}]
-     :expect (fn [s] (and (= 15 (get-in s [:last-test :recorded-face])) (= 1 (get-in s [:extended-task :progress]))))}])
+    ])
 
 (def garblag-b1-s4-catalog
   [{:name "Garblag b1-s4 M1 — mixed conflict breaks down"
@@ -329,27 +300,7 @@
             {:op :threat/give :amount 1 :purpose :extra-die :die 10}]
      :expect (fn [s] (and (= [1 10 20 10] (get-in s [:roll :dice])) (= 4 (get-in s [:roll :successes]))
                           (= 1 (get-in s [:pools :threat])) (contains? (:complications s) :acute-hearing)))}
-    {:name "Garblag b1-s4 M4 — bodkin correction"
-     :context {:roll/skill :battle :roll/specialty :short-blades :roll/drive :justice :roll/tn 14 :roll/focus 7
-               :asset/bodkin {:level 1 :effect :reduce-difficulty :amount 1 :extra-die? false} :asset/squad-present? true}
-     :init {:assets #{:bodkin :squad} :gui {:bodkin-description "Level 1 bodkin reduces difficulty; it does not add a die."} :roll nil :history []}
-     :cmds [{:op :asset/apply :asset :bodkin :level 1 :effect :reduce-difficulty :amount 1}
-            {:op :roll :skill :battle :specialty :short-blades :drive :justice :tn 14 :focus 7 :dice [14 15]}]
-     :expect (fn [s] (and (= 1 (get-in s [:roll :difficulty-reduction])) (= 2 (count (get-in s [:roll :dice])))
-                          (= 1 (get-in s [:roll :successes]))))}
-    {:name "Garblag b1-s4 M5 — ambition is experience; Momentum burned"
-     :context {:roll/skill :communicate :roll/drive :justice :roll/tn 9 :pools/momentum-before 2
-               :extra-die-options [{:pay :momentum :amount 1} {:pay :threat}
-                                   {:pay :determination :set-die 1 :critical-successes 2 :requires :drive-statement-compliance}]}
-     :init {:pools {:momentum 2 :threat 0 :determination 1} :gui {:extra-die-options []} :drive {:ambition nil} :roll nil :history []}
-     :cmds [{:op :gui/present-extra-die-options
-             :options [{:pay :momentum :amount 1} {:pay :threat}
-                       {:pay :determination :set-die 1 :critical-successes 2 :requires :drive-statement-compliance}]}
-            {:op :drive/answer-ambition :ambition :experience} {:op :momentum/burn-for-die}
-            {:op :roll :skill :communicate :drive :justice :tn 9 :dice [19 13 8 2]}]
-     :expect (fn [s] (and (= :experience (get-in s [:drive :ambition])) (= 2 (get-in s [:roll :successes]))
-                          (< (get-in s [:pools :momentum]) 2) (= 1 (get-in s [:pools :determination]))))}
-    {:name "Garblag b1-s4 M6 — Mask of Power"
+            {:name "Garblag b1-s4 M6 — Mask of Power"
      :context {:talent :mask-of-power :talent/uses-per-scene 1 :talent/activation-cost 0 :asset/kind :false-asset
                :asset/difficulty-reduction 1 :asset/removed-after-conflict? true
                :asset/on-creator-defeat {:bluff-exposed? true :complications? true}
@@ -376,15 +327,7 @@
             [:assert/initiative-kept-by :saba] [:gui/choose-action {:kind :retreat}]
             [:assert/logged :retreat] [:assert/logged :throat] [:assert/condition :soldiers :wounded]]
      :expect true}
-    {:name :shifting-e18/m2-thopter-pilot-third-die :context "Shifting E18, M2"
-     :init {:actors [:thopter-pilot :helper] :momentum :unknown :threat :unknown}
-     :cmds [[:gui/select-actor :thopter-pilot] [:gui/spend :momentum 1 {:for :third-die}]
-            [:gui/add-helper {:drive :duty :skill :move}] [:gui/set-test {:dice 3 :difficulty 2}]
-            [:gui/enter-dice [1 5 6]] [:assert/criticals 3] [:assert/successes {:total 7}]
-            [:assert/delta :momentum 5] [:gui/spend :momentum 2 {:for :move-additional-zone}]
-            [:gui/move {:additional-zones 1}]]
-     :expect true}
-    {:name :shifting-e18/m3-fremen-attack-carryall :context "Shifting E18, M3"
+        {:name :shifting-e18/m3-fremen-attack-carryall :context "Shifting E18, M3"
      :init {:actors [:fremen :carryall :bomber :harvester] :momentum :unknown :threat :unknown}
      :cmds [[:gui/select-actor :fremen] [:gui/choose-action {:kind :attack :target :carryall}]
             [:gui/propose :determination] [:assert/status :determination-proposal :unconfirmed]
@@ -405,14 +348,7 @@
             [:gui/resolve-defence {:successes 2 :difficulty 3}] [:gui/enter-dice [11 14]]
             [:assert/successes {:attack 2}] [:assert/outcome :attack :fail]]
      :expect true}
-    {:name :shifting-e18/m5-saba-subtle-help-passes :context "Shifting E18, M5"
-     :init {:actors [:saba :helper] :momentum 3 :threat 0}
-     :cmds [[:gui/select-actor :saba] [:gui/choose-action {:kind :subtle}]
-            [:gui/set-test {:dice 3 :difficulty 2}] [:gui/help {:result :pass}]
-            [:gui/enter-dice [2 4 5]] [:assert/successes {:total 4 :extra 2}]
-            [:assert/pool :momentum 5] [:gui/click :keep-initiative] [:assert/initiative-kept-by :saba]]
-     :expect true}
-    {:name :shifting-e18/m6-saba-attack-slaughter-and-captives :context "Shifting E18, M6"
+        {:name :shifting-e18/m6-saba-attack-slaughter-and-captives :context "Shifting E18, M6"
      :init {:actors [:saba :defender :helper] :assets [:crysknife] :momentum :unknown :threat :unknown}
      :cmds [[:gui/select-actor :saba] [:gui/choose-action {:kind :attack}]
             [:assert/defence {:critical true :difficulty 3}] [:gui/help {:faces [12] :successes 1}]
@@ -459,13 +395,7 @@
             {:do :gui/move :actor :corrin :direction :east} {:do :gui/move :target :worm :by :corrin :direction :north}]
      :expect [:and [:= [:test :corrin :successes] 5] [:= [:ledger-delta :momentum :banked] 3]
               [:= [:momentum] 3] [:= [:threat] 3] [:= [:last-move :worm :direction] :north]]}
-    {:name :inherit-ep4/m4-sandworm-hooks-proposal-passes
-     :context "Inherit ep4 M4: GUI asset-proposal card; play passes"
-     :init {:assets [] :proposals [] :ledger []}
-     :cmds [{:do :gui/propose-asset :asset {:kind :sandworm-hooks}} {:do :gui/pass-proposal :asset {:kind :sandworm-hooks}}]
-     :expect [:and [:= [:proposal :sandworm-hooks :status] :passed]
-              [:not [:includes? [:assets :kinds] :sandworm-hooks]] [:= [:ledger-delta :momentum] 0]]}
-    {:name :inherit-ep4/m5-faris-discipline-test
+        {:name :inherit-ep4/m5-faris-discipline-test
      :context "Inherit ep4 M5: GUI test panel; Faris's fractured leg trait is removed"
      :init {:actors {:faris {:traits #{:fractured-leg}}} :held-complications [] :ledger []}
      :cmds [{:do :gui/declare-test :actor :faris :skill :discipline :focus :body-control :drive :faith :values [5 5] :tn 10 :crit-max 5 :difficulty 3}
@@ -476,11 +406,7 @@
             {:do :gui/remove-trait :actor :faris :trait :fractured-leg} {:do :gui/hold-complication :actor :faris}]
      :expect [:and [:= [:test :faris :difficulty] 2] [:= [:test :faris :successes] 3]
               [:= [:test :faris :complication?] true] [:= [:held-complications :count] 1]]}
-    {:name :inherit-ep4/m6-hypothetical-corrin-defeat
-     :context "Inherit ep4 M6: GUI hypothetical preview only; no resolution"
-     :init {:actors {:corrin {}} :ledger []}
-     :cmds [{:do :gui/preview-hypothetical :actor :corrin :event :defeat :challengers {:count-range [1 3]} :eventual-outcome :challengers-fall}]
-     :expect [:and [:= [:preview :actor] :corrin] [:= [:preview :applied?] false] [:= [:resolution] :none]]}])
+    ])
 
 (def inherit-ep5-catalog
   [{:name :inherit-ep5-m1-asset-move-difficulty
@@ -606,6 +532,6 @@
    (mapv runnable catalog)))
 
 (defn all-red? [dataset]
-  (and (= 42 (count catalog))
+  (and (= 33 (count catalog))
        (every? (fn [[_ ok]] (not ok)) (raw-results dataset))
        (every? (fn [[_ ok]] (not ok)) (context-adapted-results dataset))))
