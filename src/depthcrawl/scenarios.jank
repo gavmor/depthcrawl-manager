@@ -2967,6 +2967,259 @@
                      (= :pc (get-in p [:conflict :last-kept-side]))
                      (projections/invariants-hold? p))))}
 
+   ;; ---- Naive near-miss nudges (2026-12-24) ----
+   ;; Vocabulary-only translations of the representable core
+   ;; of five live naive entries. The naive entries stay in
+   ;; the expected-red ledgers: each scenario below names and
+   ;; gap-asserts what remains unrepresented, and stated
+   ;; divergences are preserved in the expectation rather
+   ;; than translated away. See docs/naive-agent-acceptance.md.
+   {:name "ap/its-ep4-corrin-stealth-bold-worm-shift-nudged"
+    :context :campaign
+    :provenance {:source :naive-inherit-ep4-m3 :dice :stated
+                 :prices :stated :pools :stated
+                 :approach :inferred-from-shift}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (-> (character/new-party)
+                  (assoc :characters
+                         {:corrin (ap-char :corrin {:move 6} :power
+                                           {:focuses [{:skill :move
+                                                       :label "Stealth"}]})}
+                         :order [:corrin] :active-id :corrin
+                         :pools {:momentum 1 :threat 3}))
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish {:west #{:east} :east #{:west}
+                                  :center #{:north}
+                                  :north #{:center}})
+               :asset-zones {:corrin-asset :west :worm :center}
+               :assets {:corrin-asset {:owner :corrin :quality 0
+                                       :label "Corrin"}
+                        :worm {:owner :enemy :quality 0
+                               :label "Sandworm"}}
+               :combatants {:corrin {:side :pc :tier :pc
+                                     :skill 6 :zone :west}
+                            :guard {:side :enemy :tier :notable
+                                    :skill 6 :zone :north}}})))
+    :cmds [{:type :conflict/declare-move
+            :spec {:asset-id :corrin-asset :path [:east]
+                   :approach :boldly
+                   :test-spec {:char-id :corrin :skill :move
+                               :drive :power :focus? true
+                               :focus-label "Stealth"}}}
+           {:type :test/buy-die :payment :momentum}
+           {:type :test/resolve :dice [8 6 4]}
+           {:type :conflict/shift-asset
+            :spec {:asset-id :worm :to-zone :north
+                   :kind :opposing}}]
+    ;; Residual: Corrin the combatant does not move, only her
+    ;; proxy asset does (carrier gap). Gap-asserted below.
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= 5 (:successes (:last-skill-test p)))
+                     (= 2 (:difficulty (:last-skill-test p)))
+                     (= 3 (get-in p [:pools :momentum]))
+                     (= 3 (get-in p [:pools :threat]))
+                     (= :east (get-in p [:conflict :asset-zones
+                                         :corrin-asset]))
+                     (= :north (get-in p [:conflict :asset-zones
+                                          :worm]))
+                     (= :west (get-in p [:conflict :combatants
+                                         :corrin :zone]))
+                     (false? (get-in p [:conflict
+                                        :pending-opposing-shift?]))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/its-ep2-faris-stairwell-free-keep-nudged"
+    :context :campaign
+    :provenance {:source :naive-pilot-m5 :dice :stated
+                 :difficulty :stated :target :stated}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (-> (character/new-party)
+                  (assoc :characters
+                         {:faris (ap-char :faris {:move 4} :faith {})
+                          :aurelius (ap-char :aurelius {} :duty {})}
+                         :order [:faris :aurelius]
+                         :active-id :faris
+                         :pools {:momentum 0 :threat 0}))
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish {:hallway #{:stairwell}
+                                  :stairwell #{:hallway}})
+               :asset-zones {:faris-asset :hallway}
+               :assets {:faris-asset {:owner :faris :quality 0
+                                      :label "Faris"}}
+               :combatants {:faris {:side :pc :tier :pc
+                                    :skill 4 :zone :hallway}
+                            :aurelius {:side :pc :tier :pc
+                                       :skill 5 :zone :hallway}
+                            :guard {:side :enemy :tier :notable
+                                    :skill 6
+                                    :zone :stairwell}}})))
+    :cmds [{:type :conflict/declare-move
+            :spec {:asset-id :faris-asset :path [:stairwell]
+                   :approach :subtly
+                   :test-spec {:char-id :faris :skill :move
+                               :drive :duty :focus? false}}}
+           {:type :test/resolve :dice [9 4]}
+           {:type :conflict/keep-initiative
+            :spec {:side :pc :mode :pass-to-ally
+                   :ally-id :aurelius}}]
+    ;; Residual: the three-person group action is not
+    ;; represented; ally dice would misrepresent it as
+    ;; assistance to one lead test. Faris's combatant zone
+    ;; also stays behind her asset (carrier gap).
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= 2 (:successes (:last-skill-test p)))
+                     (= 2 (:difficulty (:last-skill-test p)))
+                     (= :stairwell
+                        (get-in p [:conflict :asset-zones
+                                   :faris-asset]))
+                     (= :hallway
+                        (get-in p [:conflict :combatants
+                                   :faris :zone]))
+                     (= :aurelius
+                        (get-in p [:conflict :active-actor]))
+                     (= :pc (get-in p [:conflict :last-kept-side]))
+                     (= 0 (get-in p [:conflict
+                                     :next-action-diff-mod]))
+                     (boolean (some #(and (= :keep-initiative
+                                             (:reason %))
+                                          (= 0 (:applied %)))
+                                    (:pool-ledger p)))
+                     (nil? (get-in p [:conflict :group-action]))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/its-ep4-faris-discipline-siech-dweller-nudged"
+    :context :character
+    :provenance {:source :naive-inherit-ep4-m5 :dice :stated
+                 :prices :stated :pools :reconstructed}
+    :init (fn [_]
+            (-> (character/new-party)
+                (assoc :characters
+                       {:faris (ap-char
+                                :faris {:discipline 5} :power
+                                {:traits ["Fractured leg"]
+                                 :focuses [{:skill :discipline
+                                            :label "Body Control"}]})}
+                       :order [:faris] :active-id :faris
+                       :pools {:momentum 1 :threat 0})))
+    :cmds [{:type :test/declare :skill :discipline
+            :drive :faith :base-difficulty 3 :focus? true
+            :focus-label "Body Control"}
+           {:type :test/add-difficulty :delta -1 :kind :trait
+            :label "Siech dweller"}
+           {:type :test/buy-die :payment :momentum}
+           {:type :test/buy-die :payment :threat}
+           {:type :test/resolve :dice [15 6 4 20]}]
+    ;; Residual: fractured-leg trait removal and holding the
+    ;; complication have no state; both gap-asserted.
+    :expect (fn [p]
+              (and (= 3 (:successes (:last-skill-test p)))
+                   (= 2 (:difficulty (:last-skill-test p)))
+                   (:passed? (:last-skill-test p))
+                   (= 1 (:complications (:last-skill-test p)))
+                   (= 1 (get-in p [:pools :momentum]))
+                   (= 2 (get-in p [:pools :threat]))
+                   (boolean (some #(= "Fractured leg" %)
+                                  (get-in p [:characters :faris
+                                             :traits])))
+                   (nil? (:banked-items p))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/its-ep6-corrin-advancement-nudged"
+    :context :character
+    :provenance {:source :naive-inherit-ep6-m3 :prices :stated
+                 :ratings :reconstructed}
+    :init (fn [ds]
+            (seed-complete-pc
+             ds :pc-1
+             {:advancement-points 0
+              :ambition "glory through victorious battle"
+              :skills {:battle 5 :communicate 5 :discipline 6
+                       :move 5 :understand 5}
+              :drives {:duty {:rating 5 :status :active}
+                       :faith {:rating 7 :status :active
+                               :statement "Believe"}
+                       :justice {:rating 6 :status :active
+                                 :statement "Judge"}
+                       :power {:rating 4 :status :active}
+                       :truth {:rating 8 :status :active
+                               :statement "Truth"}}}))
+    :cmds [{:type :char/set-drive-statement :drive :power
+            :statement "I will have what is owed to me"}
+           {:type :char/set-drive-statement :drive :duty
+            :statement "What must be done must be done"}
+           {:type :char/earn-advancement :points 10}
+           {:cmd {:type :advancement/spend :char-id :pc-1
+                  :upgrade :drive :drive :power}
+            :expect-invalid? true
+            :expect-code :advancement/drives-forbidden}
+           {:type :advancement/spend :char-id :pc-1
+            :upgrade :skill :skill :discipline}]
+    ;; Residual: ambition outcome and granted/spent AP history
+    ;; have no state; balance arithmetic only. Gap-asserted.
+    :expect (fn [p]
+              (let [ch (pc p)]
+                (and (= "I will have what is owed to me"
+                        (get-in ch [:drives :power :statement]))
+                     (= "What must be done must be done"
+                        (get-in ch [:drives :duty :statement]))
+                     (= 7 (get-in ch [:skills :discipline]))
+                     (= 0 (:advancement-points ch))
+                     (= "glory through victorious battle"
+                        (:ambition ch))
+                     (nil? (:ambition-outcome ch))
+                     (nil? (:statement-history ch))
+                     (nil? (:advancement-history ch))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/garblag-b1s4-seeded-info-capped-banking-nudged"
+    :context :character
+    :provenance {:source :naive-garblag-b1s4-m2 :dice :stated
+                 :prices :stated :pools :stated
+                 :difficulty :reconstructed
+                 :divergence :capped-banking-preserved}
+    :init (fn [_]
+            (-> (character/new-party)
+                (assoc :characters
+                       {:agent (ap-char
+                                :agent {:move 7} :truth
+                                {:focuses [{:skill :move
+                                            :label "Stealth"}]})}
+                       :order [:agent] :active-id :agent
+                       :pools {:momentum 5 :threat 0})))
+    :cmds [{:type :test/declare :skill :move :drive :truth
+            :base-difficulty 1 :focus? true}
+           {:type :test/rule-statement :ruling :applies}
+           {:type :test/resolve :dice [10 3]}
+           {:type :test/spend-surplus :on :create-asset
+            :amount 2
+            :label "Seeding info: courier looks like him"}]
+    ;; Stated divergence preserved: excess is 2, but the cap
+    ;; banks only 1 (1 overflow ledgered), so after the
+    ;; 2-Momentum asset spend the pool is 4, not the naive
+    ;; arithmetic's 5. Asset is a character label only: no
+    ;; id, quality, or scene placement.
+    :expect (fn [p]
+              (and (= 3 (:successes (:last-skill-test p)))
+                   (= 2 (:excess-successes (:last-skill-test p)))
+                   (= 1 (:momentum-generated (:last-skill-test p)))
+                   (= 4 (get-in p [:pools :momentum]))
+                   (boolean (some #(and (= :surplus-overflow
+                                           (:reason %))
+                                        (= 1 (:delta %))
+                                        (= 0 (:applied %)))
+                                  (:pool-ledger p)))
+                   (boolean (some #(= "Seeding info: courier looks like him"
+                                      (:label %))
+                                  (get-in p [:characters :agent
+                                             :assets])))
+                   (projections/invariants-hold? p)))}
+
 ])
 
 (def contexts
