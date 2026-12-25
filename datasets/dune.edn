@@ -1458,5 +1458,77 @@
        :summary "Placeholder talent; the table adjudicates." :effects []}
     ]
   }
+  ;; House creation placeholders (RFC house-creation): structural
+  ;; types/domains/bands with concise functional summaries, no
+  ;; verbatim rulebook prose. Minor 1+1 and Major 1+2 domains are
+  ;; stated in actual play; Nascent 1+0 and Great 1+3 extend the
+  ;; pattern and are labelled placeholders. Enemy-attitude bands
+  ;; are the equal-width reading consistent with roll 6 = Rival,
+  ;; labelled inferred. Starting Threat by house type is a policy
+  ;; question the corpus raises without values; not answered here.
+  :house {
+    :types [
+      {:id :nascent :label "Nascent" :placeholder? true
+       :primary-count 1 :secondary-count 0
+       :summary "Newly formed house; one primary domain (placeholder count)."}
+      {:id :minor :label "Minor" :primary-count 1 :secondary-count 1
+       :summary "One primary and one secondary domain; the secondary is contested."}
+      {:id :major :label "Major" :primary-count 1 :secondary-count 2
+       :summary "One primary and two secondary domains."}
+      {:id :great :label "Great" :placeholder? true
+       :primary-count 1 :secondary-count 3
+       :summary "Great house; three secondary domains (placeholder count)."}
+    ]
+    :domain-fields [
+      {:id :artistic :label "Artistic"
+       :specialties ["Set design" "Performance" "Sculpture"]}
+      {:id :machinery :label "Machinery"
+       :specialties ["Shipbuilding" "Set design" "Manufacturing"]}
+      {:id :espionage :label "Espionage"
+       :specialties ["Information and secrets" "Infiltration"]}
+      {:id :military :label "Military"
+       :specialties ["House troops" "Naval power" "Fortification"]}
+      {:id :economic :label "Economic"
+       :specialties ["Trade" "Banking" "Resource extraction"]}
+      {:id :political :label "Political"
+       :specialties ["Landsraad influence" "Marriage alliances"]}
+      {:id :scientific :label "Scientific"
+       :specialties ["Research" "Medicine" "Engineering"]}
+      {:id :religious :label "Religious"
+       :specialties ["Missionaria work" "Pilgrimage" "Relics"]}
+      {:id :agricultural :label "Agricultural"
+       :specialties ["Food production" "Water management"]}
+      {:id :industrial :label "Industrial"
+       :specialties ["Shipbuilding" "Heavy industry" "Refining"]}
+    ]
+    :enemy-attitudes [
+      {:id :dislike :label "Dislike" :band [1 5] :inferred? true}
+      {:id :rival :label "Rival" :band [6 10] :inferred? true}
+      {:id :loathe :label "Loathe" :band [11 15] :inferred? true}
+      {:id :kanly :label "Kanly" :band [16 20] :inferred? true}
+    ]
+    :homeworld-generation {
+      :moons [{:band [1 1] :label "No moons"}
+              {:band [2 2] :label "One moon"}
+              {:band [3 3] :label "Two moons"}
+              {:band [4 4] :label "Three or more moons"}]
+      :habitable-planets [{:band [1 2] :label "One habitable planet"}
+                          {:band [3 4] :label "Two habitable planets"}
+                          {:band [5 6] :label "Three habitable planets"}]
+      :day-length [{:band [1 3] :label "Short day"}
+                   {:band [4 7] :label "Earth-like day"}
+                   {:band [8 10] :label "Long day"}]
+      :year-length [{:band [1 25] :label "Short year"}
+                    {:band [26 75] :label "Earth-like year"}
+                    {:band [76 100] :label "Long year"}]
+      :continents [{:band [1 2] :label "One continent"}
+                   {:band [3 4] :label "A few continents"}
+                   {:band [5 6] :label "Many continents"}]
+      :landmass [{:band [1 5] :label "Mostly ocean"}
+                 {:band [6 10] :label "Ocean-leaning"}
+                 {:band [11 15] :label "Balanced land and sea"}
+                 {:band [16 20] :label "Mostly land"}]
+    }
+  }
   :rules {:die-sides 20 :dice-per-roll 2 :max-depth 6}
 }

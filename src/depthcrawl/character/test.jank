@@ -48,6 +48,7 @@
 
 (defn collect-ledger-seqs [t]
   (vec (concat (keep :ledger-seq (get-in t [:difficulty :contributions]))
+               (keep :ledger-seq (:house-traits t))
                (keep :ledger-seq (:automatic-successes t))
                (get-in t [:dice :bonus-ledger-seqs])
                (keep :ledger-seq (:quality-raises t))
@@ -305,15 +306,80 @@
                               (talent-effects dataset (:id talent)))))
                (get-in dataset [:character :talents]))))
 
+;; ---------- house traits: two evidenced application forms ----------
+;; Apostates: 1 Momentum for an extra d20 for the scene.
+;; Inherit: usable to lower Difficulty (amount unstated; -1 is
+;; the trait stack's ordinary shift and the label states it).
+;; Both forms are labelled rows for both traits; the divergence
+;; stays visible as a choice, neither is translated away.
+(defn house-trait-applied? [t trait-kind]
+  (boolean (some #(= trait-kind (:trait-kind %))
+                 (:house-traits t))))
+
+(defn house-descriptors
+  "Declared-phase rows for the party's house traits, relevant
+   only when a trait is named. Labels generated from the trait
+   name so the ledger movement names the trait that justified it."
+  [party]
+  (let [house (:house party)]
+    (vec
+     (mapcat
+      (fn [trait-kind]
+        (let [label (get-in house [:traits trait-kind])]
+          (if (creation/blank? label)
+            []
+            [{:id (keyword (str "house-" (name trait-kind) "-die"))
+              :phase :declared
+              :verb (str "Apply " label " +1 die")
+              :teach-key :teach/house-trait-die
+              :teach-copy "House trait: 1 Momentum for an extra d20."
+              :relevant? (fn [_ _ _] true)
+              :price-fn (fn [_ _] {:pool :momentum :direction :spend
+                                   :amount 1})
+              :guard-fn (fn [_ party t]
+                          (cond
+                            (house-trait-applied? t trait-kind)
+                            {:code :house-trait/already-applied
+                             :msg "That house trait is already applied to this test."}
+                            (>= (get-in t [:dice :bonus-bought] 0) 3)
+                            {:code :bonus-cap
+                             :msg "Max 3 bonus dice already bought."}
+                            (< (get-in party [:pools :momentum] 0) 1)
+                            {:code :momentum/insufficient
+                             :msg "Need 1 Momentum."}
+                            :else nil))
+              :to-cmd (fn [_ _] {:type :test/apply-house-trait
+                                 :trait-kind trait-kind
+                                 :form :die})}
+             {:id (keyword (str "house-" (name trait-kind)
+                                "-difficulty"))
+              :phase :declared
+              :verb (str "Apply " label " (Difficulty -1)")
+              :teach-key :teach/house-trait-difficulty
+              :teach-copy "House trait: lower Difficulty by 1."
+              :relevant? (fn [_ _ _] true)
+              :price-fn (fn [_ _] nil)
+              :guard-fn (fn [_ _ t]
+                          (when (house-trait-applied? t trait-kind)
+                            {:code :house-trait/already-applied
+                             :msg "That house trait is already applied to this test."}))
+              :to-cmd (fn [_ _] {:type :test/apply-house-trait
+                                 :trait-kind trait-kind
+                                 :form :difficulty})}])) )
+      [:domain :reputation]))))
+
 (defn descriptor-registry
   "The one registry: declared price menu + core/dataset
    surplus menu + talent effects, each row phase-tagged.
    declared-price-menu and core-spend-menu are its :declared
    and :resolved slices; conflict, banked-item, and
    advancement slices live with their contexts and share
-   this shape."
-  [dataset]
+   this shape. With party, house-trait rows join the
+   declared phase."
+  ([dataset] (descriptor-registry dataset nil))
+  ([dataset party]
   (vec (concat declared-price-menu
+               (when party (house-descriptors party))
                (map (fn [d]
                       (assoc d
                              :price-fn
@@ -352,7 +418,7 @@
                                 :on (:id d) :amount (:amount d)
                                 :label (:label d)})))
                     (:spend-menu dataset))
-               (talent-descriptors dataset))))
+               (talent-descriptors dataset)))))
 
 (defn descriptors-for-phase [dataset phase]
   (filterv #(= phase (:phase %)) (descriptor-registry dataset)))
@@ -1135,6 +1201,68 @@
                          p)]
                  [:valid (put p :declared t2)])))))))))
 
+(defn handle-apply-house-trait [_dataset party t cmd]
+  (let [trait-kind (:trait-kind cmd)
+        form (:form cmd)
+        label (get-in party [:house :traits trait-kind])
+        desc (first (filter #(= (keyword (str "house-"
+                                              (name (or trait-kind
+                                                        :domain))
+                                              "-"
+                                              (name (or form :die))))
+                                (:id %))
+                            (house-descriptors party)))]
+    (cond
+      (not (contains? #{:domain :reputation} trait-kind))
+      (invalid :house-trait/unknown
+               "House traits are :domain and :reputation.")
+      (creation/blank? label)
+      (invalid :house-trait/unnamed
+               "That house trait is not named yet.")
+      (not (contains? #{:die :difficulty} form))
+      (invalid :house-trait/unknown-form
+               "House trait form is :die or :difficulty.")
+      :else
+      (let [block (descriptors/guard desc _dataset party t)]
+        (if block
+          [:invalid block]
+          (let [movement (when (= :die form)
+                           {:pool :momentum :delta -1
+                            :reason :house-trait
+                            :label (str "House trait: " label
+                                        " (+1 die)")
+                            :source {:kind :house-trait
+                                     :trait-kind trait-kind
+                                     :form form
+                                     :test-id (:id t)}
+                            :actor-id (:actor-id t)})]
+            (apply-priced-op
+             party movement
+             (fn [p seq-n]
+               (let [entry (cond-> {:trait-kind trait-kind
+                                    :label label :form form}
+                             seq-n (assoc :ledger-seq seq-n))
+                     t2 (cond-> (update t :house-traits
+                                        (fn [hs]
+                                          (conj (vec hs) entry)))
+                          (= :die form)
+                          (update-in [:dice :bonus-bought] inc)
+                          (= :difficulty form)
+                          (update-in
+                           [:difficulty :contributions]
+                           (fn [cs]
+                             (conj (vec cs)
+                                   {:id (keyword
+                                         (str "dc-house-"
+                                              (name trait-kind)))
+                                    :delta -1 :kind :house-trait
+                                    :label (str label " (-1)")
+                                    :source {:kind :house-trait
+                                             :trait-kind trait-kind
+                                             :char-id
+                                             (:actor-id t)}}))))]
+                 [:valid (put p :declared t2)])))))))))
+
 (defn handle-reroll [dataset party t cmd]
   (let [talent-id (:talent-id cmd)
         talent (rules/talent-def dataset talent-id)
@@ -1479,6 +1607,7 @@
    :test/add-participant (wrap #{:declared} (simple handle-add-participant))
    :test/remove-participant (wrap #{:declared} (simple handle-remove-participant))
    :test/apply-talent (wrap #{:declared} (simple handle-apply-talent))
+   :test/apply-house-trait (wrap #{:declared} (simple handle-apply-house-trait))
    :test/reroll (wrap #{:resolved} (simple handle-reroll))
    :test/failure-consequence (wrap #{:resolved} (simple handle-failure-consequence))
    :test/remove-ally (wrap #{:declared} (simple handle-remove-ally))

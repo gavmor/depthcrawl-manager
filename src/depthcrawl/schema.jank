@@ -143,6 +143,42 @@
                                          (map :id (:archetypes c)))))
                               "archetype ids must be distinct")))
                  errors)
+        ;; House creation placeholders (RFC house-creation), when
+        ;; present: types with domain counts, domain fields,
+        ;; enemy-attitude bands covering 1-20 without gaps.
+        errors (if (:house dataset)
+                 (let [h (:house dataset)
+                       bands (sort-by (fn [b] (first (:band b)))
+                                      (:enemy-attitudes h))
+                       covered (reduce (fn [acc b]
+                                         (let [[lo hi] (:band b)]
+                                           (if (and (integer? lo)
+                                                    (integer? hi)
+                                                    (= lo (inc acc)))
+                                             hi acc)))
+                                       0 bands)]
+                   (-> errors
+                       (check (every? #(and (keyword? (:id %))
+                                            (string? (:label %))
+                                            (integer? (:primary-count %))
+                                            (integer? (:secondary-count %))
+                                            (not (neg? (:secondary-count %))))
+                                      (:types h))
+                              ":house types need :id, :label, domain counts")
+                       (check (= (count (:types h))
+                                 (count (set (map :id (:types h)))))
+                              ":house type ids must be distinct")
+                       (check (every? #(and (keyword? (:id %))
+                                            (string? (:label %)))
+                                      (:domain-fields h))
+                              ":house domain fields need :id and :label")
+                       (check (= (count (:domain-fields h))
+                                 (count (set (map :id
+                                                  (:domain-fields h)))))
+                              ":house domain field ids must be distinct")
+                       (check (= 20 covered)
+                              ":house enemy-attitude bands must cover 1-20 without gaps")))
+                 errors)
         errors (reduce
                 (fn [e [world-id world]]
                   (let [e (check e (string? (:label world))

@@ -6,6 +6,7 @@
    character/advancement.jank."
   (:require [depthcrawl.kernel :as v]
             [depthcrawl.character.rules :as rules]
+            [depthcrawl.character.house :as house]
             [depthcrawl.gen :as gen]))
 
 ;; ---------- shared rules leaf re-exports (ADR-008) ----------
@@ -60,6 +61,8 @@
    :prior-skill-advances 0 :advanced-skills #{}
    :impressed-group-this-session? false
    :declared-traits [] :active-complications 0
+   :house-role "" :family-relationship ""
+   :relationships [] :loyalties [] :loyalty-history []
    :gm-edit-mode? false})
 
 (defn effective-traits
@@ -71,6 +74,15 @@
                       (:bonus-trait (faction-def dataset (:faction-id ch)))
                       (:reputation-trait ch)]
                      (:declared-traits ch)))))
+
+(defn effective-traits-with-house
+  "Trait stack (gap 50): house domain + reputation traits under
+   archetype role, faction, and reputation traits, derived from
+   party state, never copied onto the character. Clearing the
+   house leaves no orphan trait, as clearing a faction does."
+  [dataset party ch]
+  (vec (concat (house/trait-labels (:house party))
+               (effective-traits dataset ch))))
 
 (defn top-drive-key [ch]
   (let [rated (filter (fn [[_ d]] (integer? (:rating d))) (:drives ch))]
@@ -248,6 +260,7 @@
       (assoc :determination (clamp-determination (:determination ch))
              :declared-traits (vec (:declared-traits ch))
              :active-complications (or (:active-complications ch) 0))
+      (house/normalize-character-attachments)
       (rules/normalize-progression)))
 
 (defn gain-determination
@@ -652,6 +665,7 @@
 
 (defn new-party []
   {:characters {} :order [] :active-id nil :next-id 1 :rng 42
+   :house nil
    :pools {:momentum 0 :threat 0} :bonus-dice 0
    :skill-test-setup {:skill nil :drive nil :difficulty 1
                       :auto-ones 0 :modifiers [] :impossible? false
@@ -737,6 +751,7 @@
                :advancement-ledger (vec (:advancement-ledger party))
                :next-advancement-seq
                (or (:next-advancement-seq party) 1)
+               :house (house/normalize-house (:house party))
                :conflict (hydrate-conflict (:conflict party))))))
 
 (defn validate-party [dataset party]

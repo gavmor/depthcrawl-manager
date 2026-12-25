@@ -1,0 +1,573 @@
+(ns depthcrawl.character.house
+  "House creation (RFC house-creation, gaps 37/39/41/47/50/52):
+   the house record in party state, :house/* commands, the
+   accumulating checklist with owed items, enemy houses with
+   explicit attitude rolls, homeworld generation with explicit
+   dice, and per-character house role / relationships /
+   ranked loyalties. A house is a draft by construction: every
+   field is independently deferrable, validation never blocks
+   play, and no house at all is a legal state."
+  (:require [depthcrawl.character.rules :as rules]))
+
+;; ---------- dataset vocabulary (structural placeholders) ----------
+
+(defn house-data [dataset] (or (:house dataset) {}))
+
+(defn type-defs [dataset] (vec (:types (house-data dataset))))
+(defn type-def [dataset type-id]
+  (first (filter #(= type-id (:id %)) (type-defs dataset))))
+(defn domain-fields [dataset] (vec (:domain-fields (house-data dataset))))
+(defn domain-field-def [dataset field-id]
+  (first (filter #(= field-id (:id %)) (domain-fields dataset))))
+
+(def fallback-types
+  ;; Used only when the dataset carries no :house section, so
+  ;; house creation degrades honestly instead of crashing.
+  ;; Minor 1+1 and Major 1+2 are stated in the corpus; Nascent
+  ;; 1+0 and Great 1+3 extend the pattern and are placeholders.
+  [{:id :nascent :label "Nascent" :primary-count 1 :secondary-count 0
+    :placeholder? true}
+   {:id :minor :label "Minor" :primary-count 1 :secondary-count 1}
+   {:id :major :label "Major" :primary-count 1 :secondary-count 2}
+   {:id :great :label "Great" :primary-count 1 :secondary-count 3
+    :placeholder? true}])
+
+(defn types-or-fallback [dataset]
+  (let [ts (type-defs dataset)]
+    (if (seq ts) ts fallback-types)))
+
+(defn type-or-fallback [dataset type-id]
+  (first (filter #(= type-id (:id %)) (types-or-fallback dataset))))
+
+(defn attitude-for-roll
+  "Enemy attitude from an explicit d20. Bands are dataset data;
+   the equal-width reading (1-5 dislike, 6-10 rival, 11-15
+   loathe, 16-20 kanly) is the unique one consistent with the
+   stated roll 6 = Rival among four equally likely attitudes,
+   and is labelled inferred in the dataset."
+  [dataset roll]
+  (let [bands (or (:enemy-attitudes (house-data dataset))
+                  [{:id :dislike :label "Dislike" :band [1 5]}
+                   {:id :rival :label "Rival" :band [6 10]}
+                   {:id :loathe :label "Loathe" :band [11 15]}
+                   {:id :kanly :label "Kanly" :band [16 20]}])]
+    (first (filter (fn [b]
+                     (let [[lo hi] (:band b)]
+                       (and (integer? roll) (<= lo roll hi))))
+                   bands))))
+
+;; ---------- record construction / normalization ----------
+
+(defn new-house []
+  {:name "" :type nil :domains []
+   :traits {:domain "" :reputation ""}
+   :homeworld {:name "" :description "" :system nil}
+   :banner {:description ""}
+   :motto "" :ruler "" :consort "" :heir ""
+   :enemy-houses [] :next-enemy-id 1})
+
+(defn- normalize-domain [d]
+  {:role (if (= :primary (:role d)) :primary :secondary)
+   :field (:field d)
+   :specialty (or (:specialty d) "")
+   :contested? (boolean (:contested? d))})
+
+(defn- normalize-enemy [e]
+  {:id (:id e) :name (or (:name e) "") :type (:type e)
+   :attitude (:attitude e) :attitude-roll (:attitude-roll e)
+   :notes (or (:notes e) "")})
+
+(defn normalize-house
+  "Migrate a loaded house record to the current shape.
+   nil stays nil: no house is a legal state. Idempotent."
+  [house]
+  (when (map? house)
+    (let [base (new-house)]
+      (-> base
+          (merge (select-keys house [:name :type :motto :ruler
+                                     :consort :heir]))
+          (assoc :domains (mapv normalize-domain (:domains house))
+                 :traits (merge (:traits base) (:traits house))
+                 :homeworld (merge (:homeworld base)
+                                   (:homeworld house))
+                 :banner (merge (:banner base) (:banner house))
+                 :enemy-houses (mapv normalize-enemy
+                                     (:enemy-houses house))
+                 :next-enemy-id (or (:next-enemy-id house)
+                                    (inc (count (:enemy-houses house)))))))))
+
+(defn normalize-character-attachments
+  "House role, family relationship, relationship cards, and
+   ranked loyalties default cleanly on old saves."
+  [ch]
+  (assoc ch
+         :house-role (or (:house-role ch) "")
+         :family-relationship (or (:family-relationship ch) "")
+         :relationships (vec (:relationships ch))
+         :loyalties (vec (:loyalties ch))
+         :loyalty-history (vec (:loyalty-history ch))))
+
+;; ---------- checklist: required slots + owed items ----------
+
+(defn- blank? [s] (rules/blank? s))
+
+(defn missing-items
+  "Required slots not yet filled. Everything else (homeworld,
+   banner, motto, ruler, consort, heir, enemy houses) is owed,
+   not required: both recorded tables skipped or deferred each."
+  [dataset house]
+  (if (nil? house)
+    [{:id :house :label "Create the house"
+      :cue "House first: type, domains, traits, name"}]
+    (let [tdef (type-or-fallback dataset (:type house))
+          primaries (filter #(= :primary (:role %)) (:domains house))
+          secondaries (filter #(= :secondary (:role %))
+                              (:domains house))
+          want-secondary (or (:secondary-count tdef) 0)
+          domain-complete? (fn [d]
+                             (and (some? (:field d))
+                                  (not (blank? (:specialty d)))))]
+      (vec
+       (concat
+        (when (nil? tdef)
+          [{:id :type :label "Choose house type"
+            :cue "Nascent, Minor, Major, or Great"}])
+        (when (not= 1 (count primaries))
+          [{:id :primary-domain
+            :label "Exactly one primary domain"
+            :cue (str (count primaries) " primary domains recorded")}])
+        (when (and (= 1 (count primaries))
+                   (not (domain-complete? (first primaries))))
+          [{:id :primary-specialty
+            :label "Primary domain field + specialty"
+            :cue "Broad field, then granular specialty"}])
+        (when (and tdef (not= want-secondary (count secondaries)))
+          [{:id :secondary-domains
+            :label (str want-secondary " secondary domain(s)")
+            :cue (str (count secondaries) " recorded; the "
+                      "contested one guarantees enemies")}])
+        (when (and tdef (= want-secondary (count secondaries))
+                   (not (every? domain-complete? secondaries)))
+          [{:id :secondary-specialty
+            :label "Secondary domain fields + specialties"
+            :cue "Broad field, then granular specialty"}])
+        (when (blank? (get-in house [:traits :domain]))
+          [{:id :domain-trait :label "Domain trait"
+            :cue "What the house is known for doing"}])
+        (when (blank? (get-in house [:traits :reputation]))
+          [{:id :reputation-trait :label "Reputation trait"
+            :cue "What the house is known as"}])
+        (when (blank? (:name house))
+          [{:id :name :label "Name the house"
+            :cue "Chosen late at both tables; late is normal"}]))))))
+
+(defn owed-items
+  "Deferred house fields: listed, never blocking. Exactly the
+   unfilled deferrable fields, no filled ones."
+  [house]
+  (if (nil? house)
+    []
+    (vec
+     (concat
+      (when (blank? (get-in house [:homeworld :name]))
+        [{:id :homeworld :label "Homeworld"
+          :cue "Skipped at one table: you won't be there"}])
+      (when (blank? (get-in house [:banner :description]))
+        [{:id :banner :label "Banner" :cue "Describe the sigil"}])
+      (when (blank? (:motto house))
+        [{:id :motto :label "Motto" :cue "Deferred is normal"}])
+      (when (blank? (:ruler house))
+        [{:id :ruler :label "Ruler" :cue "Deferred is normal"}])
+      (when (blank? (:consort house))
+        [{:id :consort :label "Consort" :cue "Deferred is normal"}])
+      (when (blank? (:heir house))
+        [{:id :heir :label "Heir" :cue "Deferred is normal"}])
+      (when (empty? (:enemy-houses house))
+        [{:id :enemy-houses :label "Enemy houses"
+          :cue "Generated last, or not at all"}])))))
+
+(defn status [dataset house]
+  (cond (nil? house) :none
+        (empty? (missing-items dataset house)) :complete
+        :else :draft))
+
+(defn trait-labels
+  "The two house traits, derived, never copied onto characters."
+  [house]
+  (vec (filter (fn [t] (not (blank? t)))
+               [(get-in house [:traits :domain])
+                (get-in house [:traits :reputation])])))
+
+;; ---------- homeworld generation (explicit dice) ----------
+
+(defn- band-lookup [bands roll]
+  (:label (first (filter (fn [b]
+                           (let [[lo hi] (:band b)]
+                             (and (integer? roll)
+                                  (<= lo roll hi))))
+                         bands))))
+
+(defn generate-system
+  "Dataset bands + explicit dice -> system record, dice kept
+   beside results so the record shows its provenance. Dice:
+   {:moons d4 :celestial-bodies d20 :habitable-planets d6
+    :day-length d10 :year-length d100 :continents d6
+    :landmass d20} (any subset; missing dice stay unrecorded)."
+  [dataset dice]
+  (let [gen (or (:homeworld-generation (house-data dataset)) {})
+        pick (fn [k] (band-lookup (get gen k) (get dice k)))]
+    {:dice (select-keys dice [:moons :celestial-bodies
+                              :habitable-planets :day-length
+                              :year-length :continents :landmass])
+     :moons (pick :moons)
+     :celestial-bodies (get dice :celestial-bodies)
+     :habitable-planets (pick :habitable-planets)
+     :day-length (pick :day-length)
+     :year-length (pick :year-length)
+     :continents (pick :continents)
+     :landmass (pick :landmass)}))
+
+;; ---------- commands ----------
+
+(defn- invalid [code msg]
+  [:invalid {:code code :msg msg}])
+
+(defn- with-house [party f]
+  (if (nil? (:house party))
+    (invalid :house/none "No house yet: create the house first.")
+    (f (:house party))))
+
+(defn- put-house [party house]
+  [:valid (assoc party :house house)])
+
+(defn- char-or-invalid [party char-id f]
+  (let [ch (get (:characters party) char-id)]
+    (if (nil? ch)
+      (invalid :house/no-character "No such character.")
+      (f ch))))
+
+(defn step
+  "Fold one :house/* command into the party.
+   [:valid party] | [:invalid {:code :msg}], state untouched
+   on invalid."
+  [dataset party cmd]
+  (case (:type cmd)
+    :house/create
+    (if (some? (:house party))
+      (invalid :house/exists "A house already exists.")
+      (put-house party (new-house)))
+
+    :house/clear
+    (if (nil? (:house party))
+      (invalid :house/none "No house to clear.")
+      [:valid (assoc party :house nil)])
+
+    :house/set-field
+    (with-house
+     party
+     (fn [house]
+       (let [field (:field cmd) value (:value cmd)]
+         (cond
+           (= :type field)
+           (if (or (nil? value)
+                   (some? (type-or-fallback dataset value)))
+             ;; Changing type never deletes domains; the
+             ;; checklist flags any excess instead.
+             (put-house party (assoc house :type value))
+             (invalid :house/unknown-type
+                      "House type must come from the dataset."))
+           (contains? #{:name :motto :ruler :consort :heir} field)
+           (if (string? value)
+             (put-house party (assoc house field value))
+             (invalid :house/bad-field "Field value must be text."))
+           :else
+           (invalid :house/unknown-field
+                    "Unknown house field.")))))
+
+    :house/set-domain
+    (with-house
+     party
+     (fn [house]
+       (let [idx (:idx cmd) domain (:domain cmd)]
+         (cond
+           (not (and (integer? idx)
+                      (<= 0 idx)
+                      (< idx (count (:domains house)))))
+           (invalid :house/no-domain "No domain slot at that index.")
+           (and (some? (:field domain))
+                (seq (domain-fields dataset))
+                (nil? (domain-field-def dataset (:field domain))))
+           (invalid :house/unknown-domain-field
+                    "Domain field must come from the dataset.")
+           :else
+           (put-house party
+                      (assoc-in house [:domains idx]
+                                (normalize-domain domain)))))))
+
+    :house/add-domain
+    (with-house
+     party
+     (fn [house]
+       (put-house party
+                  (update house :domains
+                          (fn [ds]
+                            (conj (vec ds)
+                                  (normalize-domain
+                                   (or (:domain cmd)
+                                       {:role (if (empty? ds)
+                                                :primary
+                                                :secondary)}))))))))
+
+    :house/remove-domain
+    (with-house
+     party
+     (fn [house]
+       (let [idx (:idx cmd)]
+         (if (and (integer? idx) (<= 0 idx)
+                  (< idx (count (:domains house))))
+           (put-house party
+                      (update house :domains
+                              (fn [ds]
+                                (vec (keep-indexed
+                                      (fn [i d]
+                                        (when (not= i idx) d))
+                                      ds)))))
+           (invalid :house/no-domain
+                    "No domain slot at that index.")))))
+
+    :house/set-trait
+    (with-house
+     party
+     (fn [house]
+       (if (contains? #{:domain :reputation} (:kind cmd))
+         (put-house party
+                    (assoc-in house [:traits (:kind cmd)]
+                              (or (:label cmd) "")))
+         (invalid :house/unknown-trait-kind
+                  "House traits are :domain and :reputation."))))
+
+    :house/set-homeworld
+    (with-house
+     party
+     (fn [house]
+       (put-house party
+                  (update house :homeworld
+                          (fn [hw]
+                            (cond-> hw
+                              (contains? cmd :name)
+                              (assoc :name (or (:name cmd) ""))
+                              (contains? cmd :description)
+                              (assoc :description
+                                     (or (:description cmd)
+                                         ""))))))))
+
+    :house/generate-homeworld
+    (with-house
+     party
+     (fn [house]
+       (let [dice (:dice cmd)
+             ranges {:moons 4 :celestial-bodies 20
+                     :habitable-planets 6 :day-length 10
+                     :year-length 100 :continents 6
+                     :landmass 20}
+             bad (filter (fn [[k sides]]
+                           (let [r (get dice k)]
+                             (and (some? r)
+                                  (not (and (integer? r)
+                                            (<= 1 r sides))))))
+                         ranges)]
+         (if (seq bad)
+           (invalid :house/bad-die
+                    "Homeworld dice out of range for their die.")
+           (put-house party
+                      (assoc-in house [:homeworld :system]
+                                (generate-system dataset dice)))))))
+
+    :house/set-banner
+    (with-house
+     party
+     (fn [house]
+       (put-house party
+                  (assoc-in house [:banner :description]
+                            (or (:description cmd) "")))))
+
+    :house/add-enemy
+    (with-house
+     party
+     (fn [house]
+       (let [id (keyword (str "enemy-" (:next-enemy-id house)))]
+         (put-house party
+                    (-> house
+                        (update :enemy-houses
+                                (fn [es]
+                                  (conj (vec es)
+                                        (normalize-enemy
+                                         (assoc (:enemy cmd)
+                                                :id id)))))
+                        (update :next-enemy-id inc))))))
+
+    :house/set-enemy
+    (with-house
+     party
+     (fn [house]
+       (let [id (:id cmd)]
+         (if (some #(= id (:id %)) (:enemy-houses house))
+           (put-house party
+                      (update house :enemy-houses
+                              (fn [es]
+                                (mapv (fn [e]
+                                        (if (= id (:id e))
+                                          (normalize-enemy
+                                           (merge e (:enemy cmd)
+                                                  {:id id}))
+                                          e))
+                                      es))))
+           (invalid :house/no-enemy "No such enemy house.")))))
+
+    :house/remove-enemy
+    (with-house
+     party
+     (fn [house]
+       (put-house party
+                  (update house :enemy-houses
+                          (fn [es]
+                            (vec (remove #(= (:id cmd) (:id %))
+                                         es)))))))
+
+    :house/roll-enemy-attitude
+    (with-house
+     party
+     (fn [house]
+       (let [roll (:roll cmd)
+             attitude (attitude-for-roll dataset roll)
+             id (:id cmd)]
+         (cond
+           (not (and (integer? roll) (<= 1 roll 20)))
+           (invalid :house/bad-die
+                    "Enemy attitude is an explicit d20 roll, 1-20.")
+           (nil? attitude)
+           (invalid :house/no-attitude-band
+                    "Dataset attitude bands do not cover that roll.")
+           (not (some #(= id (:id %)) (:enemy-houses house)))
+           (invalid :house/no-enemy "No such enemy house.")
+           :else
+           ;; Roll stored beside attitude: provenance, and a
+           ;; re-roll overwrites both visibly.
+           (put-house party
+                      (update house :enemy-houses
+                              (fn [es]
+                                (mapv (fn [e]
+                                        (if (= id (:id e))
+                                          (assoc e
+                                                 :attitude
+                                                 (:id attitude)
+                                                 :attitude-roll roll)
+                                          e))
+                                      es))))))))
+
+    :house/set-role
+    (char-or-invalid
+     party (or (:char-id cmd) (:active-id party))
+     (fn [ch]
+       [:valid (assoc-in party [:characters (:id ch)]
+                         (cond-> ch
+                           (contains? cmd :house-role)
+                           (assoc :house-role
+                                  (or (:house-role cmd) ""))
+                           (contains? cmd :family-relationship)
+                           (assoc :family-relationship
+                                  (or (:family-relationship cmd)
+                                      ""))))]))
+
+    :house/add-relationship
+    (char-or-invalid
+     party (or (:char-id cmd) (:active-id party))
+     (fn [ch]
+       (let [rel (:relationship cmd)]
+         (if (contains? #{:interparty :npc} (:kind rel))
+           [:valid (update-in party
+                              [:characters (:id ch) :relationships]
+                              (fn [rs]
+                                (conj (vec rs)
+                                      {:who (or (:who rel) "")
+                                       :kind (:kind rel)
+                                       :prompt (or (:prompt rel) "")
+                                       :answer (or (:answer rel)
+                                                   "")})))]
+           (invalid :house/bad-relationship
+                    "Relationship kind is :interparty or :npc.")))))
+
+    :house/set-relationship
+    (char-or-invalid
+     party (or (:char-id cmd) (:active-id party))
+     (fn [ch]
+       (let [idx (:idx cmd)]
+         (if (and (integer? idx) (<= 0 idx)
+                  (< idx (count (:relationships ch))))
+           [:valid (assoc-in party
+                             [:characters (:id ch)
+                              :relationships idx]
+                             (let [rel (:relationship cmd)]
+                               {:who (or (:who rel) "")
+                                :kind (if (contains? #{:interparty
+                                                       :npc}
+                                                     (:kind rel))
+                                        (:kind rel) :npc)
+                                :prompt (or (:prompt rel) "")
+                                :answer (or (:answer rel) "")}))]
+           (invalid :house/no-relationship
+                    "No relationship card at that index.")))))
+
+    :house/remove-relationship
+    (char-or-invalid
+     party (or (:char-id cmd) (:active-id party))
+     (fn [ch]
+       [:valid (update-in party
+                          [:characters (:id ch) :relationships]
+                          (fn [rs]
+                            (vec (keep-indexed
+                                  (fn [i r]
+                                    (when (not= i (:idx cmd)) r))
+                                  rs))))]))
+
+    :house/set-loyalties
+    (char-or-invalid
+     party (or (:char-id cmd) (:active-id party))
+     (fn [ch]
+       (let [loyalties (vec (:loyalties cmd))]
+         (cond
+           (> (count loyalties) 3)
+           (invalid :house/too-many-loyalties
+                    "Secret loyalties are a top three.")
+           (not (every? #(contains? #{:house :faction :ideal
+                                      :person}
+                                    (:kind %))
+                        loyalties))
+           (invalid :house/bad-loyalty
+                    "Loyalty kind is house, faction, ideal, or person.")
+           :else
+           ;; Loyalties are expected to change; the previous
+           ;; ranking is history, not overwritten silently.
+           [:valid (assoc-in party [:characters (:id ch)]
+                             (-> ch
+                                 (assoc :loyalties
+                                        (mapv (fn [[i l]]
+                                                {:rank (inc i)
+                                                 :kind (:kind l)
+                                                 :label (or (:label l)
+                                                            "")
+                                                 :secret?
+                                                 (if (contains? l
+                                                                :secret?)
+                                                   (boolean
+                                                    (:secret? l))
+                                                   true)})
+                                              (map-indexed vector loyalties)))
+                                 (update :loyalty-history
+                                         (fn [h]
+                                           (if (seq (:loyalties ch))
+                                             (conj (vec h)
+                                                   (:loyalties ch))
+                                             (vec h))))))]))))
+
+    (invalid :house/unknown-command "Unknown :house/* command.")))

@@ -158,6 +158,7 @@
      :delves-by-world (:delves-by-world session)
      :roster (:characters party)
      :pools (:pools party)
+     :house (:house party)
      :session session
      :party party}))
 
@@ -202,7 +203,10 @@
                       (assoc :characters (:roster payload))
                       (and (nil? (:pools party-src))
                            (:pools payload))
-                      (assoc :pools (:pools payload)))
+                      (assoc :pools (:pools payload))
+                      (and (nil? (:house party-src))
+                           (:house payload))
+                      (assoc :house (:house payload)))
           party (character/normalize-party party-src)
           check (character/validate-party dataset party)]
       (if (:valid? check)
@@ -261,7 +265,8 @@
       [:valid (assoc campaign :campaign/active? true
                      :session s2)])
 
-    (contains? #{"party" "char" "pool" "advancement" "test" "banked"}
+    (contains? #{"party" "char" "pool" "advancement" "test" "banked"
+                 "house"}
                (namespace (:type cmd)))
     (let [r (character-step* dataset (:party campaign) cmd)]
       (if (= :valid (first r))

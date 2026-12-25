@@ -13,7 +13,8 @@
     :keep-initiative :seize-initiative :resist-defeat :lasting-defeat
     :extra-zone :extra-move :attack-bonus :talent-effect
     :determination-spend :determination-gain
-    :scene-decay :session-lifecycle :adventure-start :gm-adjustment :reroll})
+    :scene-decay :session-lifecycle :adventure-start :gm-adjustment :reroll
+    :house-trait})
 
 (defn- pool-value [party pool actor-id]
   (case pool

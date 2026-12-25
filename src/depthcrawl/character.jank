@@ -10,6 +10,7 @@
             [depthcrawl.character.pools :as pools]
             [depthcrawl.character.drives :as drives]
             [depthcrawl.character.test :as test]
+            [depthcrawl.character.house :as house]
             [depthcrawl.character.banked :as banked]))
 
 (def char-data creation/char-data)
@@ -22,6 +23,12 @@
 (def blank? creation/blank?)
 (def new-draft creation/new-draft)
 (def effective-traits creation/effective-traits)
+(def effective-traits-with-house creation/effective-traits-with-house)
+(def house-step house/step)
+(def house-missing-items house/missing-items)
+(def house-owed-items house/owed-items)
+(def house-status house/status)
+(def house-trait-labels house/trait-labels)
 (def top-drive-key creation/top-drive-key)
 (def talent-param-valid? creation/talent-param-valid?)
 (def planned-validations creation/planned-validations)
@@ -164,10 +171,16 @@
   ([dataset party event]
    (party-step {:continuations default-continuations} dataset party event))
   ([deps dataset party event]
-  (if (and (keyword? (:type event))
-           (= "advancement" (namespace (:type event))))
+  (cond
+    (and (keyword? (:type event))
+         (= "advancement" (namespace (:type event))))
     ;; ADR-008 commands (incl. unknown ones -> :invalid default)
     (advancement-event dataset party event)
+    (and (keyword? (:type event))
+         (= "house" (namespace (:type event))))
+    (apply-party-result party (house/step dataset party event)
+                        (:type event))
+    :else
     (let [ch (creation/active-character party)]
       (case (:type event)
       :party/new
@@ -360,6 +373,7 @@
       :test/add-participant (apply-party-result party (test/step deps dataset party event) :test)
       :test/remove-participant (apply-party-result party (test/step deps dataset party event) :test)
       :test/apply-talent (apply-party-result party (test/step deps dataset party event) :test)
+      :test/apply-house-trait (apply-party-result party (test/step deps dataset party event) :test)
       :test/reroll (apply-party-result party (test/step deps dataset party event) :test)
       :test/failure-consequence (apply-party-result party (test/step deps dataset party event) :test)
       :banked/apply (apply-party-result party (banked/step dataset party event) :banked)
