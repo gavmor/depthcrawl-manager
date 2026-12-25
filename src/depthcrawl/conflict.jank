@@ -389,14 +389,18 @@
     (conj (initiative-contribution initiative-mod))))
 
 (defn destination-asset-contributions
-  "Wielded opposing assets in the destination zone (gap 66):
+  "Dueling only: wielded opposing assets in the destination
+   zone (gap 66; skirmish moves keep base Difficulty, as
+   stated at the Shifting Sands table):
    each adds 1 + its Quality to move Difficulty (bodkin
    Quality 0 zone +1, crysknife Quality 1 zone +2, on base
    2). A defensive asset (shield) adds 1 - Quality instead:
    Quality cancels the shield's +1. Own-side and unwielded
    assets do not hinder the move."
   [conflict moving-asset-id destination]
-  (let [moving (get (:assets conflict) moving-asset-id)
+  (if (not= :dueling (:type conflict))
+    []
+    (let [moving (get (:assets conflict) moving-asset-id)
         moving-side (get-in conflict [:combatants
                                       (:owner moving) :side])]
     (vec
@@ -431,7 +435,7 @@
                         :defensive? (boolean
                                      (:defensive? asset))
                         :zone destination}}))))
-      (:assets conflict)))))
+      (:assets conflict))))))
 
 (defn move-difficulty-contributions
   "Move is base Difficulty 2 plus destination-zone asset

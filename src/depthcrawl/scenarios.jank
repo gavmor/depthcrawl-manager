@@ -4011,9 +4011,9 @@
              ds {}
              (ss-started
               (its-party {:active-id :corrin})
-              {:type :skirmish
+              {:type :dueling
                :zones (conflict/zone-graph
-                       :skirmish
+                       :dueling
                        {:corrin-left #{:dresden-right}
                         :dresden-right #{:corrin-left :body}
                         :body #{:dresden-right}})
@@ -4093,9 +4093,9 @@
                                        :truth 4}
                                       {}))
                   (update :order conj :dresden))
-              {:type :skirmish
+              {:type :dueling
                :zones (conflict/zone-graph
-                       :skirmish
+                       :dueling
                        {:dresden-guard #{:corrin-right}
                         :corrin-right #{:dresden-guard
                                         :corrin-body}
@@ -4174,9 +4174,9 @@
              (ss-started
               (its-party {:active-id :corrin
                           :pools {:momentum 6 :threat 0}})
-              {:type :skirmish
+              {:type :dueling
                :zones (conflict/zone-graph
-                       :skirmish
+                       :dueling
                        {:corrin-guard #{:dresden-body}
                         :dresden-body #{:corrin-guard}})
                :asset-zones {:crysknife :corrin-guard}
@@ -4325,9 +4325,9 @@
                       (assoc-in [:characters :alenia]
                                 (its-char :alenia
                                           {:communicate 8}
-                                          {:power 8 :justice 5
-                                           :truth 5 :faith 5
-                                           :duty 5}
+                                          {:power 8 :justice 7
+                                           :truth 6 :faith 5
+                                           :duty 4}
                                           {:talents
                                            [{:id :voice}]}))
                       (update :order conj :alenia)))

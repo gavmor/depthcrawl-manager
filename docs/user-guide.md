@@ -361,7 +361,7 @@ over one zone-adjacency graph. Assets sit in zones; combatants
 have side, tier (Minor/Notable/Major/PC), Skill, and a defeat
 track.
 
-- **Move asset**: Difficulty 2 test, plus 1 + Quality for each wielded opposing asset in the destination zone (a defensive shield adds 1 − Quality instead), shown in the difficulty provenance; 1 zone, or 2 zones for +2 Momentum charged only on success. Illegal paths are refused
+- **Move asset**: Difficulty 2 test, plus, in dueling, 1 + Quality for each wielded opposing asset in the destination zone (a defensive shield adds 1 − Quality instead), shown in the difficulty provenance; 1 zone, or 2 zones for +2 Momentum charged only on success. Illegal paths are refused
   before dice or Momentum move. **Subtly** makes Keep the
   Initiative free; **Boldly** unlocks shifting an opposing asset
   1 zone. Failure: asset stays, Keep the Initiative forfeited,
