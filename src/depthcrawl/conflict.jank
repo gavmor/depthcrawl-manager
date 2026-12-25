@@ -1707,7 +1707,15 @@
                                       :keep-initiative-cost] 2)
                            (assoc-in [:conflict
                                       :can-keep-initiative?] false)
-                           (assoc-in [:conflict :last-kept-side] side)
+                           ;; Seizing is not keeping: it does
+                           ;; not set the keep lock (Dresden
+                           ;; seizes, moves subtly, then keeps
+                           ;; free), and it clears a prior lock
+                           ;; because the seizing side acted.
+                           (assoc-in [:conflict :last-kept-side]
+                                     (when (= :keep-initiative
+                                              reason)
+                                       side))
                            (assoc-in [:conflict :initiative-holder]
                                      side)
                            (mode-fn spec))]))))))))
