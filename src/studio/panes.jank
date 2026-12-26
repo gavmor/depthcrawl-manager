@@ -98,9 +98,9 @@
   (when strip
     (let [{:keys [btn inp]} (controls emit!)
           spec (:spec strip)
-          pick (fn [label key value]
+          pick (fn [label key spec-key value]
                  (fn [] (btn (labels/bracket
-                              (= value (get spec key)) label)
+                              (= value (get spec spec-key)) label)
                              (ui-set key value))))]
       (separator)
       (text "Named traits")
@@ -114,18 +114,18 @@
       (inp "##trait-label" (:label spec) 300.0
            (fn [v] (ui-set :trait-label v)))
       (components/row!
-       (pick "Scene" :trait-scope :scene)
-       (pick "Zone" :trait-scope :zone)
-       (pick "Character" :trait-scope :character)
-       (pick "Combatant" :trait-scope :combatant))
+       (pick "Scene" :trait-scope :scope :scene)
+       (pick "Zone" :trait-scope :scope :zone)
+       (pick "Character" :trait-scope :scope :character)
+       (pick "Combatant" :trait-scope :scope :combatant))
       (components/row!
-       (pick "Difficulty -1" :trait-delta -1)
-       (pick "Difficulty 0" :trait-delta 0)
-       (pick "Difficulty +1" :trait-delta 1))
+       (pick "Difficulty -1" :trait-delta :delta -1)
+       (pick "Difficulty 0" :trait-delta :delta 0)
+       (pick "Difficulty +1" :trait-delta :delta 1))
       (components/row!
-       (pick "Expires scene end" :trait-expiry :scene-end)
-       (pick "Pinned" :trait-expiry :pinned)
-       (pick "Expires next round" :trait-expiry :next-round))
+       (pick "Expires scene end" :trait-expiry :expiry :scene-end)
+       (pick "Pinned" :trait-expiry :expiry :pinned)
+       (pick "Expires next round" :trait-expiry :expiry :next-round))
       (draw-descriptor-rows! (:creation-rows strip) emit!
                              char-cmd confirm-armed))))
 
