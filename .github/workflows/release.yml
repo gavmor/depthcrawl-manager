@@ -19,28 +19,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  design-gate:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: gavmor/cljn-cosmo
-          ref: v0.3.22
-          path: kit
-      - name: UI facade grep gate (kit-owned, design-language.md)
-        run: kit/scripts/check-ui-facade.sh src
-
   build:
-    needs: design-gate
-    # Pinned to the released kit version in app.edn: kit main's
-    # workflow now expects the post-0.4.4 lein-cosmo layout, which
-    # no tagged kit carries yet. Unpin when a kit tag does.
-    uses: gavmor/cljn-cosmo/.github/workflows/build-app.yml@v0.4.2
+    # Pinned to the released kit version in app.edn. The reusable
+    # workflow runs the kit-owned UI facade gate itself.
+    uses: gavmor/cljn-cosmo/.github/workflows/build-app.yml@v0.4.5
     with:
       artifact-name: depthcrawl-ape
       test-command: |
         "$JANK_BIN" --module-path src:test:$KIT_DIR/lib run-main depthcrawl.core-test
+        "$JANK_BIN" -I "$KIT_DIR/cpp" --module-path src:test:$KIT_DIR/lib run-main depthcrawl.gui-acceptance-test
 
   smoke-linux:
     needs: build

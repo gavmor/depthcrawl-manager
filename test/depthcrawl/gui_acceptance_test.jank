@@ -1,0 +1,69 @@
+(ns depthcrawl.gui-acceptance-test
+  "GUI acceptance tier (kit.test-driver, :ui/test-driver):
+   drives the real depthcrawl-gm.com binary headlessly
+   (null backend) and clicks the trait-creation row the
+   xdotool pass could not verify. Run after building:
+
+     DEPTHCRAWL_GM_BIN=./target/depthcrawl-gm.com \\
+     jank -I $KIT_DIR/cpp \\
+       --module-path src:test:$KIT_DIR/lib \\
+       run-main depthcrawl.gui-acceptance-test"
+  (:include "cstdlib")
+  (:require [clojure.string :as str]
+            [kit.test-driver :as td]))
+
+(defn- getenv-str [k]
+  (let [p (cpp/std.getenv (str k))]
+    (when-not (nil? p)
+      (let [s (str p)]
+        (when-not (= "" s) s)))))
+
+(defn- check! [res ctx]
+  (if (= :ok (first res))
+    (second res)
+    (throw (ex-info (str ctx ": " (pr-str (second res)))
+                    {:result res}))))
+
+(defn- labels []
+  (mapv :label (check! (td/visible-widgets) "visible-widgets")))
+
+(defn- assert-label! [substr]
+  (let [ls (labels)]
+    (when-not (some #(str/includes? % substr) ls)
+      (throw (ex-info (str "label not visible: " substr
+                           " visible: " (pr-str ls))
+                      {:substr substr :visible ls})))
+    (println "  ok label:" substr)))
+
+(defn- click! [label]
+  (check! (td/click! label) (str "click " label))
+  (check! (td/step! 2) (str "settle after " label))
+  (println "  ok click:" label))
+
+(defn -main [& _args]
+  (let [bin (or (getenv-str "DEPTHCRAWL_GM_BIN")
+                "./target/depthcrawl-gm.com")]
+    (println "GUI acceptance against" bin)
+    (check! (td/connect-process!
+             {:binary bin :backend :null
+              :env {"DEPTHCRAWL_VIEW" "conflict"}})
+            "connect-process!")
+    (try
+      (check! (td/step! 3) "settle initial frames")
+      (assert-label! "Named traits")
+      (assert-label! "Add trait (GM) (spend 2 Threat)")
+      (assert-label! "Declare trait (free)")
+      ;; GM route is priced: earn the Threat first, in the
+      ;; persistent utilities bar, then spend it on the trait.
+      (click! "Threat +1")
+      (click! "Threat +1")
+      (click! "Add trait (GM) (spend 2 Threat)")
+      (assert-label! "Leaking fuel [scene")
+      (assert-label! "via gm-threat-spend (spend 2 Threat)")
+      (assert-label! "Pin trait")
+      (click! "Pin trait")
+      (assert-label! "[pinned]")
+      (assert-label! "Unpin trait")
+      (println "GUI acceptance: trait creation click PASS")
+      (finally
+        (td/disconnect-process!)))))
