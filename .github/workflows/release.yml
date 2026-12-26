@@ -33,7 +33,10 @@ jobs:
 
   build:
     needs: design-gate
-    uses: gavmor/cljn-cosmo/.github/workflows/build-app.yml@main
+    # Pinned to the released kit version in app.edn: kit main's
+    # workflow now expects the post-0.4.4 lein-cosmo layout, which
+    # no tagged kit carries yet. Unpin when a kit tag does.
+    uses: gavmor/cljn-cosmo/.github/workflows/build-app.yml@v0.4.2
     with:
       artifact-name: depthcrawl-ape
       test-command: |
