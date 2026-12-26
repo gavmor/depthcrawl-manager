@@ -1449,6 +1449,20 @@
        :summary "Detecting danger is much easier."
        :effects [{:kind :difficulty-contribution :phase :declared
                   :delta -2}]}
+      ;; Gap 72 rows: structural placeholders with effect
+      ;; kinds, concise functional summaries, no verbatim prose.
+      {:id :mind-palace :label "Mind Palace" :param-type nil
+       :summary "Recall remembered detail; Momentum buys facts (obtain information)."
+       :effects [{:kind :recall-enabler :phase :declared}]}
+      {:id :hidden-motives :label "Hidden Motives" :param-type nil
+       :summary "When an opponent fails Understand or Communicate against you, create a mistaken-belief trait."
+       :effects [{:kind :opponent-failure-trait :phase :resolved
+                  :skills [:understand :communicate]
+                  :trait-label "Mistaken belief" :delta -1}]}
+      {:id :face-dance :label "Face Dance" :param-type nil
+       :gm-granted? true
+       :summary "Assume another form; form state lasts the scene unless pinned or replaced. GM-granted where no player talent exists."
+       :effects [{:kind :form :phase :declared}]}
       {:id :talent-placeholder-01 :label "Talent (placeholder)" :placeholder? true
        :summary "Placeholder talent; the table adjudicates." :effects []}
       {:id :talent-placeholder-02 :label "Talent (placeholder)" :placeholder? true

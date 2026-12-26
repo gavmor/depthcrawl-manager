@@ -128,7 +128,10 @@
                                                      :difficulty-contribution
                                                      :quality-raise
                                                      :enabler
-                                                     :surplus-spend}
+                                                     :surplus-spend
+                                                     :recall-enabler
+                                                     :opponent-failure-trait
+                                                     :form}
                                                    (:kind e)))
                                                 (:effects t)))
                                       (:talents c))

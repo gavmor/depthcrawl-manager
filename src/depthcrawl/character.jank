@@ -11,7 +11,8 @@
             [depthcrawl.character.drives :as drives]
             [depthcrawl.character.test :as test]
             [depthcrawl.character.house :as house]
-            [depthcrawl.character.banked :as banked]))
+            [depthcrawl.character.banked :as banked]
+            [depthcrawl.character.traits :as traits]))
 
 (def char-data creation/char-data)
 (def skill-ids creation/skill-ids)
@@ -59,6 +60,8 @@
   advancement/ledger-invariants-hold?)
 (def advancement-catalog advancement/catalog-descriptors)
 (def banked-step banked/step)
+(def traits-step traits/step)
+(def trait-invariants-hold? traits/invariants-hold?)
 (def banked-invariants-hold? banked/invariants-hold?)
 (def set-field creation/set-field)
 (def select-faction creation/select-faction)
@@ -85,6 +88,7 @@
       creation/normalize-party
       pools/ensure-ledger
       banked/ensure-items
+      traits/ensure-traits
       advancement/ensure-ledger))
 (def validate-party creation/validate-party)
 (def party->edn creation/party->edn)
@@ -271,14 +275,16 @@
                           :award)
 
       :pool/end-scene
-      ;; End Scene: Momentum decays and every unpinned
-      ;; complication lapses (pinned persist visibly).
+      ;; End Scene: Momentum decays, every unpinned
+      ;; complication lapses, and every unpinned named trait
+      ;; expires (pinned persist visibly).
       (let [r (pools/ledger-apply
                party {:pool :momentum :delta -1
                       :reason :scene-decay :label "End of scene"
                       :source {:kind :scene} :clamp? true})]
         (if (= :valid (first r))
-          (assoc (banked/expire-unpinned (second r))
+          (assoc (traits/expire-scene-end
+                  (banked/expire-unpinned (second r)))
                  :last-result [:valid :end-scene])
           (assoc party :last-result r)))
 
@@ -375,8 +381,14 @@
       :test/remove-participant (apply-party-result party (test/step deps dataset party event) :test)
       :test/apply-talent (apply-party-result party (test/step deps dataset party event) :test)
       :test/apply-house-trait (apply-party-result party (test/step deps dataset party event) :test)
+      :test/apply-trait (apply-party-result party (test/step deps dataset party event) :test)
       :test/reroll (apply-party-result party (test/step deps dataset party event) :test)
       :test/failure-consequence (apply-party-result party (test/step deps dataset party event) :test)
+      :trait/create (apply-party-result party (traits/step dataset party event) :trait)
+      :trait/pin (apply-party-result party (traits/step dataset party event) :trait)
+      :trait/unpin (apply-party-result party (traits/step dataset party event) :trait)
+      :trait/expire (apply-party-result party (traits/step dataset party event) :trait)
+      :trait/next-round (apply-party-result party (traits/step dataset party event) :trait)
       :banked/apply (apply-party-result party (banked/step dataset party event) :banked)
       :banked/add (apply-party-result party (banked/step dataset party event) :banked)
       :banked/hold (apply-party-result party (banked/step dataset party event) :banked)

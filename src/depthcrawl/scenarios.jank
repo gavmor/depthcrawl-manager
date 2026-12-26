@@ -1995,29 +1995,37 @@
                       (and (= 28 (reduce + 0 (vals skills)))
                            (> (:understand skills)
                               (:communicate skills)))))}
-   {:name "ap/its-ep0-spy-face-dancer-gm-talent-gap"
+   {:name "ap/its-ep0-spy-face-dancer-gm-talent"
     :context :character
     :init (fn [_] (character/new-party))
     :cmds [{:type :party/new :mode :planned}
-           {:cmd {:type :char/add-talent
-                  :talent {:id :face-dance :param nil}}
-            :expect-invalid? true}
-           {:cmd {:type :char/add-talent
-                  :talent {:id :hidden-motives :param nil}}
-            :expect-invalid? true}
+           ;; placeholder archetype talent makes way for the
+           ;; three narrated talents (slot cap is 3)
+           {:type :char/remove-talent :idx 0}
+           {:type :char/add-talent
+            :talent {:id :face-dance :param nil
+                     :provenance {:kind :gm-grant
+                                  :mandatory? true}}}
+           {:type :char/add-talent
+            :talent {:id :hidden-motives :param nil}}
            {:type :char/add-talent
             :talent {:id :always-watching :param nil}}]
     ;; narrated (0:52-1:43): Tleilaxu face dancer built by GM
     ;; fiat -- Face Dance is an NPC talent, granted as
     ;; mandatory; Spy talent Hidden Motives; third Always
-    ;; Watching (-2 Difficulty to detect danger). Face Dance
-    ;; and Hidden Motives still absent; Always Watching joined
-    ;; the dataset 2026-12-25 with a difficulty-contribution
-    ;; effect, so it now adds (2 = Bold Battle + Always
-    ;; Watching).
-    :expect (fn [p] (= 2 (count (get-in p [:characters
-                                           (:active-id p)
-                                           :talents]))))}
+    ;; Watching (-2 Difficulty to detect danger). Gap 72
+    ;; closed: all three are catalog rows with effect kinds
+    ;; (form / opponent-failure-trait / difficulty), and the
+    ;; GM grant is recorded as provenance on the talent.
+    :expect (fn [p] (let [talents (get-in p [:characters
+                                             (:active-id p)
+                                             :talents])]
+                      (and (= #{:face-dance :hidden-motives
+                                :always-watching}
+                              (set (map :id talents)))
+                           (= :gm-grant
+                              (get-in (first talents)
+                                      [:provenance :kind])))))}
    {:name "ap/its-ep0-warrior-fremen-mandatory-choice-gap"
     :context :character
     :init (fn [_] (character/new-party))
@@ -2244,17 +2252,29 @@
                             (:label (last (get-in p [:characters
                                                      :helenus
                                                      :assets]))))))}
-   {:name "ap/its-ep9-complication-opposite-trait-gap"
+   {:name "ap/its-ep9-complication-opposite-trait"
     :context :character :init (fn [_] (ap-party))
     :cmds [{:type :char/skill-test :skill :battle :drive :power
-            :difficulty 1 :dice [5 20]}]
+            :difficulty 1 :dice [5 20]}
+           {:type :trait/create
+            :spec {:label "Rough Takeoff" :scope :scene
+                   :delta 1 :expiry :scene-end
+                   :route :declared
+                   :provenance {:kind :complication}}}]
     ;; narrated (1:13:41): clear-takeoff trait roll succeeds
     ;; with natural 20; complication = opposite trait Rough
-    ;; Takeoff, takeoff Difficulty rises to 3. GAP: no trait
-    ;; state, complication unrecorded (gap 55)
+    ;; Takeoff, takeoff Difficulty rises to 3. Gap 55 closed:
+    ;; the opposite trait is named state (+1, scene scope,
+    ;; complication provenance) beside the banked complication.
     :expect (fn [p] (and (:passed? (:last-skill-test p))
                          (= 1 (:complications (:last-skill-test p)))
-                         (nil? (:traits p))
+                         (boolean
+                          (some #(and (= "Rough Takeoff" (:label %))
+                                      (= 1 (:delta %))
+                                      (= :complication
+                                         (get-in % [:provenance
+                                                    :kind])))
+                                (:traits p)))
                          (= 1 (count (filter #(= :pending (first %)) (:banked-items p))))))}
    {:name "ap/its-ep9-scene-momentum-decay"
     :context :character
@@ -2376,17 +2396,28 @@
    ;; ---- Shifting Sands Batch A (E01/E02/E04+E05) ----
    ;; Edited actual play; dice reconstructed to narrated
    ;; outcomes where notes do not state values.
-   {:name "ap/ss-e01-scene-trait-negotiation-talent-chain-gap"
+   {:name "ap/ss-e01-scene-trait-negotiation-talent-chain"
     :context :character :init (fn [_] (ss-party))
-    :cmds [{:type :pool/adjust :pool :momentum :delta 0}]
+    :cmds [{:type :trait/create
+            :spec {:label "Negotiation" :scope :scene
+                   :delta -1 :expiry :scene-end
+                   :route :declared :actor-id :disha
+                   :provenance
+                   {:kind :talent-chain
+                    :talents [:passive-scrutiny
+                              :putting-theory-into-practice]}}}]
     ;; narrated (0:11:38-0:14:32): Passive Scrutiny free
     ;; question chained into Putting Theory Into Practice,
     ;; creating scene trait "Negotiation" with no dice/spend.
-    ;; GAP: scene-traits state exists but no command creates
-    ;; one; talent chain/question unrecorded (gaps 49/55/60)
-    :expect (fn [p] (and (= [] (:scene-traits p))
-                         (= [] (:pending-info-queries
-                                (projections/resource-bar p)))
+    ;; Gap 60 closed for the trait: declared route, free,
+    ;; provenance names the chain; the two talents themselves
+    ;; remain catalog content (gap 49).
+    :expect (fn [p] (and (= ["Negotiation"]
+                            (mapv :label (:scene-traits p)))
+                         (= :talent-chain
+                            (get-in (first (:traits p))
+                                    [:provenance :kind]))
+                         (nil? (:price (first (:traits p))))
                          (= [] (:banked-items p))))}
    {:name "ap/ss-e01-minor-supporting-serving-boy-gap"
     :context :character :init (fn [_] (ss-party))
@@ -2478,12 +2509,24 @@
                          (nil? (:momentum-decay p))))}
    {:name "ap/ss-e02-passive-scrutiny-trait-chain-guard-complex"
     :context :character :init (fn [_] (ss-party))
-    :cmds [{:type :pool/adjust :pool :momentum :delta 0}]
+    :cmds [{:type :trait/create
+            :spec {:label "Mind Your Own Business"
+                   :scope :scene :delta 1
+                   :route :declared :actor-id :janus
+                   :provenance {:kind :talent-chain}}}
+           {:type :trait/create
+            :spec {:label "Mercenary" :scope :scene :delta -1
+                   :route :declared :actor-id :janus
+                   :provenance {:kind :talent-chain}}}]
     ;; narrated (0:05:49-0:08:53, 0:42:53): Passive Scrutiny
     ;; into Putting Theory Into Practice adds scene/zone
     ;; traits ("Mind Your Own Business", "Mercenary").
-    ;; GAP: no trait-creation command (gaps 49/55/60)
-    :expect (fn [p] (and (= [] (:scene-traits p))
+    ;; Gap 60 closed: both land as named scene traits with
+    ;; polarity and provenance; talent content remains gap 49.
+    :expect (fn [p] (and (= ["Mind Your Own Business"
+                             "Mercenary"]
+                            (mapv :label (:scene-traits p)))
+                         (= [1 -1] (mapv :delta (:traits p)))
                          (= [] (:banked-items p))))}
    {:name "ap/ss-e02-understand-duty-threat-raises-diff-five-successes"
     :context :character
@@ -3367,21 +3410,31 @@
                 (assoc :characters
                        {:faris (ap-char
                                 :faris {:discipline 5} :power
-                                {:traits ["Fractured leg"]
-                                 :focuses [{:skill :discipline
+                                {:focuses [{:skill :discipline
                                             :label "Body Control"}]})}
                        :order [:faris] :active-id :faris
                        :pools {:momentum 1 :threat 0})))
-    :cmds [{:type :test/declare :skill :discipline
-            :drive :faith :base-difficulty 3 :focus? true
+    :cmds [{:type :trait/create
+            :spec {:label "Fractured leg" :scope :character
+                   :target-id :faris :delta 1
+                   :route :declared
+                   :provenance {:kind :complication}}}
+           {:type :trait/create
+            :spec {:label "Siech dweller" :scope :scene
+                   :delta -1 :expiry :next-round
+                   :route :declared :actor-id :faris
+                   :provenance {:kind :person-asset}}}
+           {:type :test/declare :skill :discipline
+            :drive :faith :base-difficulty 2 :focus? true
             :focus-label "Body Control"}
-           {:type :test/add-difficulty :delta -1 :kind :trait
-            :label "Siech dweller"}
+           {:type :test/apply-trait :trait-id :trait-1}
+           {:type :test/apply-trait :trait-id :trait-2}
            {:type :test/buy-die :payment :momentum}
            {:type :test/buy-die :payment :threat}
            {:type :test/resolve :dice [15 6 4 20]}]
-    ;; Residual: fractured-leg trait removal and holding the
-    ;; complication have no state; both gap-asserted.
+    ;; Base 2 + fractured leg (+1) - siech benefit (-1) =
+    ;; stated Difficulty 2, both as named provenance; the
+    ;; complication banks pending (held state exists).
     :expect (fn [p]
               (and (= 3 (:successes (:last-skill-test p)))
                    (= 2 (:difficulty (:last-skill-test p)))
@@ -3389,9 +3442,8 @@
                    (= 1 (:complications (:last-skill-test p)))
                    (= 1 (get-in p [:pools :momentum]))
                    (= 2 (get-in p [:pools :threat]))
-                   (boolean (some #(= "Fractured leg" %)
-                                  (get-in p [:characters :faris
-                                             :traits])))
+                   (= ["Fractured leg" "Siech dweller"]
+                      (mapv :label (:traits p)))
                    (= 1 (count (filter #(= :pending (first %)) (:banked-items p))))
                    (projections/invariants-hold? p)))}
    {:name "ap/its-ep6-corrin-advancement-nudged"
@@ -3701,24 +3753,37 @@
     :context :character
     :provenance {:source :batch-b-ep2 :dice :stated
                  :difficulty :stated :ratings :reconstructed
-                 :talent :absent-from-dataset}
-    :init (fn [_] (its-party {:active-id :aurelius}))
+                 :talent :catalog-row}
+    :init (fn [_] (-> (its-party {:active-id :aurelius})
+                      (update-in [:characters :aurelius
+                                  :talents]
+                                 conj {:id :mind-palace})))
     :cmds [{:type :test/declare :actor-id :aurelius
             :skill :discipline :drive :truth
             :base-difficulty 2}
-           {:cmd {:type :test/apply-talent
-                  :talent-id :mind-palace
-                  :effect-kind :enabler}
-            :expect-invalid? true
-            :expect-code :talent/unknown}
+           {:type :test/apply-talent
+            :talent-id :mind-palace
+            :effect-kind :recall-enabler}
            {:type :test/resolve :dice [6 6]}]
     ;; narrated (0:25:20-0:29:07): Mind Palace recall,
     ;; Discipline+Truth, Difficulty 2, two 6s, 2 successes.
-    ;; GAP 49/72: Mind Palace is not in the talent catalog.
+    ;; Gap 72 closed: catalog row with :recall-enabler effect;
+    ;; stated Difficulty 2 stands (recall enables, facts are
+    ;; bought with obtain-information), enabler provenance on
+    ;; the test.
     :expect (fn [p]
               (and (= 2 (:successes (:last-skill-test p)))
                    (:passed? (:last-skill-test p))
                    (= [6 6] (:dice (:last-skill-test p)))
+                   (= :mind-palace
+                      (get-in p [:pending-test 1 :recall?
+                                 :talent-id]))
+                   (boolean
+                    (some #(= :mind-palace
+                              (get-in % [:source :talent-id]))
+                          (get-in p [:pending-test 1
+                                     :difficulty :feasibility
+                                     :enablers])))
                    (projections/invariants-hold? p)))}
    {:name "ap/its-ep2-waived-move-award-keep-declined-gap"
     :context :campaign
@@ -3729,8 +3794,10 @@
             (campaign-fixture
              ds {}
              (ss-started
-              (its-party {:active-id :faris
-                          :pools {:momentum 0 :threat 0}})
+              (-> (its-party {:active-id :faris
+                              :pools {:momentum 0 :threat 0}})
+                  (update-in [:characters :faris :talents]
+                             conj {:id :face-dance}))
               {:type :skirmish
                :zones (conflict/zone-graph
                        :skirmish {:room #{:hallway}
@@ -3756,12 +3823,21 @@
                    :delta 0}}
            {:type :conflict/create-zone-trait
             :spec {:zone :hallway :label "Quiet"
-                   :delta 0}}]
+                   :delta 0}}
+           {:type :trait/create
+            :spec {:label "Face-dance form" :kind :form
+                   :scope :character :target-id :faris
+                   :delta 0 :expiry :scene-end
+                   :route :talent :talent-id :face-dance
+                   :actor-id :faris
+                   :form-label "Face-dance form"}}]
     ;; narrated (1:05:25-1:08:43): move roll waived (guard
     ;; would not know), +1 Momentum award, keep for +2 Threat
-    ;; declined, hallway traits Bright/Quiet. GAP 7/71: no
-    ;; waive-roll record and no face-dance form state; the
-    ;; combatant token also stays behind its asset.
+    ;; declined, hallway traits Bright/Quiet. Gap 71 form
+    ;; half closed: face-dance form state on the character,
+    ;; zone traits canonical; waive-roll record remains
+    ;; absent (gap 7) and the combatant token stays behind
+    ;; its asset.
     :expect (fn [c]
               (let [p (:party c)]
                 (and (= :hallway
@@ -3774,8 +3850,9 @@
                      (= 2 (count (get-in p [:conflict
                                             :zone-traits
                                             :hallway])))
-                     (nil? (get-in p [:characters :faris
-                                      :form]))
+                     (= "Face-dance form"
+                        (get-in p [:characters :faris
+                                   :form :label]))
                      (nil? (:pending-test p))
                      (boolean (some #(= :award (:reason %))
                                     (:pool-ledger p)))
@@ -3927,31 +4004,48 @@
                                 (:pinned? (second %)))
                           (:banked-items p)))
                    (projections/invariants-hold? p)))}
-   {:name "ap/its-ep2-hidden-motives-harmless-trait-gap"
+   {:name "ap/its-ep2-hidden-motives-harmless-trait"
     :context :character
     :provenance {:source :batch-b-ep2 :successes :stated
                  :dice :reconstructed
                  :difficulty :reconstructed
                  :talent :absent-from-dataset}
-    :init (fn [_] (its-party {:active-id :aurelius}))
+    :init (fn [_] (-> (its-party {:active-id :aurelius})
+                      (update-in [:characters :aurelius
+                                  :talents]
+                                 conj {:id :hidden-motives})))
     :cmds [{:type :test/declare :actor-id :aurelius
             :skill :communicate :drive :truth
             :base-difficulty 2}
-           {:cmd {:type :test/apply-talent
-                  :talent-id :hidden-motives
-                  :effect-kind :enabler}
-            :expect-invalid? true
-            :expect-code :talent/unknown}
-           {:type :test/resolve :dice [6 7]}]
+           {:type :test/resolve :dice [6 7]}
+           {:type :trait/create
+            :spec {:label "I am harmless" :scope :character
+                   :target-id :aurelius :delta -1
+                   :expiry :scene-end :route :talent
+                   :talent-id :hidden-motives
+                   :actor-id :aurelius
+                   :trigger {:waived? true}}}]
     ;; narrated (2:01:00-2:02:13): Hidden Motives, opponent
     ;; failure would create the trait "I am harmless"; GM
     ;; waives the opponent roll, Communicate 6 + Truth 7,
-    ;; 2 successes, trait created free. GAP 49/72: talent
-    ;; absent, no opponent-failure trigger, no trait lands.
+    ;; 2 successes, trait created free. Gap 72 closed:
+    ;; catalog row, talent-created route, waived trigger and
+    ;; provenance on the record; without a trigger the route
+    ;; is invalid (unit-checked).
     :expect (fn [p]
               (and (= 2 (:successes (:last-skill-test p)))
                    (:passed? (:last-skill-test p))
-                   (empty? (:scene-traits p))
+                   (boolean
+                    (some #(and (= "I am harmless" (:label %))
+                                (= :character (:scope %))
+                                (= -1 (:delta %))
+                                (= :hidden-motives
+                                   (get-in % [:provenance
+                                              :talent-id]))
+                                (true? (get-in % [:provenance
+                                                  :trigger
+                                                  :waived?])))
+                          (:traits p)))
                    (projections/invariants-hold? p)))}
    {:name "ap/its-ep2-getaway-threat-bump-drive-challenge"
     :context :character
@@ -4310,8 +4404,15 @@
               (and (= 4 (:successes (:last-skill-test p)))
                    (= 0 (get-in p [:pools :momentum]))
                    (boolean
-                    (some #(= "Sardaukar susceptible to poison: tincture crate"
-                              (:label %))
+                    (some #(and (= "Sardaukar susceptible to poison: tincture crate"
+                                   (:label %))
+                                (= :surplus-spend
+                                   (get-in % [:provenance
+                                              :kind]))
+                                (= {:pool :momentum
+                                    :direction :spend
+                                    :amount 2}
+                                   (:price %)))
                           (:scene-traits p)))
                    (projections/invariants-hold? p)))}
    {:name "ap/its-ep5-alenia-voice-resist"
@@ -4476,15 +4577,22 @@
            {:type :test/add-difficulty :delta -2
             :kind :talent
             :label "Always Watching assist"}
-           {:type :test/resolve :dice [16 20]}]
+           {:type :test/resolve :dice [16 20]}
+           {:type :trait/create
+            :spec {:label "Fractured leg" :scope :character
+                   :target-id :faris :delta 1
+                   :expiry :scene-end :route :declared
+                   :provenance {:kind :complication
+                                :actor-id :aurelius}}}]
     ;; narrated (0:29:28-0:33:02): Always Watching lowers
     ;; Difficulty by 2, Faris Communicate 6 + Duty 6 TN 12
     ;; at Difficulty 0, 1 success, banks 1 Momentum and
     ;; lowers the landing to Difficulty 0; Aurelius rolls
     ;; 16+20, complication, Momentum 3 / Threat 4, rough
     ;; landing gives Faris the fractured-leg trait.
-    ;; GAP 68: complication is banked pending, but the
-    ;; named trait and its +1 Difficulty are not state.
+    ;; Gap 68 trait half closed: named character trait with
+    ;; +1 Difficulty contribution beside the banked
+    ;; complication; environmental opponent remains open.
     :expect (fn [p]
               (and (= 0 (:difficulty (:last-skill-test p)))
                    (= 0 (:successes (:last-skill-test p)))
@@ -4496,8 +4604,12 @@
                    (boolean
                     (some #(= :pending (first %))
                           (:banked-items p)))
-                   (empty? (get-in p [:characters :faris
-                                      :traits]))
+                   (boolean
+                    (some #(and (= "Fractured leg" (:label %))
+                                (= :character (:scope %))
+                                (= :faris (:target-id %))
+                                (= 1 (:delta %)))
+                          (:traits p)))
                    (projections/invariants-hold? p)))}
    {:name "ap/its-ep4-worm-sign-zone-conflict-setup"
     :context :campaign
@@ -4531,19 +4643,22 @@
                         :zone :crash}
                 :worm {:side :enemy :tier :major
                        :skill 6 :zone :sand}}})))
-    :cmds [{:type :pool/adjust :pool :threat :delta -2
-            :label "GM spends Threat: worm sign"}
-           {:type :conflict/create-zone-trait
-            :spec {:zone :sand :label "Worm sign"
-                   :delta 0}}
+    :cmds [{:type :trait/create
+            :spec {:label "Worm sign" :scope :zone
+                   :zone :sand :delta 0
+                   :route :gm-threat-spend}}
+           {:type :trait/create
+            :spec {:label "Fractured leg" :scope :character
+                   :target-id :faris :delta 1
+                   :route :declared
+                   :provenance {:kind :complication}}}
            {:type :conflict/declare-move
             :spec {:asset-id :faris-asset
                    :path [:sand] :approach :subtly
                    :test-spec {:char-id :faris
                                :skill :move
                                :drive :duty}}}
-           {:type :test/add-difficulty :delta 1
-            :kind :trait :label "Fractured leg"}
+           {:type :test/apply-trait :trait-id :trait-2}
            {:type :test/resolve :dice [18 19]}]
     ;; narrated (0:34:23-0:40:37): GM spends 2 Threat to
     ;; create worm sign (Momentum 3 / Threat 2), 5x3 zone
@@ -4551,9 +4666,11 @@
     ;; subtle/bold Difficulty 2, subtle keep free at +1
     ;; next, bold moves an enemy asset, extra move 2
     ;; Momentum or +2 Threat, worm one action per round.
-    ;; GAP 68: no environmental-opponent turn economy, no
-    ;; grid geometry, and the leg trait is a hand-written
-    ;; contribution; the failed move pends an enemy shift.
+    ;; Gap 68 trait half closed: worm sign is a GM
+    ;; Threat-spend zone trait, the leg applies as named
+    ;; provenance; environmental-opponent turn economy and
+    ;; grid geometry remain absent, failed move pends an
+    ;; enemy shift.
     :expect (fn [c]
               (let [p (:party c)]
                 (and (= 3 (get-in p [:pools :momentum]))
@@ -4565,10 +4682,23 @@
                      (true? (get-in p [:conflict
                                        :pending-enemy-shift?]))
                      (boolean
-                      (some #(= "Worm sign" (:label %))
+                      (some #(and (= "Worm sign" (:label %))
+                                  (= :gm-threat-spend
+                                     (get-in % [:provenance
+                                                :kind]))
+                                  (= {:pool :threat
+                                      :direction :spend
+                                      :amount 2}
+                                     (:price %)))
                             (get-in p [:conflict
                                        :zone-traits
                                        :sand])))
+                     (boolean
+                      (some #(= :trait-2
+                                (get-in % [:source :trait-id]))
+                            (get-in p [:last-skill-test
+                                       :difficulty-provenance
+                                       :contributions])))
                      (nil? (get-in p [:conflict :grid]))
                      (projections/invariants-hold? p))))}
    {:name "ap/its-ep4-siech-dweller-asset-two-momentum"
@@ -4582,50 +4712,87 @@
             :skill :communicate :drive :power
             :base-difficulty 0}
            {:type :test/resolve :dice [2 3]}
-           {:type :test/spend-surplus :on :create-asset
+           {:type :test/spend-surplus
+            :on :create-person-asset
             :amount 2
-            :label "Sympathetic siech dweller waving you in"}]
+            :label "Sympathetic siech dweller waving you in"}
+           {:type :test/declare :actor-id :dalessa
+            :skill :move :drive :power
+            :base-difficulty 2}
+           {:type :test/apply-trait :trait-id :trait-1}
+           {:type :test/resolve :dice [2 3]}
+           {:type :trait/next-round}]
     ;; narrated (1:36:24-1:38:41): create the asset of a
     ;; sympathetic siech dweller for 2 Momentum; benefit
     ;; is -1 Difficulty next round for everyone moving
     ;; toward the dweller, stacking with rocky terrain.
     ;; Sandworm hooks (1:34:27) are declared the same way
-    ;; with no price or roll stated. GAP 51/69: the asset
-    ;; is a character label; no person/supporting state,
-    ;; placement, or scoped difficulty benefit.
+    ;; with no price or roll stated. Gap 69 closed for the
+    ;; benefit: person asset with kind/provenance and a
+    ;; linked -1 trait, scoped, expiring next round (the
+    ;; asset remains; supporting-character pool is gap 59).
     :expect (fn [p]
-              (and (= 2 (:successes (:last-skill-test p)))
-                   (= 4 (get-in p [:pools :momentum]))
-                   (boolean
-                    (some #(= "Sympathetic siech dweller waving you in"
-                              (:label %))
-                          (get-in p [:characters :dalessa
-                                     :assets])))
-                   (nil? (:supporting-characters p))
-                   (projections/invariants-hold? p)))}
-   {:name "ap/its-ep4-leaking-fuel-trait-threat-spend-gap"
+              (let [asset (first
+                           (filter #(= "Sympathetic siech dweller waving you in"
+                                       (:label %))
+                                   (get-in p [:characters
+                                              :dalessa
+                                              :assets])))
+                    benefit (first (:traits p))]
+                (and (= 1 (:difficulty (:last-skill-test p)))
+                     (= :person (:kind asset))
+                     (= (:id benefit)
+                        (:benefit-trait-id asset))
+                     (= -1 (:delta benefit))
+                     (= :next-round (:expiry benefit))
+                     (= :person-asset
+                        (get-in benefit [:provenance :kind]))
+                     (= :expired (:status benefit))
+                     (nil? (:supporting-characters p))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/its-ep4-leaking-fuel-trait-threat-spend"
     :context :character
     :provenance {:source :batch-b-ep4 :prices :stated
                  :pools :stated
                  :divergence :gm-trait-by-threat}
     :init (fn [_] (its-party {:pools {:momentum 2
                                       :threat 6}}))
-    :cmds [{:type :pool/adjust :pool :threat :delta -2
-            :label "GM spends Threat: add trait"}]
+    :cmds [{:type :trait/create
+            :spec {:label "Leaking fuel" :scope :scene
+                   :delta 1 :expiry :scene-end
+                   :route :gm-threat-spend}}
+           {:type :test/declare :actor-id :faris
+            :skill :move :drive :duty
+            :base-difficulty 0}
+           {:type :test/apply-trait :trait-id :trait-1}]
     ;; narrated (0:26:25-0:27:19): after the Voice-assisted
     ;; success, GM spends 2 Threat to add the trait
     ;; "leaking fuel" to the ornithopter, forcing a landing
-    ;; at Difficulty 1. GAP 55/68: scene traits are created
-    ;; only by a 2-Momentum surplus spend; a GM Threat
-    ;; spend creates no trait state.
+    ;; at Difficulty 1. Gaps 55/68 closed: GM Threat-spend
+    ;; route, price and provenance on the record, applied
+    ;; as named Difficulty provenance (base 0 + 1).
     :expect (fn [p]
-              (and (= 2 (get-in p [:pools :momentum]))
-                   (= 4 (get-in p [:pools :threat]))
-                   (empty? (:scene-traits p))
-                   (boolean (some #(= :gm-adjustment
-                                      (:reason %))
-                                  (:pool-ledger p)))
-                   (projections/invariants-hold? p)))}
+              (let [trait (first (:traits p))
+                    prov (get-in p [:pending-test 1
+                                    :difficulty])]
+                (and (= 2 (get-in p [:pools :momentum]))
+                     (= 4 (get-in p [:pools :threat]))
+                     (= "Leaking fuel" (:label trait))
+                     (= :gm-threat-spend
+                        (get-in trait [:provenance :kind]))
+                     (= {:pool :threat :direction :spend
+                         :amount 2}
+                        (:price trait))
+                     (= 1 (+ (:base prov)
+                             (reduce + 0
+                                     (map :delta
+                                          (:contributions
+                                           prov)))))
+                     (boolean (some #(and (= :create-trait
+                                             (:reason %))
+                                          (= -2 (:applied %)))
+                                    (:pool-ledger p)))
+                     (projections/invariants-hold? p))))}
    {:name "ap/its-ep6-aurelius-advisor-understand-advancement"
     :context :character
     :provenance {:source :batch-b-ep6-segment

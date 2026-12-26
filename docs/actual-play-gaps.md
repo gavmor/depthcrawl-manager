@@ -10,6 +10,8 @@ What the session *did* consist of, mechanically, was a handful of skill tests, e
 
 Each gap: **evidence** (timestamped), **current app state**, **proposed change**, **priority**.
 
+**Update 2026-12-26:** the trait-state cluster shipped named trait records with scope, Difficulty contribution, expiry (scene-end/pin/next-round), provenance and price, created by GM Threat spend, talent, declaration, or surplus spend; person-asset benefits, Face Dance form state, and Mind Palace / Hidden Motives / Face Dance catalog rows landed with it (gaps 55/60 closed, 68/69/71 partial as noted per gap, 72 closed structurally). Gap entries keep their original evidence as the historical record.
+
 **Update 2026-12-25:** the remaining-affordances RFC shipped the banked-items lifecycle (gaps 5/11/24/33/63: pending complications auto-created on resolve, manifest at 1 or 2 Threat, hold, buy-off menu 2 Momentum / 1 Momentum + 1 Threat / 2 Threat, pin, End Scene expiry of exactly the unpinned, range widening), obtain-information banked questions, initiative keep/seize/extra-move price forms, talent effects, carrier placement, group/opposed participants, and the advancement ledger/catalog/history. Gap entries below keep their original evidence and current-state text as the historical record; where they say no banked list exists, that state is superseded by this note.
 
 ---
@@ -668,6 +670,8 @@ Skill tests, pools in play, conflict, extended tests, advancement, enemy houses,
 
 ## 55. Traits are created, opposed, and priced — no trait state
 
+**Status (2026-12-26): closed.** Named trait records (`src/depthcrawl/character/traits.jank`) carry label, scope (scene/zone/character/combatant), Difficulty contribution, expiry (scene-end default, pin, next-round), provenance, and price; creation routes are GM Threat spend (2 Threat), talent-created, declared, and the surplus create-trait spend unified onto the same record. Traits apply as named Difficulty provenance from descriptor rows on the pending-test surface; End Scene expires the unpinned, pinned traits persist visibly. Scenarios flipped: Rough Takeoff, leaking fuel, fractured leg.
+
 **Evidence.** Create trait needs 2 successes (0:56:03); asset creation Diff 2 (1:08:53); complication creates opposite trait Rough Takeoff raising Difficulty to 3 (1:13:41); advantageous traits lower later Difficulty.
 
 **Current state.** No scene-trait state; modifiers are per-roll labels, creation roll unlinked to asset.
@@ -735,6 +739,8 @@ Role To Cast, edited actual play (~55–69 min/episode): intrigue and supporting
 **Priority: High** — exercised in three of four Batch A episodes, unique to this series in the deep-mined set, entirely Absent in-app.
 
 ## 60. Scene/zone traits: state shell, no creation or effect
+
+**Status (2026-12-26): closed for trait state.** Scene and zone traits are canonical records (the old `:scene-traits` and conflict `:zone-traits` are derived mirrors); declared/talent-chain creation is free with provenance, zone traits contribute inside conflict move/attack provenance, and scene traits apply from the declared-phase picker. The Passive Scrutiny / Putting Theory Into Practice talent content itself remains gap 49.
 
 **Evidence.** Scene trait written on a card and copied by a player to remember it (E01 0:11:38); Passive Scrutiny → Putting Theory Into Practice creates "Negotiation" (E01), "Mind Your Own Business" and "Mercenary" (E02) with no dice or spend; zone traits Dim/Precarious/Clouded modify Difficulty and are argued at episode end (E02 0:35:50–0:59:43); Crowded/Bustling and Chaos traits in E05. Trait-to-make-possible rulings recur (E04 Council in, Decisive out).
 
@@ -831,6 +837,8 @@ Glass Cannon: first full conflict taught from scratch (ep2), sandworm zone escap
 
 ## 68. Environmental opponent, GM trait spends, and session pool policy
 
+**Status (2026-12-26): trait half closed, rest open.** GM Threat-spend trait creation (2 Threat, ledger reason `:create-trait`) and named character traits (fractured leg +1) are state with provenance; worm sign is a GM-spend zone trait. Environmental-opponent turn economy, grid geometry, and session-start pool policy remain unbuilt.
+
 **Evidence.** Sandworm conflict on a 5×3 zone grid: worm sign created for 2 Threat, fractured leg +1 Difficulty, worm one action per round, GM can spend Threat to move it two zones, extra move 2 Momentum or +2 Threat (ep4 0:34:23–0:45:28). GM spends 2 Threat to add the trait "leaking fuel" (ep4 0:26:25). Session opens Threat 6 / Momentum 0 with scene decay, then a 2-Momentum GM gift because zero-Difficulty checks were under-supplied (ep4 0:11:20).
 
 **Current state.** Zones and price forms exist; there is no environmental-opponent turn economy, no grid geometry, no named trait state for the leg or the fuel leak (scene traits come only from a 2-Momentum surplus spend), and pool gifts are ledgered awards with no session-start policy surface.
@@ -840,6 +848,8 @@ Glass Cannon: first full conflict taught from scratch (ep2), sandworm zone escap
 **Priority: High** — the environmental conflict form is otherwise unpinned.
 
 ## 69. Person assets and declared assets: benefit without state
+
+**Status (2026-12-26): benefit closed, supporting pool open.** Created assets carry kind and provenance; a person asset (2 Momentum surplus spend, or declared with kind) links to a scoped −1 Difficulty benefit trait expiring next round, applicable only from its benefit round inside a conflict. Supporting-character pool/placement (gap 59) remains absent; the asset itself persists after the benefit expires.
 
 **Evidence.** Sandworm hooks declared as an asset with no price or roll (ep4 1:34:27); sympathetic siech dweller created for 2 Momentum, benefit −1 Difficulty next round for everyone moving toward them, stacking with rocky terrain (ep4 1:36:24). Create-asset price menu recited as 2 Momentum or 2 Threat (ep4 0:50:41), and a duplicate asset created on the far side of the lights (ep2 2:02:11).
 
@@ -861,6 +871,8 @@ Glass Cannon: first full conflict taught from scratch (ep2), sandworm zone escap
 
 ## 71. Waived rolls, face-dance form, and non-lethal intent
 
+**Status (2026-12-26): form closed, waive/non-lethal open.** Face Dance creates form state (a form trait mirrored on the character, replaced by a new form, cleared at scene end unless pinned, applicable as a feasibility enabler). The waived-roll record (gap 7) and non-lethal intent remain unbuilt.
+
 **Evidence.** Move roll waived because the guard would not know, +1 Momentum for the face-dance, keep declined (ep2 1:05:25); face-dance into Aurelius and into a mother as social moves (ep4 0:21:56, 0:28:15), healing improvisation from body control (ep4 0:51:16). Non-lethal attack with an accidental-kill branch on a natural 20 (ep2 1:19:50).
 
 **Current state.** No waive/no-roll record (gap 7), no form/disguise state, no non-lethal intent or outcome-branch state; the guard's app status is generic minor defeat. Place-asset plus a ledgered award is the representable route and is asserted as such.
@@ -870,6 +882,8 @@ Glass Cannon: first full conflict taught from scratch (ep2), sandworm zone escap
 **Priority: Medium.**
 
 ## 72. Talent catalog: Mind Palace, Hidden Motives, Face Dance absent
+
+**Status (2026-12-26): closed structurally.** All three are catalog rows with closed-vocabulary effect kinds (`:recall-enabler`, `:opponent-failure-trait`, `:form`) and concise summaries, no verbatim prose. Mind Palace enables recall at the declared Difficulty (facts bought via obtain-information); Hidden Motives creates the mistaken-belief trait on opponent failure or a waived opponent roll, invalid without that trigger; Face Dance is GM-granted with grant provenance recorded on the talent. The wider talent catalog remains gap 49.
 
 **Evidence.** Mind Palace recall at Difficulty 2 (ep2 0:25:20) and layout recall in the dark (ep2 2:05:25); Hidden Motives creates a mistaken-belief trait when an opponent fails, opponent roll waived by the GM (ep2 2:01:00); Face Dance granted by fiat in ep0 and used as identity, healing, and social leverage throughout ep2/ep4. Always Watching, Mask of Power, Voice, Master at Arms, and To Fight Someone are in the catalog with effects; these three are not.
 

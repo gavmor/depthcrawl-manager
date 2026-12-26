@@ -91,6 +91,8 @@
            :mod-asset-labels #{} :mod-complication? false
            :mod-enable? false
            :decl-trait "" :recover-statement ""
+           :trait-label "Leaking fuel" :trait-delta 1
+           :trait-scope :scene :trait-expiry :scene-end
            :raised-statement ""
            :extended-label "Extended test" :extended-requirement 8
            :conflict-approach :subtly :conflict-extra-zone? false
@@ -116,7 +118,8 @@
                             :roll-comp-level :roll-ally-id
                             :roll-aligned? :roll-impossible?
                             :mod-asset-labels :mod-complication?
-                            :mod-enable? :decl-trait
+                            :mod-enable? :decl-trait :trait-label :trait-delta
+                            :trait-scope :trait-expiry
                             :recover-statement :raised-statement
                             :extended-label :extended-requirement
                             :conflict-approach

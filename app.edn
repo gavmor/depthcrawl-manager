@@ -2,6 +2,6 @@
  :kit/version "0.4.2"
  :binaries
  [{:name "depthcrawl-gm" :kind :gui :entry studio.core
-   :capabilities #{:ui/core}}
+   :capabilities #{:ui/core :ui/test-driver}}
   {:name "depthcrawl-cli" :kind :console :entry cli.core}]
  :source-paths ["src"]}

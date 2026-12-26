@@ -122,7 +122,7 @@ Glass Cannon session zero, 2h07m: House Minor created first, then four character
 | House Minor, set design + secrets, Meticulous/Elusive, Houdin banner; homeworld deferred (0:16–0:43) | `ap/its-ep0-house-minor-set-design-secrets` | **Yes**: Minor Houdin, set design + secrets, deferred fields owed |
 | Commander skills to 28, Inspiration + Tactics focuses (1:02–1:22) | `ap/its-ep0-commander-skills-focuses` | Partial: numbers/focus labels yes; no Commander archetype |
 | Envoy Understand 8 overtakes primary Communicate 6, ruled legal (1:10–1:16) | `ap/its-ep0-envoy-understand-overtakes-primary` | Yes |
-| Face Dance (GM-granted NPC talent), Hidden Motives, Always Watching (0:52–1:43) | `ap/its-ep0-spy-face-dancer-gm-talent-gap` | **Gap**: talents absent, rejected (gap 48/49) |
+| Face Dance (GM-granted NPC talent), Hidden Motives, Always Watching (0:52–1:43) | `ap/its-ep0-spy-face-dancer-gm-talent` | Catalog rows + GM-grant provenance (gap 72 closed) |
 | Warrior To Fight Someone… + Fremen Master at Arms from choice list (1:33–1:38) | `ap/its-ep0-warrior-fremen-mandatory-choice-gap` | Partial: first talent exists as label; choice-list talent absent |
 | Voice: +Threat for automatic Communicate successes (1:43) | `ap/its-ep0-voice-automatic-successes-gap` | Partial: Voice priced entry exists; talent absent from dataset (gap 49) |
 | Always Watching −2 Difficulty to 0, successes build Momentum (1:40–1:42) | `ap/its-ep0-always-watching-difficulty-zero` | Partial: two generic −1 modifiers |
@@ -169,7 +169,7 @@ Edited actual play, 1:08:24 feed. Supporting characters taught and used, one int
 
 | Moment (episode time) | Scenario | Representable? |
 |---|---|---|
-| Passive Scrutiny → trait "Negotiation", no dice/spend (0:11:38–0:14:32) | `ap/ss-e01-scene-trait-negotiation-talent-chain-gap` | **Gap**: `:scene-traits` shell, no creation command (gap 60) |
+| Passive Scrutiny → trait "Negotiation", no dice/spend (0:11:38–0:14:32) | `ap/ss-e01-scene-trait-negotiation-talent-chain` | Declared scene trait, talent-chain provenance (gap 60 closed; talent content gap 49) |
 | Minor supporting serving boy, quality 4, skill 6 + Gossip (0:26:21) | `ap/ss-e01-minor-supporting-serving-boy-gap` | **Gap**: no supporting pool (gap 59) |
 | Notable Kathan, 3 Threat, deferred talent (0:30:08–0:34:06) | `ap/ss-e01-notable-supporting-kathan-three-threat-gap` | **Gap**: manual pool adjust only (gap 59) |
 | Communicate Diff 0, 10+3 = 3 successes spent on information (0:35:27) | `ap/ss-e01-communicate-diff-zero-information-spend` | Partial: app banks all 3 Momentum; information spend unrecorded |
@@ -221,12 +221,12 @@ Promoted 2026-12-25 per `promotion-shortlist.md` Batch B, after the remaining-af
 
 | Moment (episode time) | Scenario | Representable? |
 |---|---|---|
-| Mind Palace recall, Discipline+Truth Diff 2, dice 6+6 (0:25:20) | `ap/its-ep2-mind-palace-discipline-truth` | Partial: roll yes; talent absent from catalog (gap 72) |
-| Face-dance move waived, +1 Momentum award, keep +2 Threat declined, hallway Bright/Quiet (1:05:25) | `ap/its-ep2-waived-move-award-keep-declined-gap` | **Gap**: no waive record or form state (gap 71) |
+| Mind Palace recall, Discipline+Truth Diff 2, dice 6+6 (0:25:20) | `ap/its-ep2-mind-palace-discipline-truth` | Recall enabler at stated Difficulty 2 (gap 72 closed) |
+| Face-dance move waived, +1 Momentum award, keep +2 Threat declined, hallway Bright/Quiet (1:05:25) | `ap/its-ep2-waived-move-award-keep-declined-gap` | Form state yes; waive record still absent (gap 71 partial) |
 | Voice priced 1–3 Threat, Determination crit, Advisor reroll 20→17, Diff 4 fail (1:13:30) | `ap/its-ep2-voice-determination-advisor` | Yes; pool-policy delta+1 raise price, dice replacement, ally Advisor reroll (gap 65 closed) |
 | Seize +2 Threat, non-lethal attack, defence 2, dice 7+3, +2 Momentum (1:17:29) | `ap/its-ep2-seize-two-threat-nonlethal-attack` | Partial: seize/attack yes; no non-lethal intent (gap 71) |
 | Mask of Power, Discipline+Truth Diff 3, dice 4+10+13 (1:45:08) | `ap/its-ep2-mask-of-power-discipline-truth` | Yes; exposure banked pinned |
-| Hidden Motives trait "I am harmless", opponent roll waived (2:01:00) | `ap/its-ep2-hidden-motives-harmless-trait-gap` | **Gap**: talent absent, no opponent-failure trigger (gap 72) |
+| Hidden Motives trait "I am harmless", opponent roll waived (2:01:00) | `ap/its-ep2-hidden-motives-harmless-trait` | Talent-created trait, waived trigger (gap 72 closed) |
 | Getaway audit, 3 Threat bumps Diff 2→4, drive challenge, dice 1+8+9+16 (2:18:54) | `ap/its-ep2-getaway-threat-bump-drive-challenge` | Yes; 3 Threat for +2 under delta+1 pricing (gap 65 closed) |
 
 ### Episode 5 (duel zones, Difficulty/quality dense)
@@ -247,11 +247,11 @@ Promoted 2026-12-25 per `promotion-shortlist.md` Batch B, after the remaining-af
 |---|---|---|
 | Session pools Threat 6 / Momentum 0, scene decay, GM gifts 2 Momentum (0:11:20) | `ap/its-ep4-session-pools-decay-gift` | Partial: decay/award ledgered; gift is policy, not lifecycle (gap 68) |
 | Voice automatic successes transferred to ally, assist dice 8+9, Diff 4 (0:20:43) | `ap/its-ep4-voice-transfer-assist` | Yes; Voice transfer source/beneficiary, pooled assist (gap 65 closed) |
-| GM spends 2 Threat, trait "leaking fuel" (0:26:25) | `ap/its-ep4-leaking-fuel-trait-threat-spend-gap` | **Gap**: GM trait by Threat spend creates no trait state (gap 68) |
-| Always Watching −2, landing Diff 0, dice 16+20, fractured leg (0:29:28) | `ap/its-ep4-always-watching-landing-fractured-leg` | Partial: talent/complication bank yes; named leg trait absent (gap 68) |
-| Worm sign for 2 Threat, 5×3 grid, leg +1, worm one action/round (0:34:23) | `ap/its-ep4-worm-sign-zone-conflict-setup` | Partial: zones/prices yes; environmental opponent/grid absent (gap 68) |
+| GM spends 2 Threat, trait "leaking fuel" (0:26:25) | `ap/its-ep4-leaking-fuel-trait-threat-spend` | GM Threat-spend trait, applied +1 (gap 68 trait half closed) |
+| Always Watching −2, landing Diff 0, dice 16+20, fractured leg (0:29:28) | `ap/its-ep4-always-watching-landing-fractured-leg` | Named fractured-leg trait +1 beside banked complication (gap 68 trait half closed) |
+| Worm sign for 2 Threat, 5×3 grid, leg +1, worm one action/round (0:34:23) | `ap/its-ep4-worm-sign-zone-conflict-setup` | Worm-sign GM-spend zone trait, leg applied as provenance; environmental opponent/grid absent (gap 68 partial) |
 | Bold move shifts worm one zone (1:05:30) | covered by `ap/its-ep4-corrin-stealth-bold-worm-shift-nudged` | Yes for shift; carrier residual |
-| Sandworm hooks declared, no price/roll (1:34:27); siech dweller asset 2 Momentum, −1 Difficulty next round (1:36:24) | `ap/its-ep4-siech-dweller-asset-two-momentum` | Partial: asset label yes; person/supporting benefit absent (gap 69) |
+| Sandworm hooks declared, no price/roll (1:34:27); siech dweller asset 2 Momentum, −1 Difficulty next round (1:36:24) | `ap/its-ep4-siech-dweller-asset-two-momentum` | Person asset + linked −1 next-round benefit trait; supporting pool absent (gap 69 partial) |
 | Face-dance healing improvisation (1:38:51) | covered by `ap/its-ep4-faris-discipline-siech-dweller-nudged` | Partial: trait removal residual |
 | "Defeat one, two, or three of them" (2:11:02) | — | Fiction threat in dialogue, not a mechanics moment; shortlist corrected |
 

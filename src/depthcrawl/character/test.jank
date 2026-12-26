@@ -7,6 +7,7 @@
             [depthcrawl.character.creation :as creation]
             [depthcrawl.character.resolution :as resolution]
             [depthcrawl.character.banked :as banked]
+            [depthcrawl.character.traits :as traits]
             [depthcrawl.character.pools :as pools]))
 
 (defn invalid [code msg] [:invalid {:code code :msg msg}])
@@ -246,7 +247,12 @@
     :reason :create-trait :teach-copy "2 Momentum. With a zone target in a conflict, the trait lands on that zone."}
    {:id :create-asset :phase :resolved :verb "Create an Asset"
     :label "Create an Asset" :amount 2
-    :reason :create-asset :teach-copy "2 Momentum, +2 more to make permanent (captives carried by a character: 2+2)."}])
+    :reason :create-asset :teach-copy "2 Momentum, +2 more to make permanent (captives carried by a character: 2+2)."}
+   {:id :create-person-asset :phase :resolved
+    :verb "Create a Person Asset"
+    :label "Create a Person Asset" :amount 2
+    :reason :create-asset
+    :teach-copy "2 Momentum: a person asset (siech dweller) whose benefit is a linked -1 Difficulty trait, scoped, expiring next round."}])
 
 ;; ---------- talent effects: closed vocabulary, data-only ----------
 ;; Dataset talent entries declare :effects as data; core owns
@@ -254,7 +260,10 @@
 ;; effect entries is displayed content the table adjudicates.
 (def effect-kinds
   #{:automatic-successes :reroll :difficulty-contribution
-    :quality-raise :enabler :surplus-spend})
+    :quality-raise :enabler :surplus-spend
+    ;; gap 72 catalog rows: Mind Palace recall, Hidden
+    ;; Motives opponent-failure trait, Face Dance form state
+    :recall-enabler :opponent-failure-trait :form})
 
 (defn talent-effects
   "Valid (closed-vocabulary) effect entries for a talent.
@@ -265,7 +274,8 @@
                (:effects (rules/talent-def dataset talent-id)))))
 
 (defn effect-phase [kind]
-  (if (contains? #{:reroll :surplus-spend} kind)
+  (if (contains? #{:reroll :surplus-spend
+                   :opponent-failure-trait} kind)
     :resolved :declared))
 
 (defn- actor-talent [party t talent-id]
@@ -317,6 +327,10 @@
                              (:delta effect))
                         :quality-raise "raise asset Quality +1"
                         :enabler "enables the test"
+                        :recall-enabler "recall (enables; Momentum buys facts)"
+                        :opponent-failure-trait
+                        "create mistaken-belief trait"
+                        :form "assume form"
                         :surplus-spend "surplus spend"
                         (name kind))))]
     {:id (keyword (str (name talent-id) "-" (name kind)))
@@ -376,9 +390,44 @@
                                           :skill-test)))
            {:code :test/reroll-conflict
             :msg "Reroll is available on skill tests; conflict continuations have already landed."}
+           (and (= :opponent-failure-trait kind)
+                (not (some (fn [participant]
+                             (and (:opponent? participant)
+                                  (:result participant)
+                                  (not (get-in participant
+                                               [:result
+                                                :passed?]))))
+                           (:participants t))))
+           {:code :trait/no-trigger
+            :msg "Hidden Motives needs an opponent who failed this test (or a waived opponent roll recorded via Declare trait)."}
            :else nil)))
-     :to-cmd (fn [_ _]
+     :to-cmd (fn [party t]
                (case kind
+                 :opponent-failure-trait
+                 {:type :trait/create
+                  :spec {:label (or (:trait-label effect)
+                                    "Mistaken belief")
+                         :scope :character
+                         :target-id (:actor-id t)
+                         :delta (or (:delta effect) -1)
+                         :expiry :scene-end
+                         :route :talent
+                         :talent-id talent-id
+                         :actor-id (:actor-id t)
+                         :test-id (:id t)
+                         :trigger
+                         {:opponent-failed? true
+                          :opponent-ids
+                          (vec (keep (fn [participant]
+                                       (when (and (:opponent?
+                                                   participant)
+                                                  (not (get-in
+                                                        participant
+                                                        [:result
+                                                         :passed?])))
+                                         (:actor-id
+                                          participant)))
+                                     (:participants t)))}}}
                  :reroll {:type :test/reroll :talent-id talent-id}
                  :surplus-spend {:type :test/spend-surplus
                                  :on (keyword
@@ -461,18 +510,81 @@
                                  :form :difficulty})}])) )
       [:domain :reputation]))))
 
+;; ---------- named traits: apply rows in the declared phase ----------
+;; A trait's Difficulty contribution enters a test only when
+;; the table applies it (the trait picker gaps 50/55/60 ask
+;; for), named in provenance with scope/expiry/price. Zone
+;; traits also auto-apply inside conflict move/attack
+;; provenance via the zone mirror; applying one here is for
+;; tests declared outside those forms. Irrelevant scopes hide;
+;; a next-round benefit that has not started disables with a
+;; reason instead of vanishing.
+(defn trait-relevant? [party t trait]
+  (case (:scope trait)
+    :scene true
+    :character (= (:target-id trait) (:actor-id t))
+    :combatant (or (= (:target-id trait) (:actor-id t))
+                   (= (:target-id trait)
+                      (get-in t [:intent :target-id])))
+    :zone (let [actor-zone (get-in party [:conflict
+                                          :combatants
+                                          (:actor-id t) :zone])
+                intent-zone (or (get-in t [:intent :zone])
+                                (get-in t [:intent
+                                           :destination-zone])
+                                (get-in t [:intent
+                                           :target-zone]))]
+            (or (= (:zone trait) actor-zone)
+                (= (:zone trait) intent-zone)))
+    false))
+
+(defn trait-applied? [t trait-id]
+  (boolean (some #(= trait-id (get-in % [:source :trait-id]))
+                 (get-in t [:difficulty :contributions]))))
+
+(defn trait-descriptors
+  "Declared-phase apply rows, one per active named trait."
+  [party]
+  (mapv (fn [trait]
+          {:id (keyword (str "apply-trait-"
+                             (name (:id trait))))
+           :phase :declared
+           :verb (str "Apply trait: " (:label trait)
+                      " (Difficulty "
+                      (when (pos? (:delta trait)) "+")
+                      (:delta trait) ")")
+           :teach-key :teach/apply-trait
+           :teach-copy (traits/trait-line trait)
+           :relevant? (fn [_ party t]
+                        (trait-relevant? party t trait))
+           :price-fn (fn [_ _] nil)
+           :guard-fn (fn [_ party t]
+                       (cond
+                         (trait-applied? t (:id trait))
+                         {:code :trait/already-applied
+                          :msg "That trait is already applied to this test."}
+                         (not (traits/applies-now? party trait))
+                         {:code :trait/not-yet
+                          :msg "That benefit starts next round."}
+                         :else nil))
+           :to-cmd (fn [_ _] {:type :test/apply-trait
+                              :trait-id (:id trait)})})
+        (traits/active-traits party)))
+
+
 (defn descriptor-registry
   "The one registry: declared price menu + core/dataset
    surplus menu + talent effects, each row phase-tagged.
    declared-price-menu and core-spend-menu are its :declared
    and :resolved slices; conflict, banked-item, and
    advancement slices live with their contexts and share
-   this shape. With party, house-trait rows join the
-   declared phase."
+   this shape. With party, house-trait and named-trait apply
+   rows join the declared phase."
   ([dataset] (descriptor-registry dataset nil))
   ([dataset party]
   (vec (concat declared-price-menu
                (when party (house-descriptors party))
+               (when party (trait-descriptors party))
                (map (fn [d]
                       (assoc d
                              :price-fn
@@ -1390,14 +1502,26 @@
                                                         ")")
                                             :source source}
                                      seq-n (assoc :ledger-seq seq-n)))))
-                          :enabler
-                          (update-in
-                           t [:difficulty :feasibility :enablers]
-                           (fn [es]
-                             (conj (vec es)
-                                   {:label (str (:label talent)
-                                                " enables")
-                                    :source source})))
+                          (:enabler :recall-enabler :form)
+                          (cond-> (update-in
+                                   t [:difficulty :feasibility
+                                      :enablers]
+                                   (fn [es]
+                                     (conj (vec es)
+                                           {:label
+                                            (str (:label talent)
+                                                 (case (:kind effect)
+                                                   :recall-enabler
+                                                   " recall enables"
+                                                   :form
+                                                   " form enables"
+                                                   " enables"))
+                                            :source source})))
+                            (= :recall-enabler (:kind effect))
+                            (assoc :recall?
+                                   {:talent-id talent-id
+                                    :facts-via
+                                    :obtain-information}))
                           :automatic-successes
                           (update t :automatic-successes
                                   (fn [es]
@@ -1472,8 +1596,85 @@
                                   :source source
                                   :resolves-when
                                   {:creator-defeated (:actor-id t)}}))
+                         p)
+                     ;; Face Dance: assuming a form is trait
+                     ;; state on the character, not a per-roll
+                     ;; modifier; it outlives this test until
+                     ;; scene end / pin / replacement.
+                     p (if (= :form (:kind effect))
+                         (first
+                          (traits/add-trait
+                           p {:label (or (:form-label cmd)
+                                         (str (:label talent)
+                                              " form"))
+                              :kind :form :scope :character
+                              :target-id (:actor-id t)
+                              :delta 0
+                              :expiry (or (:expiry cmd)
+                                          :scene-end)
+                              :route :talent
+                              :form-label (or (:form-label cmd)
+                                              (str (:label talent)
+                                                   " form"))
+                              :provenance
+                              {:kind :talent
+                               :talent-id talent-id
+                               :actor-id (:actor-id t)
+                               :test-id (:id t)}
+                              :price nil}))
                          p)]
                  [:valid (put p :declared t2)])))))))))
+
+(defn handle-apply-trait [_dataset party t cmd]
+  (let [trait (traits/find-trait party (:trait-id cmd))]
+    (cond
+      (or (nil? trait) (not= :active (:status trait)))
+      (invalid :trait/no-trait "No active trait to apply.")
+      (not (trait-relevant? party t trait))
+      (invalid :trait/wrong-scope
+               "That trait's scope does not cover this test.")
+      (trait-applied? t (:id trait))
+      (invalid :trait/already-applied
+               "That trait is already applied to this test.")
+      (not (traits/applies-now? party trait))
+      (invalid :trait/not-yet
+               "That benefit starts next round.")
+      :else
+      [:valid
+       (put party :declared
+            (cond-> (update-in
+                     t [:difficulty :contributions]
+                     (fn [cs]
+                       (conj (vec cs)
+                             {:id (keyword
+                                   (str "dc-trait-"
+                                        (name (:id trait))))
+                              :delta (:delta trait)
+                              :kind :trait
+                              :label (str (:label trait)
+                                          " ("
+                                          (when (pos? (:delta trait))
+                                            "+")
+                                          (:delta trait) ")")
+                              :source {:kind :named-trait
+                                       :trait-id (:id trait)
+                                       :scope (:scope trait)
+                                       :expiry (:expiry trait)
+                                       :provenance
+                                       (:provenance trait)
+                                       :price (:price trait)}})))
+              ;; A form trait also enables: being someone
+              ;; else is what makes the action possible.
+              (= :form (:kind trait))
+              (update-in [:difficulty :feasibility :enablers]
+                         (fn [es]
+                           (conj (vec es)
+                                 {:label (str (:label trait)
+                                              " form enables")
+                                  :source {:kind :named-trait
+                                           :trait-id
+                                           (:id trait)}})))))])))
+
 
 (defn handle-apply-house-trait [_dataset party t cmd]
   (let [trait-kind (:trait-kind cmd)
@@ -1739,22 +1940,61 @@
         cmd (if (and (= :carrier (first (:placement cmd)))
                      (nil? (:carrier-id cmd)))
               (assoc cmd :carrier-id (second (:placement cmd)))
-              cmd)]
+              cmd)
+        ;; Person asset is create-asset with kind :person; its
+        ;; benefit is a linked named trait (gap 69).
+        person? (or (= :create-person-asset (:on cmd))
+                    (= :person (:asset-kind cmd)))
+        asset? (contains? #{:create-asset :create-person-asset}
+                          (:on cmd))
+        trait-spec (when (= :create-trait (:on cmd))
+                     {:label (or (:label cmd) "Created trait")
+                      :scope (or (:scope cmd)
+                                 (if (:zone cmd) :zone :scene))
+                      :target-id (or (:target-id cmd)
+                                     (:actor-id t))
+                      :zone (:zone cmd)
+                      :delta (if (contains? cmd :delta)
+                               (:delta cmd)
+                               (if (:zone cmd) 1 -1))
+                      :expiry (or (:expiry cmd) :scene-end)
+                      :route :surplus-spend :kind :trait
+                      :actor-id (:actor-id t)
+                      :test-id (:id t)})
+        benefit-spec (when (and asset?
+                                (or person?
+                                    (contains? cmd
+                                               :benefit-delta)))
+                       {:label (or (:benefit-label cmd)
+                                   (:label cmd) "Person asset")
+                        :scope (or (:scope cmd)
+                                   (if (:zone cmd)
+                                     :zone :scene))
+                        :target-id (or (:target-id cmd)
+                                       (:actor-id t))
+                        :zone (:zone cmd)
+                        :delta (or (:benefit-delta cmd) -1)
+                        :expiry (or (:expiry cmd) :next-round)
+                        :route :person-asset :kind :trait
+                        :actor-id (:actor-id t)
+                        :test-id (:id t)})]
     (cond
       (nil? item) (invalid :test/unknown-spend "Unknown surplus spend.")
       (not (and (integer? amount) (pos? amount)))
       (invalid :test/bad-amount "Spend amount must be a positive integer.")
-      (and (= :create-asset (:on cmd)) (not (contains? #{2 4} amount)))
+      (and asset? (not (contains? #{2 4} amount)))
       (invalid :test/bad-amount "Create asset costs 2, or 4 permanent.")
       (and (not (:dataset? item)) (not= :obtain-information (:on cmd))
-           (not= :create-asset (:on cmd)) (not= amount (:amount item)))
+           (not asset?) (not= amount (:amount item)))
       (invalid :test/bad-amount "Spend amount does not match the menu price.")
-      (and (= :create-trait (:on cmd)) (:zone cmd)
-           (nil? (:conflict party)))
-      (invalid :conflict/none
-               "Zone traits need an active conflict.")
-      (and (= :create-asset (:on cmd)) (:carrier-id cmd)
-           (nil? (:conflict party)))
+      ;; Validate trait/benefit shape before charging: an
+      ;; invalid spend writes zero ledger entries.
+      (and trait-spec (traits/validate-spec party trait-spec))
+      [:invalid (traits/validate-spec party trait-spec)]
+      (and benefit-spec
+           (traits/validate-spec party benefit-spec))
+      [:invalid (traits/validate-spec party benefit-spec)]
+      (and asset? (:carrier-id cmd) (nil? (:conflict party)))
       (invalid :conflict/none
                "Carrier placement needs an active conflict.")
       :else
@@ -1774,6 +2014,39 @@
          (let [seq-n (:seq (peek (:pool-ledger p)))
                spend {:on (:on cmd) :amount amount :label (:label cmd)
                       :seq seq-n}
+               asset-id (or (:conflict-asset-id cmd)
+                            (:asset-id cmd)
+                            (keyword (str "asset-" seq-n)))
+               ;; Linked benefit trait first, so the asset can
+               ;; name it; price already ledgered above.
+               benefit (when benefit-spec
+                         (let [r (traits/create-trait
+                                  p (assoc benefit-spec
+                                           :asset-id asset-id
+                                           :price-override? true
+                                           :ledger-seq seq-n))]
+                           (when (= :valid (first r))
+                             [(second r)
+                              (:last-trait (second r))])))
+               p (if benefit (first benefit) p)
+               benefit-trait (when benefit (second benefit))
+               asset-record
+               {:id asset-id
+                :label (or (:label cmd) "Asset")
+                :kind (or (:asset-kind cmd)
+                          (if person? :person :equipment))
+                :tangible? (if (contains? cmd :tangible?)
+                             (boolean (:tangible? cmd))
+                             (not person?))
+                :quality 0
+                :permanent? (= amount 4)
+                :benefit-trait-id (:id benefit-trait)
+                :provenance {:kind :surplus-spend
+                             :test-id (:id t)
+                             :ledger-seq seq-n
+                             :price {:pool :momentum
+                                     :direction :spend
+                                     :amount amount}}}
                p2 (cond
                     ;; Owed questions are banked items: the
                     ;; question survives the scene until answered
@@ -1788,38 +2061,28 @@
                              :source {:kind :pending-test
                                       :test-id (:id t)
                                       :ledger-seq seq-n}}))
-                    ;; Create-trait with a zone target lands the
-                    ;; trait on the zone (named entry, difficulty
-                    ;; contribution when relevant), not a trait
-                    ;; engine.
-                    (and (= :create-trait (:on cmd)) (:zone cmd))
-                    (update-in p [:conflict :zone-traits (:zone cmd)]
-                               (fn [ts]
-                                 (conj (vec ts)
-                                       {:label (or (:label cmd) "Trait")
-                                        :delta (or (:delta cmd) 1)
-                                        :source {:kind :pending-test
-                                                 :test-id (:id t)
-                                                 :ledger-seq seq-n}})))
-                    (= :create-trait (:on cmd))
-                    (update p :scene-traits
-                            (fn [ts] (conj (vec ts)
-                                           {:label (or (:label cmd) "Trait")
-                                            :source (:id t)})))
+                    ;; Surplus create-trait, unified with every
+                    ;; other route: one named record, scope /
+                    ;; delta / expiry / provenance / price.
+                    ;; Zone scope mirrors onto the zone for
+                    ;; conflict difficulty provenance.
+                    trait-spec
+                    (second (traits/create-trait
+                             p (assoc trait-spec
+                                      :price-override? true
+                                      :ledger-seq seq-n)))
                     ;; Captives becoming assets for 2+2 Momentum:
                     ;; create-asset with a carrier placement.
-                    (and (= :create-asset (:on cmd)) (:carrier-id cmd))
-                    (let [asset-id (or (:conflict-asset-id cmd)
-                                       (keyword
-                                        (str "asset-" seq-n)))
-                          carrier-zone (get-in p [:conflict
+                    (and asset? (:carrier-id cmd))
+                    (let [carrier-zone (get-in p [:conflict
                                                   :combatants
                                                   (:carrier-id cmd)
                                                   :zone])]
                       (-> p
                           (assoc-in [:conflict :assets asset-id]
                                     {:owner (:carrier-id cmd)
-                                     :label (or (:label cmd) "Asset")
+                                     :label (:label asset-record)
+                                     :kind (:kind asset-record)
                                      :quality 0 :defensive? false
                                      :wielded? false})
                           (assoc-in [:conflict :asset-placements
@@ -1830,19 +2093,14 @@
                           (update-in [:characters (:actor-id t) :assets]
                                      (fn [as]
                                        (conj (vec as)
-                                             {:id asset-id
-                                              :label (or (:label cmd)
-                                                         "Asset")
-                                              :tangible? true
-                                              :permanent? (= amount 4)
-                                              :carrier-id
-                                              (:carrier-id cmd)})))))
-                    (= :create-asset (:on cmd))
+                                             (assoc asset-record
+                                                    :tangible? true
+                                                    :carrier-id
+                                                    (:carrier-id cmd)))))))
+                    asset?
                     (update-in p [:characters (:actor-id t) :assets]
                                (fn [as] (conj (vec as)
-                                              {:label (or (:label cmd) "Asset")
-                                               :tangible? true
-                                               :permanent? (= amount 4)})))
+                                              asset-record)))
                     ;; Talent surplus spends (Binding Promise):
                     ;; the promise is a banked active item.
                     (:talent-id item)
@@ -1920,6 +2178,7 @@
    :test/remove-participant (wrap #{:declared} (simple handle-remove-participant))
    :test/apply-talent (wrap #{:declared} (simple handle-apply-talent))
    :test/apply-house-trait (wrap #{:declared} (simple handle-apply-house-trait))
+   :test/apply-trait (wrap #{:declared} (simple handle-apply-trait))
    :test/reroll (wrap #{:resolved} (simple handle-reroll))
    :test/failure-consequence (wrap #{:resolved} (simple handle-failure-consequence))
    :test/remove-ally (wrap #{:declared} (simple handle-remove-ally))

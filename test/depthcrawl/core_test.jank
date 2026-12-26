@@ -2634,6 +2634,160 @@
             true
             (:valid? (schema/validate-dataset dataset)))]))
 
+
+(defn trait-state-checks [dataset]
+  ;; Trait-state cluster (gaps 55/60/68/69/71-form/72):
+  ;; named record, routes, expiry, form, catalog kinds.
+  (let [ev (fn [p e] (second (character/step dataset p e)))
+        status (fn [p e] (first (character/step dataset p e)))
+        hero {:id :hero :status :complete :determination 1
+              :skills {:battle 8 :communicate 8 :discipline 7
+                       :move 5 :understand 5}
+              :drives {:power {:rating 8 :status :active
+                               :statement "Power"}
+                       :truth {:rating 5 :status :active
+                               :statement "Truth"}}
+              :focuses []
+              :talents [{:id :hidden-motives}
+                        {:id :face-dance}
+                        {:id :mind-palace}]
+              :assets []}
+        base (-> (character/new-party)
+                 (assoc :characters {:hero hero}
+                        :order [:hero] :active-id :hero
+                        :pools {:momentum 4 :threat 1}))
+        ;; GM route needs 2 Threat: invalid, no trait, no ledger
+        broke {:type :trait/create
+               :spec {:label "Leaking fuel" :scope :scene
+                      :delta 1 :route :gm-threat-spend}}
+        ;; declared + pin survives End Scene; unpin expires
+        pinned (-> base
+                   (ev {:type :trait/create
+                        :spec {:label "Negotiation"
+                               :scope :scene :delta -1
+                               :route :declared}})
+                   (ev {:type :trait/pin :trait-id :trait-1})
+                   (ev {:type :pool/end-scene}))
+        unpinned (-> pinned
+                     (ev {:type :trait/unpin
+                          :trait-id :trait-1})
+                     (ev {:type :pool/end-scene}))
+        ;; Hidden Motives needs a trigger
+        no-trigger {:type :trait/create
+                    :spec {:label "Mistaken belief"
+                           :scope :character :target-id :hero
+                           :delta -1 :route :talent
+                           :talent-id :hidden-motives
+                           :actor-id :hero}}
+        with-trigger (ev base
+                         (assoc-in no-trigger
+                                   [:spec :trigger]
+                                   {:opponent-failed? true
+                                    :opponent-ids [:foe]}))
+        ;; form replaces form, End Scene clears it
+        formed (-> base
+                   (ev {:type :trait/create
+                        :spec {:label "Guard" :kind :form
+                               :scope :character
+                               :target-id :hero :delta 0
+                               :route :talent
+                               :talent-id :face-dance
+                               :actor-id :hero
+                               :form-label "Guard"}})
+                   (ev {:type :trait/create
+                        :spec {:label "Mother" :kind :form
+                               :scope :character
+                               :target-id :hero :delta 0
+                               :route :talent
+                               :talent-id :face-dance
+                               :actor-id :hero
+                               :form-label "Mother"}}))
+        form-ended (ev formed {:type :pool/end-scene})
+        ;; next-round benefit inside a conflict: bought round 1,
+        ;; applies round 2, expires entering round 3
+        in-conflict (assoc base :conflict
+                           {:round 1 :zones {:a {}}
+                            :combatants {:hero {:zone :a}}
+                            :zone-traits {}})
+        benefit (ev in-conflict
+                    {:type :trait/create
+                     :spec {:label "Siech dweller"
+                            :scope :zone :zone :a :delta -1
+                            :expiry :next-round
+                            :route :person-asset
+                            :actor-id :hero}})
+        benefit-id (:id (first (:traits benefit)))
+        too-early (-> benefit
+                      (ev {:type :test/declare
+                           :actor-id :hero :skill :move
+                           :drive :power
+                           :base-difficulty 2}))
+        round2 (second (conflict/step
+                        dataset benefit
+                        {:type :conflict/next-round}))
+        round3 (second (conflict/step
+                        dataset round2
+                        {:type :conflict/next-round}))
+        ;; legacy save migration: scene-traits shell only
+        legacy (character/normalize-party
+                (assoc base :traits []
+                       :scene-traits [{:label "Old trait"
+                                       :source :surplus}]))
+        catalog (into {} (map (juxt :id identity)
+                              (get-in dataset [:character :talents])))]
+    [(check "trait GM route insufficient Threat invalid"
+            [:invalid 1 0]
+            [(status base broke)
+             (get-in base [:pools :threat])
+             (count (:traits (ev base broke)))])
+     (check "trait pinned survives End Scene"
+            [:active "Negotiation"]
+            [(:status (first (:traits pinned)))
+             (:label (first (:scene-traits pinned)))])
+     (check "trait unpinned expires at End Scene"
+            [:expired []]
+            [(:status (first (:traits unpinned)))
+             (:scene-traits unpinned)])
+     (check "hidden motives without trigger invalid"
+            :invalid (status base no-trigger))
+     (check "hidden motives opponent failure creates trait"
+            [:talent :hidden-motives]
+            [(get-in (first (:traits with-trigger))
+                     [:provenance :kind])
+             (get-in (first (:traits with-trigger))
+                     [:provenance :talent-id])])
+     (check "face dance form replaces and clears"
+            ["Mother" :replaced nil]
+            [(get-in formed [:characters :hero :form :label])
+             (:resolution (first (:traits formed)))
+             (get-in form-ended [:characters :hero :form])])
+     (check "person benefit next-round timing"
+            [:invalid :active 2 :expired]
+            [(status too-early
+                     {:type :test/apply-trait
+                      :trait-id benefit-id})
+             (:status (first (:traits round2)))
+             (:applies-from-round
+              (first (:traits benefit)))
+             (:status (first (:traits round3)))])
+     (check "legacy scene trait migrates to record"
+            ["Old trait" -1 :surplus-spend]
+            [(:label (first (:traits legacy)))
+             (:delta (first (:traits legacy)))
+             (get-in (first (:traits legacy))
+                     [:provenance :kind])])
+     (check "catalog rows mind palace hidden motives face dance"
+            [:recall-enabler :opponent-failure-trait :form
+             true]
+            [(get-in catalog [:mind-palace :effects 0 :kind])
+             (get-in catalog [:hidden-motives :effects 0 :kind])
+             (get-in catalog [:face-dance :effects 0 :kind])
+             (:valid? (schema/validate-dataset dataset))])
+     (check "trait invariants hold"
+            true
+            (and (character/trait-invariants-hold? benefit)
+                 (character/trait-invariants-hold? formed)))]))
+
 (defn label-projection-checks [dataset]
   (let [session (engine/initial-state dataset)
         party (party-event dataset (character/new-party)
@@ -2688,7 +2842,8 @@
                                             (into (into (observation-law-checks dataset)
                                                   (into (gaps-65-66-checks dataset)
                                                         (into (remaining-affordances-checks dataset)
-                                                              (house-checks dataset))))
+                                                              (into (trait-state-checks dataset)
+                                                                    (house-checks dataset)))))
                                                   (into (dag-tier-checks dataset)
                                                         (run-conflict-checks dataset)))))
                                 (adr345-checks dataset))

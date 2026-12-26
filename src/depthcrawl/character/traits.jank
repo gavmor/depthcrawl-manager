@@ -1,0 +1,614 @@
+(ns depthcrawl.character.traits
+  "Named trait state (gaps 55/60/68/69/71/72): one record for
+   every trait the table creates, however it was created.
+
+     {:id :trait-1 :label \"Leaking fuel\" :kind :trait|:form
+      :scope :scene|:zone|:character|:combatant
+      :target-id actor-or-combatant-id :zone zone-id
+      :delta +1            ; Difficulty contribution when applied
+      :expiry :scene-end|:pinned|:next-round
+      :pinned? bool :status :active|:expired
+      :provenance {:kind :gm-threat-spend|:declared|
+                         :surplus-spend|:talent|:person-asset
+                   :actor-id .. :talent-id .. :test-id ..
+                   :trigger .. :ledger-seq ..}
+      :price {:pool :threat :direction :spend :amount 2} | nil
+      :created-at {:scene .. :session .. :round ..}
+      :applies-from-round n :expires-at-round n
+      :asset-id .. :form-label ..}
+
+   Creation routes are descriptor rows on existing surfaces
+   (pending test, trait strip in the Conflict tab): the GM
+   spends 2 Threat (\"leaking fuel\", gap 68), a declaration is
+   free (scene traits written on a card, sandworm hooks,
+   Bright/Quiet, gap 60/69), a surplus spend costs 2 Momentum
+   (the pre-existing create-trait row, now unified), and a
+   talent creates one on its trigger (Hidden Motives'
+   mistaken belief on opponent failure, gap 72). A person
+   asset carries its benefit as a linked trait: -1 Difficulty,
+   scoped, expiring next round (gap 69). Face Dance is form
+   state: a :form trait on a character, mirrored to the
+   character's :form until it expires or is replaced (gap 71).
+
+   Expiry defaults to scene end; a pin makes a trait persist
+   visibly past End Scene (the banked-items discipline);
+   :next-round traits created in a conflict benefit from the
+   next round and expire at the round after, so a benefit
+   bought this round is never dead on arrival. Outside a
+   conflict a :next-round trait applies immediately and
+   expires on the next :trait/next-round (or End Scene).
+
+   :traits on the party is canonical. :scene-traits and the
+   conflict's :zone-traits are derived mirrors kept in sync
+   here, so existing readers (resource bar, zone difficulty
+   provenance) keep one shape and cannot drift."
+  (:require [depthcrawl.kernel :as v]
+            [depthcrawl.descriptors :as descriptors]
+            [depthcrawl.character.rules :as rules]
+            [depthcrawl.character.pools :as pools]))
+
+(defn invalid [code msg] [:invalid {:code code :msg msg}])
+
+(def scopes #{:scene :zone :character :combatant})
+(def expiries #{:scene-end :pinned :next-round})
+(def routes #{:gm-threat-spend :declared :surplus-spend
+              :talent :person-asset})
+(def kinds #{:trait :form})
+
+(defn- ensure-shape [party]
+  ;; Old saves carry only :scene-traits [{:label :source}];
+  ;; migrate them to canonical records rather than dropping.
+  (let [legacy (when (empty? (:traits party))
+                 (vec (map-indexed
+                       (fn [idx t]
+                         {:id (keyword (str "trait-" (inc idx)))
+                          :label (or (:label t) "Trait")
+                          :kind :trait :scope :scene
+                          :target-id nil :zone nil
+                          :delta (or (:delta t) -1)
+                          :expiry :scene-end :pinned? false
+                          :status :active
+                          :provenance {:kind :surplus-spend
+                                       :test-id (:source t)}
+                          :price {:pool :momentum
+                                  :direction :spend :amount 2}
+                          :created-at {}})
+                       (:scene-traits party))))]
+    (assoc party
+           :traits (vec (or (seq (:traits party)) legacy))
+           :next-trait-id (or (:next-trait-id party)
+                              (inc (count legacy))))))
+
+(defn traits [party] (vec (:traits party)))
+(defn active-traits [party]
+  (vec (filter #(= :active (:status %)) (traits party))))
+(defn find-trait [party trait-id]
+  (first (filter #(= trait-id (:id %)) (traits party))))
+
+(defn- sync-mirrors
+  "Re-derive :scene-traits and conflict :zone-traits from the
+   canonical active traits. Zone mirror entries carry the
+   full record so zone difficulty provenance names scope,
+   expiry, and price; legacy zone traits seeded directly on
+   the conflict (no :id) are preserved."
+  [party]
+  (let [party (ensure-shape party)
+        active (active-traits party)
+        party (assoc party :scene-traits
+                     (vec (filter #(= :scene (:scope %)) active)))]
+    (if (:conflict party)
+      (let [legacy (into {}
+                         (map (fn [[zone ts]]
+                                [zone (vec (remove :id ts))])
+                              (get-in party [:conflict
+                                             :zone-traits])))
+            zoned (reduce (fn [acc trait]
+                            (update acc (:zone trait)
+                                    (fn [ts] (conj (vec ts)
+                                                   trait))))
+                          legacy
+                          (filter #(= :zone (:scope %))
+                                  active))]
+        (assoc-in party [:conflict :zone-traits] zoned))
+      party)))
+
+(defn ensure-traits
+  "Normalize trait state and re-derive mirrors (load boundary:
+   old saves have no :traits and default cleanly)."
+  [party]
+  (sync-mirrors (ensure-shape party)))
+
+(defn- clear-form-if [party trait]
+  (if (and (= :form (:kind trait))
+           (= (:id trait)
+              (get-in party [:characters (:target-id trait)
+                             :form :trait-id])))
+    (update-in party [:characters (:target-id trait)]
+               dissoc :form)
+    party))
+
+(defn- put-trait [party trait]
+  (sync-mirrors
+   (assoc party :traits
+          (mapv (fn [t] (if (= (:id t) (:id trait)) trait t))
+                (traits party)))))
+
+(defn expire-trait
+  "Mark one trait expired (resolution :expired|:replaced|
+   :dropped), clearing a form mirror it owned."
+  [party trait-id resolution]
+  (let [trait (find-trait party trait-id)]
+    (if (and trait (= :active (:status trait)))
+      (-> party
+          (put-trait (assoc trait :status :expired
+                            :resolution resolution))
+          (clear-form-if trait))
+      party)))
+
+(defn expire-scene-end
+  "End Scene: every active unpinned trait expires, whatever
+   its expiry kind; pinned traits persist visibly. Returns
+   party with :last-expired-trait-ids for the report."
+  [party]
+  (let [party (ensure-traits party)
+        expired (vec (keep (fn [t]
+                             (when (and (= :active (:status t))
+                                        (not (:pinned? t)))
+                               (:id t)))
+                           (traits party)))]
+    (assoc (reduce (fn [p id] (expire-trait p id :expired))
+                   party expired)
+           :last-expired-trait-ids expired)))
+
+(defn advance-round
+  "Round boundary: :next-round traits whose benefit round has
+   passed expire. A trait created in conflict round r applies
+   from r+1 and expires entering r+2; one created outside a
+   conflict (no round recorded) expires at the first boundary."
+  [party round]
+  (let [party (ensure-traits party)
+        expired (vec (keep (fn [t]
+                             (when (and (= :active (:status t))
+                                        (= :next-round (:expiry t))
+                                        (not (:pinned? t))
+                                        (or (nil? (:expires-at-round t))
+                                            (<= (:expires-at-round t)
+                                                round)))
+                               (:id t)))
+                           (traits party)))]
+    (assoc (reduce (fn [p id] (expire-trait p id :expired))
+                   party expired)
+           :last-expired-trait-ids expired)))
+
+(defn applies-now?
+  "A :next-round trait created mid-conflict benefits from the
+   next round; before that it is visible but not applicable."
+  [party trait]
+  (let [round (get-in party [:conflict :round])
+        from (:applies-from-round trait)]
+    (or (nil? from) (nil? round) (<= from round))))
+
+(defn- has-talent? [party actor-id talent-id]
+  (boolean (some #(= talent-id (:id %))
+                 (:talents (get (:characters party) actor-id)))))
+
+(defn route-price
+  "The price a creation route charges, or nil when free.
+   Recomputed here, never taken from the caller."
+  [route]
+  (case route
+    :gm-threat-spend {:pool :threat :direction :spend :amount 2}
+    :surplus-spend {:pool :momentum :direction :spend :amount 2}
+    :person-asset {:pool :momentum :direction :spend :amount 2}
+    nil))
+
+(defn validate-spec [party spec]
+  (let [{:keys [label scope target-id zone delta expiry
+                route kind]} spec]
+    (cond
+      (rules/blank? label)
+      {:code :trait/no-label :msg "A trait needs a label."}
+      (not (contains? scopes scope))
+      {:code :trait/bad-scope
+       :msg "Trait scope is :scene, :zone, :character, or :combatant."}
+      (and (= :zone scope) (nil? (:conflict party)))
+      {:code :conflict/none
+       :msg "Zone traits need an active conflict."}
+      (and (= :zone scope)
+           (not (contains? (get-in party [:conflict :zones])
+                           zone)))
+      {:code :conflict/unknown-zone
+       :msg "Zone trait needs a known zone."}
+      (and (= :character scope)
+           (not (contains? (:characters party) target-id)))
+      {:code :trait/bad-target
+       :msg "Character trait needs a roster character."}
+      (and (= :combatant scope)
+           (not (contains? (get-in party [:conflict :combatants])
+                           target-id)))
+      {:code :trait/bad-target
+       :msg "Combatant trait needs a combatant in the conflict."}
+      (not (integer? delta))
+      {:code :trait/bad-delta
+       :msg "Trait Difficulty contribution must be an integer."}
+      (not (contains? expiries expiry))
+      {:code :trait/bad-expiry
+       :msg "Trait expiry is :scene-end, :pinned, or :next-round."}
+      (not (contains? routes route))
+      {:code :trait/bad-route
+       :msg "Trait route is :gm-threat-spend, :declared, :surplus-spend, :talent, or :person-asset."}
+      (not (contains? kinds kind))
+      {:code :trait/bad-kind :msg "Trait kind is :trait or :form."}
+      (and (= :form kind) (not= :character scope))
+      {:code :trait/bad-scope
+       :msg "Form state lives on a character."}
+      :else nil)))
+
+(defn add-trait
+  "Append a normalized trait record; returns [party trait].
+   Caller has validated and paid; provenance and price ride
+   on the record. A new form replaces the character's old
+   form trait (expired :replaced, never silently dropped)."
+  [party spec]
+  (let [party (ensure-traits party)
+        round (get-in party [:conflict :round])
+        id (or (:id spec)
+               (keyword (str "trait-" (:next-trait-id party))))
+        expiry (or (:expiry spec) :scene-end)
+        trait (cond-> {:id id
+                       :label (:label spec)
+                       :kind (or (:kind spec) :trait)
+                       :scope (:scope spec)
+                       :target-id (:target-id spec)
+                       :zone (:zone spec)
+                       :delta (or (:delta spec) 0)
+                       :expiry expiry
+                       :pinned? (boolean
+                                 (or (:pinned? spec)
+                                     (= :pinned expiry)))
+                       :status :active
+                       :provenance (or (:provenance spec)
+                                       {:kind (:route spec)})
+                       :price (:price spec)
+                       :created-at {:scene (:scene party)
+                                    :session (:session party)
+                                    :round round}}
+                (= :next-round expiry)
+                (assoc :applies-from-round
+                       (when round (inc round))
+                       :expires-at-round
+                       (when round (+ round 2)))
+                (:asset-id spec) (assoc :asset-id (:asset-id spec))
+                (:form-label spec)
+                (assoc :form-label (:form-label spec)))
+        party (if (= :form (:kind trait))
+                (let [old-id (get-in party
+                                     [:characters
+                                      (:target-id trait)
+                                      :form :trait-id])]
+                  (if old-id
+                    (expire-trait party old-id :replaced)
+                    party))
+                party)
+        party (-> party
+                  (update :traits conj trait)
+                  (assoc :next-trait-id
+                         (max (:next-trait-id party)
+                              (inc (or (:next-trait-id party) 1))))
+                  (sync-mirrors))
+        party (if (= :form (:kind trait))
+                (assoc-in party
+                          [:characters (:target-id trait) :form]
+                          {:label (or (:form-label trait)
+                                      (:label trait))
+                           :trait-id id
+                           :provenance (:provenance trait)})
+                party)]
+    [party trait]))
+
+(defn create-trait
+  "Validate, price, and create one named trait.
+   spec {:label :scope :target-id :zone :delta :expiry
+         :route :kind :actor-id :talent-id :trigger
+         :test-id :asset-id :form-label :pinned?
+         :provenance :price-override?}
+   :price-override? is the surplus-spend unification seam:
+   the pending test already ledgered the 2 Momentum, so the
+   record carries the price without charging twice."
+  [party spec]
+  (let [spec (assoc spec
+                    :scope (or (:scope spec) :scene)
+                    :delta (if (contains? spec :delta)
+                             (:delta spec) 1)
+                    :expiry (or (:expiry spec) :scene-end)
+                    :route (or (:route spec) :declared)
+                    :kind (or (:kind spec) :trait))
+        block (validate-spec party spec)
+        price (route-price (:route spec))]
+    (cond
+      block [:invalid block]
+      (and (= :talent (:route spec))
+           (not (has-talent? party (:actor-id spec)
+                             (:talent-id spec))))
+      (invalid :talent/not-held
+               "The actor does not have that talent.")
+      (and (= :talent (:route spec))
+           (= :hidden-motives (:talent-id spec))
+           (not (or (get-in spec [:trigger :opponent-failed?])
+                    (get-in spec [:trigger :waived?]))))
+      (invalid :trait/no-trigger
+               "Hidden Motives creates its trait when an opponent fails (or the GM waives that roll); record the trigger.")
+      (and price (not (:price-override? spec))
+           (< (get-in party [:pools (:pool price)] 0)
+              (:amount price)))
+      (invalid :pool/insufficient
+               (str "Need " (:amount price) " "
+                    (descriptors/pool-label (:pool price)) "."))
+      :else
+      (let [provenance (merge {:kind (:route spec)
+                               :actor-id (:actor-id spec)}
+                              (when (:talent-id spec)
+                                {:talent-id (:talent-id spec)})
+                              (when (:trigger spec)
+                                {:trigger (:trigger spec)})
+                              (when (:test-id spec)
+                                {:test-id (:test-id spec)})
+                              (:provenance spec))
+            spec (assoc spec :provenance provenance
+                        :price price)]
+        (if (or (nil? price) (:price-override? spec))
+          (let [spec (cond-> spec
+                       (:ledger-seq spec)
+                       (assoc-in [:provenance :ledger-seq]
+                                 (:ledger-seq spec))
+                       (and (:asset-kind spec)
+                            (nil? (:asset-id spec)))
+                       (assoc :asset-id
+                              (keyword
+                               (str "asset-"
+                                    (:next-trait-id
+                                     (ensure-shape party))))))
+                [party trait] (add-trait party spec)
+                ;; Declared asset (sandworm hooks, a person
+                ;; met in the fiction): the asset lands on the
+                ;; actor with kind/provenance and its benefit
+                ;; is this trait, scoped and expiring.
+                party (if (:asset-kind spec)
+                        (update-in
+                         party
+                         [:characters
+                          (or (:actor-id spec)
+                              (:active-id party)) :assets]
+                         (fn [as]
+                           (conj (vec as)
+                                 {:id (:asset-id trait)
+                                  :label (:label spec)
+                                  :kind (:asset-kind spec)
+                                  :tangible? (boolean
+                                              (:tangible? spec))
+                                  :quality 0
+                                  :benefit-trait-id (:id trait)
+                                  :provenance
+                                  (:provenance trait)})))
+                        party)]
+            [:valid (assoc party :last-trait trait)])
+          (v/result-bind
+           (pools/ledger-apply
+            party {:pool (:pool price)
+                   :delta (descriptors/price-delta price)
+                   :reason :create-trait
+                   :label (str "Create trait: " (:label spec))
+                   :source {:kind :named-trait
+                            :route (:route spec)
+                            :scope (:scope spec)}
+                   :actor-id (:actor-id spec)})
+           (fn [p]
+             (let [seq-n (:seq (peek (:pool-ledger p)))
+                   [p2 trait] (add-trait
+                               p (assoc-in spec
+                                           [:provenance
+                                            :ledger-seq]
+                                           seq-n))]
+               [:valid (assoc p2 :last-trait trait)]))))))))
+
+;; ---------- descriptors: creation rows on existing surfaces ----------
+;; Context is the trait spec being composed (label/scope/delta/
+;; expiry from the strip's fields, actor = active character).
+;; The label generated from verb + price states direction, so
+;; "Add trait (GM) (spend 2 Threat)" can never read as a gain.
+
+(defn- spec-of [party ctx route]
+  {:label (:label ctx)
+   :scope (or (:scope ctx) :scene)
+   :target-id (or (:target-id ctx) (:active-id party))
+   :zone (or (:zone ctx)
+             (first (keys (get-in party [:conflict :zones]))))
+   :delta (if (contains? ctx :delta) (:delta ctx) 1)
+   :expiry (or (:expiry ctx) :scene-end)
+   :route route
+   :kind (or (:kind ctx) :trait)
+   :actor-id (or (:actor-id ctx) (:active-id party))
+   :talent-id (:talent-id ctx)
+   :trigger (:trigger ctx)
+   :form-label (:form-label ctx)})
+
+(defn- create-guard [route]
+  (fn [_ party ctx]
+    (let [spec (spec-of party ctx route)
+          price (route-price route)]
+      (or (validate-spec party spec)
+          (when (and price
+                     (< (get-in party [:pools (:pool price)] 0)
+                        (:amount price)))
+            {:code :pool/insufficient
+             :msg (str "Need " (:amount price) " "
+                       (descriptors/pool-label (:pool price))
+                       ".")})))))
+
+(def creation-descriptors
+  [{:id :trait-gm-threat :phase :banked-item
+    :verb "Add trait (GM)"
+    :teach-key :teach/trait-gm-threat
+    :teach-copy "GM spends 2 Threat to add a named trait (leaking fuel); it applies as Difficulty provenance until it expires."
+    :relevant? (fn [_ _ _] true)
+    :price-fn (fn [_ _] (route-price :gm-threat-spend))
+    :guard-fn (create-guard :gm-threat-spend)
+    :to-cmd (fn [party ctx]
+              {:type :trait/create
+               :spec (spec-of party ctx :gm-threat-spend)})}
+   {:id :trait-declared :phase :banked-item
+    :verb "Declare trait (free)"
+    :teach-key :teach/trait-declared
+    :teach-copy "A trait declared in the fiction (written on a card, hooks, Bright/Quiet): no price, provenance recorded."
+    :relevant? (fn [_ _ _] true)
+    :price-fn (fn [_ _] nil)
+    :guard-fn (create-guard :declared)
+    :to-cmd (fn [party ctx]
+              {:type :trait/create
+               :spec (spec-of party ctx :declared)})}
+   {:id :trait-face-dance-form :phase :banked-item
+    :verb "Face Dance into form (free)"
+    :teach-key :teach/trait-face-dance
+    :teach-copy "Assume another form: form state on the character until scene end, pinned, or replaced."
+    :relevant? (fn [_ party ctx]
+                 (has-talent? party
+                              (or (:actor-id ctx)
+                                  (:active-id party))
+                              :face-dance))
+    :price-fn (fn [_ _] nil)
+    :guard-fn (fn [_ party ctx]
+                (validate-spec
+                 party
+                 (assoc (spec-of party ctx :talent)
+                        :kind :form :scope :character
+                        :delta 0
+                        :talent-id :face-dance)))
+    :to-cmd (fn [party ctx]
+              {:type :trait/create
+               :spec (assoc (spec-of party ctx :talent)
+                            :kind :form :scope :character
+                            :delta 0
+                            :talent-id :face-dance
+                            :form-label (or (:form-label ctx)
+                                            (:label ctx)))})}])
+
+(defn creation-rows [party ctx seen]
+  (descriptors/rows-for-phase creation-descriptors :banked-item
+                              nil party ctx (or seen #{})))
+
+;; Per-trait lifecycle rows: pin/unpin/expire on the strip.
+;; Expire is state-changing, not destructive: the record and
+;; its provenance stay visible as :expired.
+(def lifecycle-descriptors
+  [{:id :trait-pin :phase :banked-item :label "Pin trait"
+    :teach-copy "Pinned traits survive End Scene until expired."
+    :relevant? (fn [_ _ ctx]
+                 (and (= :active (:status (:trait ctx)))
+                      (not (:pinned? (:trait ctx)))))
+    :guard-fn (fn [_ _ _] nil)
+    :to-cmd (fn [_ ctx] {:type :trait/pin
+                         :trait-id (:id (:trait ctx))})}
+   {:id :trait-unpin :phase :banked-item :label "Unpin trait"
+    :relevant? (fn [_ _ ctx]
+                 (and (= :active (:status (:trait ctx)))
+                      (:pinned? (:trait ctx))))
+    :guard-fn (fn [_ _ _] nil)
+    :to-cmd (fn [_ ctx] {:type :trait/unpin
+                         :trait-id (:id (:trait ctx))})}
+   {:id :trait-expire :phase :banked-item :label "Expire trait"
+    :relevant? (fn [_ _ ctx]
+                 (= :active (:status (:trait ctx))))
+    :guard-fn (fn [_ _ _] nil)
+    :to-cmd (fn [_ ctx] {:type :trait/expire
+                         :trait-id (:id (:trait ctx))})}])
+
+(defn lifecycle-rows [party trait seen]
+  (descriptors/rows-for-phase lifecycle-descriptors :banked-item
+                              nil party {:trait trait}
+                              (or seen #{})))
+
+(defn trait-line
+  "One-line provenance summary for the strip: label, scope,
+   contribution, expiry, route, and price."
+  [trait]
+  (str (:label trait)
+       " [" (name (:scope trait))
+       (when (:target-id trait)
+         (str " " (name (:target-id trait))))
+       (when (:zone trait) (str " " (name (:zone trait)))) "]"
+       " Difficulty " (when (pos? (:delta trait)) "+")
+       (:delta trait)
+       ", expires " (name (:expiry trait))
+       (when (:pinned? trait) " [pinned]")
+       (when (= :expired (:status trait)) " (expired)")
+       " via " (name (get-in trait [:provenance :kind]
+                             :declared))
+       (when (:price trait)
+         (str " (" (descriptors/price-phrase (:price trait))
+              ")"))))
+
+(defn invariants-hold?
+  "Canonical traits and mirrors agree; every active trait is
+   well-formed; a character's form names an active form trait."
+  [party]
+  (let [party (ensure-shape party)
+        active (active-traits party)]
+    (and (every? (fn [t]
+                   (and (keyword? (:id t))
+                        (not (rules/blank? (:label t)))
+                        (contains? scopes (:scope t))
+                        (contains? expiries (:expiry t))
+                        (integer? (:delta t))
+                        (contains? #{:active :expired}
+                                   (:status t))))
+                 (traits party))
+         (= (count (traits party))
+            (count (set (map :id (traits party)))))
+         (= (vec (filter #(= :scene (:scope %)) active))
+            (vec (:scene-traits party)))
+         (every? (fn [[_ ch]]
+                   (let [form (:form ch)]
+                     (or (nil? form)
+                         (let [t (find-trait party
+                                             (:trait-id form))]
+                           (and t (= :form (:kind t))
+                                (= :active (:status t)))))))
+                 (:characters party)))))
+
+;; ---------- command step ----------
+
+(defn step [_dataset party cmd]
+  (let [party (ensure-traits party)]
+    (case (:type cmd)
+      :trait/create
+      (create-trait party (or (:spec cmd) cmd))
+      :trait/pin
+      (let [trait (find-trait party (:trait-id cmd))]
+        (if (and trait (= :active (:status trait)))
+          ;; Pin is a flag beside expiry, not a replacement:
+          ;; a pinned :next-round trait keeps its round shape
+          ;; and simply survives both boundaries until expired.
+          [:valid (put-trait party (assoc trait :pinned? true))]
+          (invalid :trait/no-trait "No active trait to pin.")))
+      :trait/unpin
+      (let [trait (find-trait party (:trait-id cmd))]
+        (if trait
+          [:valid (put-trait party
+                             (assoc trait :pinned? false
+                                    :expiry (if (= :pinned
+                                                   (:expiry trait))
+                                              :scene-end
+                                              (:expiry trait))))]
+          (invalid :trait/no-trait "No such trait.")))
+      :trait/expire
+      (let [trait (find-trait party (:trait-id cmd))]
+        (if (and trait (= :active (:status trait)))
+          [:valid (expire-trait party (:id trait)
+                                (or (:resolution cmd) :dropped))]
+          (invalid :trait/no-trait "No active trait to expire.")))
+      :trait/next-round
+      [:valid (advance-round party
+                             (or (:round cmd)
+                                 (get-in party
+                                         [:conflict :round])))]
+      (invalid :trait/unknown-command "Unknown :trait/* command."))))

@@ -49,6 +49,7 @@
             [depthcrawl.kernel :as kernel]
             [depthcrawl.descriptors :as descriptors]
             [depthcrawl.character.banked :as banked]
+            [depthcrawl.character.traits :as traits]
             [depthcrawl.character :as character]))
 
 (def conflict-domains
@@ -188,7 +189,12 @@
            :label (str (:label trait) " (zone trait "
                        (when (pos? (or (:delta trait) 1)) "+")
                        (or (:delta trait) 1) ")")
-           :source (merge {:kind :zone-trait :zone zone}
+           :source (merge {:kind :zone-trait :zone zone
+                           :trait-id (:id trait)
+                           :scope (:scope trait)
+                           :expiry (:expiry trait)
+                           :provenance (:provenance trait)
+                           :price (:price trait)}
                           (:source trait))})
         (get (:zone-traits conflict) zone))))
 
@@ -236,7 +242,7 @@
    attacks; assets default to quality 0 from :asset-zones keys.
    engine.jank seeds zones straight from crawl DepthNodes.
    [:valid state] / [:invalid {:code :msg}]."
-  [state {:keys [type zones asset-zones asset-placements assets combatants zone-traits]}]
+  [state {:keys [type zones asset-zones asset-placements assets combatants zone-traits round]}]
   (cond
     (not (contains? conflict-domains type))
     [:invalid {:code :conflict/unknown-domain
@@ -291,7 +297,10 @@
                                       (or asset-zones {})))
                            (or asset-placements {}))
                     :asset-zones (or asset-zones {})
-                    :zone-traits (or zone-traits {})
+                    ;; seeded zone traits become canonical
+                    ;; named traits below; mirror re-derived
+                    :zone-traits {}
+                    :round (or round 1)
                     :initiative-holder nil
                     :assets assets
                     :combatants combatants
@@ -315,13 +324,54 @@
                                        conflict combatant)}]))
                              combatants))]
       [:valid (sync-asset-zones
-               (assoc state :conflict
-                      (assoc conflict :defeat-tracks tracks)))])))
+               (reduce (fn [st [zone seeded]]
+                         (reduce (fn [st2 trait]
+                                   (first
+                                    (traits/add-trait
+                                     st2
+                                     {:label (or (:label trait)
+                                                 "Zone trait")
+                                      :scope :zone :zone zone
+                                      :delta (or (:delta trait) 1)
+                                      :expiry (or (:expiry trait)
+                                                  :scene-end)
+                                      :route :declared
+                                      :provenance
+                                      (or (:provenance trait)
+                                          {:kind :declared
+                                           :source
+                                           (:source trait)})
+                                      :price (:price trait)})))
+                                 st seeded))
+                       (assoc state :conflict
+                              (assoc conflict
+                                     :defeat-tracks tracks))
+                       (or zone-traits {})))])))
 
 (defn end-conflict
-  "Clear the scene-scoped conflict."
+  "Clear the scene-scoped conflict. Zone/combatant traits
+   expire with it (their scope is gone); scene/character
+   traits live until End Scene or their own expiry."
   [state]
-  [:valid (assoc state :conflict nil)])
+  (let [state (reduce (fn [st trait]
+                        (if (contains? #{:zone :combatant}
+                                       (:scope trait))
+                          (traits/expire-trait
+                           st (:id trait) :conflict-ended)
+                          st))
+                      state (traits/active-traits state))]
+    [:valid (assoc state :conflict nil)]))
+
+(defn next-round
+  "Advance the conflict round: :next-round traits whose
+   benefit round has passed expire (person-asset benefit)."
+  [state]
+  (if (nil? (:conflict state))
+    [:invalid {:code :conflict/none :msg "No active Conflict."}]
+    (let [round (inc (or (get-in state [:conflict :round]) 1))]
+      [:valid (traits/advance-round
+               (assoc-in state [:conflict :round] round)
+               round)])))
 
 (defn shortest-path
   "Breadth-first path (excluding start, including target) through
@@ -990,6 +1040,7 @@
                              :approach approach
                              :extra-zone? (boolean extra-zone?)
                              :side (or (:side spec) :pc)
+                             :destination-zone (last path)
                              :actor-id char-id}
                     :test-spec test-spec}))))))))))
 
@@ -1904,22 +1955,17 @@
                         :placement (if zone [:zone zone] [:scene])})))
 
 (defn create-zone-trait
-  "GM seeding form of a zone trait; the priced form is the
-   create-trait surplus spend with a zone target."
-  [state {:keys [zone label delta]}]
-  (cond
-    (nil? (:conflict state))
-    [:invalid {:code :conflict/none :msg "No active Conflict."}]
-    (not (contains? (get-in state [:conflict :zones]) zone))
-    [:invalid {:code :conflict/unknown-zone
-               :msg "Zone trait needs a known zone."}]
-    :else
-    [:valid (update-in state [:conflict :zone-traits zone]
-                       (fn [ts]
-                         (conj (vec ts)
-                               {:label (or label "Zone trait")
-                                :delta (or delta 1)
-                                :source {:kind :gm}})))]))
+  "GM seeding form of a zone trait: a declared named trait
+   scoped to the zone (the priced forms are the GM Threat
+   spend and the create-trait surplus spend, same record)."
+  [state {:keys [zone label delta expiry]}]
+  (traits/create-trait
+   state {:label (or label "Zone trait")
+          :scope :zone :zone zone
+          :delta (if (nil? delta) 1 delta)
+          :expiry (or expiry :scene-end)
+          :route :declared
+          :provenance {:kind :declared :source {:kind :gm}}}))
 
 ;; ---------- unified step (ADR-006): defmulti on :type ----------
 
@@ -1974,6 +2020,9 @@
 
 (defmethod step :conflict/create-zone-trait [_dataset state cmd]
   (create-zone-trait state (:spec cmd)))
+
+(defmethod step :conflict/next-round [_dataset state _cmd]
+  (next-round state))
 
 (defmethod step :conflict/attack [dataset state cmd]
   (attack dataset state (:spec cmd)))

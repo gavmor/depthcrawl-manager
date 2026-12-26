@@ -86,6 +86,50 @@
       (draw-descriptor-rows! (:rows entry) emit!
                              char-cmd confirm-armed))))
 
+(defn- draw-trait-strip!
+  "Named-trait strip on the existing surface: active traits
+   with scope/contribution/expiry/provenance/price in one
+   line, lifecycle descriptor rows (pin/unpin/expire), and
+   creation descriptor rows priced in their labels. Scope,
+   delta, and expiry are selection buttons (current item
+   bracketed); the label is a text field. No new tab, no
+   primary: Roll / Run Conflict keep loudness."
+  [strip emit! confirm-armed]
+  (when strip
+    (let [{:keys [btn inp]} (controls emit!)
+          spec (:spec strip)
+          pick (fn [label key value]
+                 (fn [] (btn (labels/bracket
+                              (= value (get spec key)) label)
+                             (ui-set key value))))]
+      (separator)
+      (text "Named traits")
+      (when-let [form (:form strip)]
+        (components/amber!
+         (str "Form: " (:label form))))
+      (doseq [entry (:traits strip)]
+        (components/amber! (:line entry))
+        (draw-descriptor-rows! (:rows entry) emit!
+                               char-cmd confirm-armed))
+      (inp "##trait-label" (:label spec) 300.0
+           (fn [v] (ui-set :trait-label v)))
+      (components/row!
+       (pick "Scene" :trait-scope :scene)
+       (pick "Zone" :trait-scope :zone)
+       (pick "Character" :trait-scope :character)
+       (pick "Combatant" :trait-scope :combatant))
+      (components/row!
+       (pick "Difficulty -1" :trait-delta -1)
+       (pick "Difficulty 0" :trait-delta 0)
+       (pick "Difficulty +1" :trait-delta 1))
+      (components/row!
+       (pick "Expires scene end" :trait-expiry :scene-end)
+       (pick "Pinned" :trait-expiry :pinned)
+       (pick "Expires next round" :trait-expiry :next-round))
+      (draw-descriptor-rows! (:creation-rows strip) emit!
+                             char-cmd confirm-armed))))
+
+
 (defn- draw-roster! [slice emit!]
   (let [{:keys [btn check]} (controls emit!)
         ch (:active slice)]
@@ -605,6 +649,8 @@
       nil)
     (draw-banked-strip! (:banked-items pt) emit!
                         (:confirm-armed slice))
+    (draw-trait-strip! (:traits pt) emit!
+                       (:confirm-armed slice))
     (when ledger
       (separator)
       (text (str "Pool ledger (" (:entry-count ledger) " entries)"))
@@ -917,6 +963,10 @@
          (get-in conf [:initiative :enemy-rows]) emit!
          (fn [cmd] {:cmd :conflict-cmd :event cmd})
          (:confirm-armed slice))
+        (text (str "Round " (:round conf)))
+        (btn "Next round (expire next-round traits)"
+             {:cmd :conflict-cmd
+              :event {:type :conflict/next-round}})
         (components/row!
          #(btn "Keep the Initiative (pass to ally)"
                (:can-keep-initiative? conf)
@@ -1527,6 +1577,8 @@
      (if-not (:active slice)
        (text "Create a character in Setup & Party first.")
        (do (draw-conflict! slice emit!)
+           (draw-trait-strip! (:traits slice) emit!
+                              (:confirm-armed slice))
            (separator)
            (components/muted!
             "Occasional: determination & extended tests")

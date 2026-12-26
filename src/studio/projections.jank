@@ -13,6 +13,7 @@
             [depthcrawl.descriptors :as descriptors]
             [depthcrawl.character.test :as ptest]
             [depthcrawl.character.banked :as banked]
+            [depthcrawl.character.traits :as traits]
             [depthcrawl.character.house :as house]
             [depthcrawl.character.advancement :as advancement]
             [kit.ui-facade :as facade]))
@@ -58,6 +59,42 @@
                                     (or (:seen-teach-keys ui)
                                         #{})))})
         (banked/items party)))
+
+(defn trait-strip
+  "Named traits with lifecycle rows plus creation rows on the
+   existing surface (gaps 55/60/68/69/71/72): GM Threat spend,
+   declared free, Face Dance form when held. The composing
+   spec (label/scope/delta/expiry) rides in ui; projections
+   declare consequence through facade-row, panes render."
+  [dataset party ui]
+  (let [ui (or ui {})
+        spec {:label (or (:trait-label ui) "Leaking fuel")
+              :scope (or (:trait-scope ui) :scene)
+              :delta (if (contains? ui :trait-delta)
+                       (:trait-delta ui) 1)
+              :expiry (or (:trait-expiry ui) :scene-end)
+              :target-id (:active-id party)
+              :actor-id (:active-id party)
+              :zone (first (keys (get-in party
+                                         [:conflict :zones])))}
+        seen (or (:seen-teach-keys ui) #{})]
+    {:spec spec
+     :traits (mapv (fn [trait]
+                     {:id (:id trait) :trait trait
+                      :label (:label trait)
+                      :scope (:scope trait)
+                      :delta (:delta trait)
+                      :expiry (:expiry trait)
+                      :pinned? (boolean (:pinned? trait))
+                      :status (:status trait)
+                      :line (traits/trait-line trait)
+                      :rows (mapv facade-row
+                                  (traits/lifecycle-rows
+                                   party trait seen))})
+                   (traits/active-traits party))
+     :creation-rows (mapv facade-row
+                          (traits/creation-rows party spec seen))
+     :form (get-in party [:characters (:active-id party) :form])}))
 
 ;; ---------- defaults (placeholder shapes owned by read side) ----------
 
@@ -560,7 +597,8 @@
         ch (when t (get (:characters party) (:actor-id t)))
         seen (or (:seen-teach-keys ui) #{})]
     (if (nil? t)
-      {:state :none :can-declare? (some? (:active-id party))}
+      {:state :none :can-declare? (some? (:active-id party))
+       :traits (trait-strip dataset party ui)}
       {:state tg
        :test t
        :actor-id (:actor-id t) :skill (:skill t) :drive (:drive t)
@@ -666,6 +704,7 @@
                                       :test/failure-consequence
                                       :choice :none}}]))))
        :banked-items (banked-strip dataset party ui)
+       :traits (trait-strip dataset party ui)
        :result (:result t)
        :surplus-spends (:surplus-spends t)})))
 
@@ -679,6 +718,7 @@
              steps (if extra? 2 1)
              from (get (:asset-zones c) :asset-1)]
          {:active? true
+          :round (or (:round c) 1)
           :type (:type c)
           :domain-label (:label domain-def)
           :zone-kind (:zone-kind domain-def)
@@ -876,6 +916,7 @@
    :active (character-sheet dataset party ui)
    :options (or (:character dataset) {})
    :resource-bar (resource-bar party)
+   :traits (trait-strip dataset party ui)
    :skill-roller (skill-roller party ui)
    :conflict (conflict-pane party ui)
    :conflict-domains
@@ -1594,6 +1635,7 @@
                  (vals (:characters party)))
          (character/ledger-invariants-hold? party)
          (character/banked-invariants-hold? party)
+         (character/trait-invariants-hold? party)
          (character/advancement-ledger-invariants-hold? party)
          ;; carried asset effective zone equals carrier zone,
          ;; and the derived cache agrees with the derivation

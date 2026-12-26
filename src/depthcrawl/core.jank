@@ -266,7 +266,7 @@
                      :session s2)])
 
     (contains? #{"party" "char" "pool" "advancement" "test" "banked"
-                 "house"}
+                 "house" "trait"}
                (namespace (:type cmd)))
     (let [r (character-step* dataset (:party campaign) cmd)]
       (if (= :valid (first r))
