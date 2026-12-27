@@ -62,6 +62,7 @@
       (click! "New Adventure (Threat reset, Determination refresh)")
       (click! "Threat +1")
       (click! "3 CONFLICT")
+      (click! "Threat +1")
       (click! "Add trait (GM) (spend 2 Threat)")
       (assert-label! "Leaking fuel [scene")
       (assert-label! "via gm-threat-spend (spend 2 Threat)")
