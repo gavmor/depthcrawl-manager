@@ -37,7 +37,7 @@
 
 (defn- click! [label]
   (check! (td/click! label) (str "click " label))
-  (check! (td/step! 2) (str "settle after " label))
+  (check! (td/step! 6) (str "settle after " label))
   (println "  ok click:" label))
 
 (defn -main [& _args]
