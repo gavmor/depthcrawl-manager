@@ -1086,9 +1086,8 @@
           ui (:ui slice) cdata (:options slice)
           pool (fn [p d] (char-cmd {:type :pool/adjust :pool p
                                     :delta d}))]
-      (components/pane!
-       "utilities" nil nil inner-w 96.0 false (components/rail-bg)
-       (fn [] (components/row!
+      (do
+       (components/row!
           #(components/badge! :momentum
                               (str "Momentum " (:momentum r) "/"
                                    (:momentum-cap r)))
@@ -1124,7 +1123,7 @@
              (components/teal!
               (str (pr-str (:dice lr)) " "
                    (:successes lr) " successes "
-                   (if (:passed? lr) "PASSED" "failed"))))))))))
+                   (if (:passed? lr) "PASSED" "failed")))))))))
 
 (defn- draw-setup-controls! [slice emit! view-state & [setup]]
   (let [{:keys [btn inp combo]} (controls emit!)
