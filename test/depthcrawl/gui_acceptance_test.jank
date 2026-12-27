@@ -50,6 +50,7 @@
             "connect-process!")
     (try
       (check! (td/step! 3) "settle initial frames")
+      (click! "3 CONFLICT")
       (assert-label! "Named traits")
       (assert-label! "Add trait (GM) (spend 2 Threat)")
       (assert-label! "Declare trait (free)")
