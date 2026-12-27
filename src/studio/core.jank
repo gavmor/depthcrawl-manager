@@ -566,7 +566,7 @@
       (panes/draw-header! (:header view) emit! inner-w)
       (panes/draw-pinned-strip! (:pinned-scene view) emit!
                                 inner-w)
-      (panes/draw-utilities-bar! (:utilities-bar view) emit!
+      (panes/draw-utilities-bar! (get-in view [:character :utilities-bar]) emit!
                                  inner-w)
       (when (= 1 (:frames @app-state)) (debug! "draw pane" (:view @app-state)))
       (case (:view @app-state)
