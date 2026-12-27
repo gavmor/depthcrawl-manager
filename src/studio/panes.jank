@@ -1087,7 +1087,7 @@
           pool (fn [p d] (char-cmd {:type :pool/adjust :pool p
                                     :delta d}))]
       (components/pane!
-       "utilities" nil nil inner-w 58.0 false (components/rail-bg)
+       "utilities" nil nil inner-w 96.0 false (components/rail-bg)
        (fn [] (components/row!
           #(components/badge! :momentum
                               (str "Momentum " (:momentum r) "/"
