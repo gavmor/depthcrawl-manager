@@ -1557,8 +1557,10 @@
            ;; persistent tabletop utilities: Momentum/Threat +
            ;; active-PC 2d20 roller, visible in Delve + Conflict
            :utilities-bar
-           {:visible? (if (contains? ui :campaign-active?)
-                        (:campaign-active? ui) true)
+           {:visible? (and (if (contains? ui :campaign-active?)
+                             (:campaign-active? ui) true)
+                           (contains? #{:delve :conflict}
+                                      (:view ui)))
             :visual {:theme (or (:theme ui) :parchment)
                     :contrast-floor 4.5
                     :canvas (if (= :ibad (:theme ui))
