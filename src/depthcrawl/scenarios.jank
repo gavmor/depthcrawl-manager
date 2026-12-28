@@ -3135,7 +3135,7 @@
                    (projections/invariants-hold? p)))}
    {:name "ap/kanly-ep2-architect-extended-investigation"
     :context :character
-    :provenance {:source :naive-kanly-ep2-m6 :dice :stated
+    :provenance {:source :naive-kanly-ep2-m6 :dice :partially-stated
                  :requirement :reconstructed}
     :init (fn [_] (ap-party))
     :cmds [{:type :extended/start :id :architect-investigation
@@ -3650,7 +3650,7 @@
    {:name "ap/naive-garblag-m3-pranabindu-reroll"
     :context :character
     :provenance {:source :naive-garblag-b1-s4-m3
-                 :prices :stated}
+                 :prices :stated :dice :reconstructed}
     :init (fn [_] (-> (ap-party {:pools {:momentum 2
                                          :threat 0}})
                       (assoc-in [:characters :cassandra :talents]
@@ -4865,6 +4865,643 @@
                                   (= -10 (:applied %)))
                             (:advancement-ledger p)))
                      (projections/invariants-hold? p))))}
+
+   ;; ---- Batch C promotion (2026-12-28): Shifting Sands
+   ;; E15+E18, Kanly ep2, Garblag b1-s4, per
+   ;; docs/promotion-shortlist.md. Stated dice, prices, pool
+   ;; totals, and outcomes are binding; per-field provenance
+   ;; separates stated from reconstructed. Divergences are
+   ;; named and asserted as current app behaviour; the
+   ;; corresponding naive entries stay red in the ledger.
+   {:name "ap/ss-e15-one-asset-attach-zone-traits-gap"
+    :context :campaign
+    :provenance {:source :batch-c-e15 :prices :stated
+                 :pools :stated :dice :reconstructed
+                 :divergence :no-one-asset-move-limit}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (assoc (ss-party {:pools {:momentum 2 :threat 4}})
+                     :active-id :saba)
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish {:z0 #{:z1} :z1 #{:z0}})
+               :asset-zones {:thopter :z0 :bomber :z0}
+               :assets {:thopter {:owner :saba :quality 0
+                                  :label "Thopter"}
+                        :bomber {:owner :guard :quality 0
+                                 :label "Bomber"}}
+               :combatants {:saba {:side :pc :tier :pc :skill 6
+                                   :zone :z0}
+                            :guard {:side :enemy :tier :notable
+                                    :skill 6 :zone :z0}}})))
+    :cmds [{:type :conflict/place-asset
+            :spec {:asset-id :thopter
+                   :placement [:carrier :saba]}}
+           {:type :conflict/create-zone-trait
+            :spec {:zone :z1 :label "Colossal" :delta 0}}
+           {:type :conflict/declare-move
+            :spec {:asset-id :thopter :path [:z1]
+                   :approach :subtly
+                   :test-spec {:char-id :saba :skill :move
+                               :drive :duty :focus? true}}}
+           {:type :test/resolve :dice [2 9]}
+           ;; GAP 78: a second asset move in the same turn is
+           ;; accepted; the table allows one asset move, with
+           ;; free attach/detach in the same zone (2:43-6:38).
+           {:type :conflict/declare-move
+            :spec {:asset-id :thopter :path [:z0]
+                   :approach :subtly
+                   :test-spec {:char-id :saba :skill :move
+                               :drive :duty :focus? true}}}
+           {:type :test/resolve :dice [2 9]}]
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= :z0 (get-in p [:conflict :asset-zones
+                                       :thopter]))
+                     (= [:carrier :saba]
+                        (get-in p [:conflict :asset-placements
+                                   :thopter]))
+                     (= 1 (count (get-in p [:conflict
+                                            :zone-traits :z1])))
+                     (= 4 (get-in p [:pools :momentum]))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/ss-e15-keep-price-ladder-declined"
+    :context :campaign
+    :provenance {:source :batch-c-e15 :prices :stated
+                 :pools :stated :dice :reconstructed}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (assoc (ss-party {:pools {:momentum 2 :threat 4}})
+                     :active-id :saba)
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish {:z0 #{:z1} :z1 #{:z0}})
+               :asset-zones {:thopter :z0}
+               :assets {:thopter {:owner :saba :quality 0
+                                  :label "Thopter"}}
+               :combatants {:saba {:side :pc :tier :pc :skill 6
+                                   :zone :z0}
+                            :guard {:side :enemy :tier :notable
+                                    :skill 6 :zone :z1}}})))
+    :cmds [{:type :conflict/declare-move
+            :spec {:asset-id :thopter :path [:z1]
+                   :approach :subtly
+                   :test-spec {:char-id :saba :skill :move
+                               :drive :duty :focus? true}}}
+           {:type :test/resolve :dice [2 9]}
+           {:type :conflict/keep-initiative
+            :spec {:side :pc :mode :extra-action}}
+           {:cmd {:type :conflict/keep-initiative
+                  :spec {:side :pc :mode :extra-action}}
+            :expect-invalid? true
+            :expect-code :conflict/keep-initiative-locked}]
+    ;; narrated (5:38-6:38, 32:51, 43:03): subtle success
+    ;; keeps free, standard keep 2 Momentum, +2 Threat form
+    ;; offered and declined twice. Threat stays audited 4.
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= :pc (get-in p [:conflict
+                                       :last-kept-side]))
+                     (= 4 (get-in p [:pools :threat]))
+                     (= 3 (get-in p [:pools :momentum]))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/ss-e15-scout-colossal-search-complication-worn"
+    :context :character
+    :provenance {:source :batch-c-e15 :successes :stated
+                 :difficulty :stated :prices :stated
+                 :dice :reconstructed
+                 :pools :table-arithmetic-unreconciled}
+    :init (fn [_] (assoc (ss-party {:pools {:momentum 5
+                                            :threat 4}})
+                         :active-id :janus))
+    :cmds [{:type :test/declare :actor-id :janus
+            :skill :discipline :drive :duty
+            :base-difficulty 0 :focus? true
+            :focus-label "Scouting"}
+           {:type :test/add-difficulty :delta 1 :kind :trait
+            :label "Kept initiative"}
+           {:type :test/buy-die :payment :momentum}
+           {:type :test/resolve :dice [2 5 20]}
+           {:type :test/spend-surplus :on :obtain-information
+            :amount 2 :label "Search colossal Zone 2"}
+           {:type :test/spend-surplus :on :obtain-information
+            :amount 1 :label "Search Zone 3"}]
+    ;; narrated (13:44-19:53): 4 successes incl. a stated
+    ;; 20, Difficulty 1 from kept initiative, yield 3,
+    ;; complication buy-off 2 Momentum/2 Threat declined,
+    ;; colossal search costs 2, ordinary 1. Pool arithmetic
+    ;; at the table does not reconcile; fixture Momentum is
+    ;; reconstructed and the discrepancy is counters evidence.
+    :expect (fn [p]
+              (and (= 4 (:successes (:last-skill-test p)))
+                   (= 1 (:difficulty (:last-skill-test p)))
+                   (= 1 (:complications (:last-skill-test p)))
+                   (= 3 (get-in p [:pools :momentum]))
+                   (= 2 (count (get-in p [:pending-test 1
+                                          :surplus-spends])))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/ss-e15-commanded-unit-standstill-divergence"
+    :context :character
+    :provenance {:source :batch-c-e15 :dice :stated
+                 :successes :stated :prices :stated
+                 :divergence :no-commanded-unit-hp}
+    :init (fn [_] (-> (ss-party {:pools {:momentum 0
+                                         :threat 4}})
+                      (assoc :active-id :saba)
+                      (assoc-in [:characters :saba
+                                 :skills :battle] 8)))
+    :cmds [{:type :pool/adjust :pool :threat :delta -3}
+           {:type :test/declare :actor-id :saba
+            :skill :battle :drive :duty
+            :base-difficulty 6 :focus? true
+            :focus-label "Short Blades"}
+           {:type :test/add-ally :ally-id :janus}
+           {:type :test/resolve :dice [8 2]
+            :ally-dice {:janus 10}}]
+    ;; narrated (39:01-48:41): GM buys dice 1 then 2 Threat
+    ;; (Threat 4 -> 1), commanded unit Discipline 5 as HP,
+    ;; 2 points per success; defence 8+2 crits + soldier 10
+    ;; = 5 successes, attack 1+4+13 = 5, standstill. App
+    ;; has no commanded-unit HP or tie state: 5 against an
+    ;; effective Difficulty 6 is a plain failure (gap 79).
+    :expect (fn [p]
+              (and (= 5 (:successes (:last-skill-test p)))
+                   (not (:passed? (:last-skill-test p)))
+                   (= 1 (get-in p [:pools :threat]))
+                   (nil? (:conflict p))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/ss-e18-saba-subtle-retreat-third-die-gap"
+    :context :campaign
+    :provenance {:source :batch-c-e18 :successes :stated
+                 :difficulty :stated :dice :reconstructed
+                 :divergence :no-subtle-third-die-source}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (assoc (ss-party {:pools {:momentum 0 :threat 0}})
+                     :active-id :saba)
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish {:z0 #{:z1} :z1 #{:z0}})
+               :asset-zones {:saba-asset :z1}
+               :assets {:saba-asset {:owner :saba :quality 0
+                                     :label "Saba"}}
+               :combatants {:saba {:side :pc :tier :pc :skill 6
+                                   :zone :z1}
+                            :guard {:side :enemy :tier :notable
+                                    :skill 6 :zone :z1}}})))
+    :cmds [{:type :conflict/declare-move
+            :spec {:asset-id :saba-asset :path [:z0]
+                   :approach :subtly
+                   :test-spec {:char-id :saba :skill :move
+                               :drive :duty :focus? true}}}
+           {:type :test/resolve :dice [2 9 18]}
+           {:type :conflict/keep-initiative
+            :spec {:side :pc :mode :extra-action}}]
+    ;; narrated (4:27-5:19): subtle move, 3 dice, Difficulty
+    ;; 2, 3 successes, +1 Momentum, free keep. GAP 80: the
+    ;; subtle third die has no priced or labelled source in
+    ;; app; faces are reconstructed to the stated total.
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= 3 (:successes (:last-skill-test p)))
+                     (= :z0 (get-in p [:conflict :asset-zones
+                                       :saba-asset]))
+                     (= 1 (get-in p [:pools :momentum]))
+                     (= :pc (get-in p [:conflict
+                                       :last-kept-side]))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/ss-e18-carryall-determination-refused-gap"
+    :context :character
+    :provenance {:source :batch-c-e18 :dice :stated
+                 :successes :stated
+                 :divergence :no-multi-faction-pool-or-cargo}
+    :init (fn [_] (assoc (ss-party {:pools {:momentum 1
+                                            :threat 0}})
+                         :active-id :saba))
+    :cmds [{:type :pool/adjust :pool :momentum :delta -1}
+           {:type :test/declare :actor-id :saba
+            :skill :battle :drive :duty :base-difficulty 2}
+           {:type :test/resolve :dice [12 14]}]
+    ;; narrated (7:20-9:30): Determination proposed twice,
+    ;; refused ("not your character"), allied faction spends
+    ;; its last Momentum on defence 14+14+18 = 2, attack
+    ;; 12+14 = 2 wins, carryall taken out and drops cargo.
+    ;; GAP 81: one party pool, no allied-faction Momentum,
+    ;; interference complication, or cargo state.
+    :expect (fn [p]
+              (and (= 2 (:successes (:last-skill-test p)))
+                   (:passed? (:last-skill-test p))
+                   (= 0 (get-in p [:pools :momentum]))
+                   (= 1 (get-in p [:characters :saba
+                                   :determination]))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/ss-e18-failed-subtle-enemy-shifts-bomber"
+    :context :campaign
+    :provenance {:source :batch-c-e18 :successes :stated
+                 :dice :reconstructed
+                 :divergence :no-carried-by-faction-immunity}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (assoc (ss-party {:pools {:momentum 0 :threat 1}})
+                     :active-id :saba)
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish {:z0 #{:z1} :z1 #{:z0}})
+               :asset-zones {:bomber :z1 :saba-asset :z1}
+               :assets {:bomber {:owner :guard :quality 0
+                                 :label "Bomber"}
+                        :saba-asset {:owner :saba :quality 0
+                                     :label "Saba"}}
+               :combatants {:saba {:side :pc :tier :pc :skill 6
+                                   :zone :z0}
+                            :guard {:side :enemy :tier :notable
+                                    :skill 6 :zone :z1}}})))
+    :cmds [{:type :conflict/declare-move
+            :spec {:asset-id :saba-asset :path [:z0]
+                   :approach :subtly
+                   :test-spec {:char-id :saba :skill :move
+                               :drive :duty :focus? true}}}
+           {:type :test/resolve :dice [18 19]}
+           {:type :conflict/shift-asset
+            :spec {:asset-id :bomber :to-zone :z0
+                   :kind :opposing}}]
+    ;; narrated (22:23-23:47): Harkonnen subtle move fails
+    ;; with 1 success, Fremen shift the bomber south; the
+    ;; carried harvester cannot be shifted because another
+    ;; faction carries it. Shift representable; carried-by-
+    ;; faction immunity and three-faction turns are gap 81.
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (not (:passed? (:last-skill-test p)))
+                     (= :z0 (get-in p [:conflict :asset-zones
+                                       :bomber]))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/ss-e18-raised-keep-mixed-payment-divergence"
+    :context :campaign
+    :provenance {:source :batch-c-e18 :dice :stated
+                 :prices :stated :pools :stated
+                 :divergence :no-bonus-success-payment}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (assoc (ss-party {:pools {:momentum 0 :threat 1}})
+                     :active-id :saba)
+              {:type :skirmish
+               :zones (conflict/zone-graph
+                       :skirmish {:z0 #{:z1} :z1 #{:z0}})
+               :asset-zones {:fremen-asset :z0}
+               :assets {:fremen-asset {:owner :saba
+                                       :quality 0
+                                       :label "Fremen"}}
+               :combatants {:saba {:side :pc :tier :pc :skill 6
+                                   :zone :z1}
+                            :guard {:side :enemy :tier :notable
+                                    :skill 6 :zone :z0}}})))
+    :cmds [{:type :conflict/declare-move
+            :spec {:asset-id :fremen-asset :path [:z1]
+                   :approach :subtly
+                   :test-spec {:char-id :saba :skill :move
+                               :drive :duty :focus? true}}}
+           {:type :test/resolve :dice [1 3]}
+           ;; Table pays raised cost 2 as 1 spare success +
+           ;; 1 Threat (Threat audited 1). App cost-modifier
+           ;; charges the whole 2 in Threat: invalid here.
+           {:cmd {:type :conflict/keep-initiative
+                  :spec {:side :enemy :mode :extra-action
+                         :cost-modifier 2
+                         :cost-modifier-label
+                         "Enemy keep cost +2"}}
+            :expect-invalid? true}]
+    ;; narrated (19:28-22:23): Fremen subtle dice 1+3 = 3
+    ;; successes, keep cost raised +2, warning makes the
+    ;; attack Difficulty 3, attack 11+14 = 2 fails. GAP 80:
+    ;; mixed bonus-success/Threat payment unrepresentable.
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= 3 (:successes (:last-skill-test p)))
+                     (= 1 (get-in p [:pools :threat]))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/ss-e18-determination-plus-one-divergence"
+    :context :character
+    :provenance {:source :batch-c-e18 :dice :stated
+                 :difficulty :stated :prices :stated
+                 :divergence :determination-plus-one-vs-plus-two}
+    :init (fn [_] (assoc (ss-party {:pools {:momentum 5
+                                            :threat 0}})
+                         :active-id :saba))
+    :cmds [{:type :test/declare :actor-id :saba
+            :skill :battle :drive :duty
+            :base-difficulty 3 :focus? true
+            :focus-label "Short Blades"}
+           {:type :test/add-difficulty :delta -1 :kind :asset
+            :label "Crysknife"}
+           {:type :test/rule-statement :ruling :applies}
+           {:type :test/add-automatic-successes :successes 2
+            :kind :determination :label "Determination"}
+           {:type :test/add-ally :ally-id :janus}
+           {:type :test/buy-die :payment :momentum}
+           {:type :test/buy-die :payment :momentum}
+           {:type :test/resolve :dice [11 16 8 3]
+            :ally-dice {:janus 12}}]
+    ;; narrated (25:39-27:22): defence crit Difficulty 3,
+    ;; crysknife lowers to 2, help die 12, Determination
+    ;; spent for ONE automatic success, two dice bought,
+    ;; faces 11+16+8+3, total 6 successes. App Determination
+    ;; is +2 and statement-gated: total 7 here, asserted as
+    ;; the divergence (gap 82), not translated away.
+    :expect (fn [p]
+              (and (= 2 (:difficulty (:last-skill-test p)))
+                   (= 7 (:successes (:last-skill-test p)))
+                   (= 0 (get-in p [:characters :saba
+                                   :determination]))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/kanly-ep2-determination-converts-twenty-driven-gap"
+    :context :character
+    :provenance {:source :batch-c-kanly-ep2
+                 :difficulty :stated :successes :stated
+                 :pools :stated :dice :reconstructed
+                 :divergence :no-convert-a-die-or-driven}
+    :init (fn [_] (ap-party {:pools {:momentum 4 :threat 0}}))
+    :cmds [{:type :test/declare :skill :discipline
+            :drive :duty :base-difficulty 3 :focus? true
+            :focus-label "Observation"}
+           {:type :test/rule-statement :ruling :applies}
+           {:type :test/add-automatic-successes :successes 2
+            :kind :determination :label "Determination"}
+           {:type :test/resolve :dice [2 20]}
+           {:type :test/spend-surplus :on :obtain-information
+            :amount 1
+            :label "Hunter-seeker: Harkonnen delegation"}]
+    ;; narrated (0:19:35-0:26:07): Passive Scrutiny free
+    ;; question, Discipline/Duty Difficulty 3, Advisor
+    ;; declined, Determination preloads an automatic 1,
+    ;; Driven roll regains it, 4 successes, rolled 20
+    ;; converted so no complication, Momentum stays 4,
+    ;; surplus buys Harkonnen origin. App +2 leaves the
+    ;; 20's complication banked and has no Driven regain
+    ;; or Passive Scrutiny (gap 83).
+    :expect (fn [p]
+              (and (= 4 (:successes (:last-skill-test p)))
+                   (= 1 (:complications (:last-skill-test p)))
+                   (= 4 (get-in p [:pools :momentum]))
+                   (= 0 (get-in p [:characters :cassandra
+                                   :determination]))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/kanly-ep2-crysknife-master-momentum-on-success-gap"
+    :context :character
+    :provenance {:source :batch-c-kanly-ep2
+                 :difficulty :stated :successes :stated
+                 :prices :stated :dice :reconstructed
+                 :divergence :no-momentum-on-success-talent}
+    :init (fn [_] (assoc-in (ap-party {:pools {:momentum 2
+                                               :threat 6}})
+                            [:characters :cassandra
+                             :skills :move] 7))
+    :cmds [{:type :test/declare :skill :move :drive :power
+            :base-difficulty 3 :focus? true
+            :focus-label "Precision"}
+           {:type :test/buy-die :payment :momentum}
+           {:type :test/resolve :dice [2 9 12]}]
+    ;; narrated (0:27:37-0:32:50): Subtle Step Move/Power
+    ;; Difficulty 3, spend 1 Momentum for three dice,
+    ;; 4 successes, Crysknife Master generates free
+    ;; Momentum on success, wheel confusion follows. App
+    ;; banks only the 1 surplus; no Momentum-on-success
+    ;; talent effect kind (gap 83).
+    :expect (fn [p]
+              (and (= 4 (:successes (:last-skill-test p)))
+                   (= 2 (get-in p [:pools :momentum]))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/kanly-ep2-disarm-diff-four-complication-bite-poisoned"
+    :context :character
+    :provenance {:source :batch-c-kanly-ep2
+                 :difficulty :stated :successes :stated
+                 :prices :stated :dice :reconstructed}
+    :init (fn [_] (ap-party {:pools {:momentum 2 :threat 0}}))
+    :cmds [{:type :test/declare :skill :battle :drive :duty
+            :base-difficulty 4 :focus? true
+            :focus-label "Duelling"}
+           {:type :test/buy-die :payment :momentum}
+           {:type :test/resolve :dice [2 3 20]}
+           {:type :trait/create
+            :spec {:label "Poisoned" :scope :character
+                   :target-id :cassandra :delta 1
+                   :expiry :scene-end :route :declared
+                   :provenance {:kind :complication}}}]
+    ;; narrated (0:43:23-0:55:35): espionage contest, Baron
+    ;; Battle/Duty spends 1 Momentum, Difficulty 4, exactly
+    ;; 4 successes, complication manifests as throat bite,
+    ;; Poisoned trait added; Caelan then strikes with
+    ;; Determination and the gola does not stop. No zones,
+    ;; initiative, or defeat track at the table (gap 84).
+    :expect (fn [p]
+              (and (= 4 (:successes (:last-skill-test p)))
+                   (= 4 (:difficulty (:last-skill-test p)))
+                   (= 1 (:complications (:last-skill-test p)))
+                   (boolean (some #(= "Poisoned" (:label %))
+                                  (:traits p)))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/kanly-ep2-pranabindu-enabler-determination-seventeen-gap"
+    :context :character
+    :provenance {:source :batch-c-kanly-ep2 :dice :stated
+                 :difficulty :reconstructed
+                 :divergence :pranabindu-enabler-vs-reroll}
+    :init (fn [_] (ap-party {:pools {:momentum 0 :threat 0}}))
+    :cmds [{:type :test/declare :skill :discipline
+            :drive :power :base-difficulty 2}
+           {:type :test/rule-statement :ruling :applies}
+           {:type :test/add-automatic-successes :successes 2
+            :kind :determination :label "Determination"}
+           {:type :test/resolve :dice [17 9]}]
+    ;; narrated (1:05:37-1:08:32): Prana-Bindu pressure
+    ;; points slow the poison, third Determination spend
+    ;; takes the critical on a stated 17, Baron stays
+    ;; alive, no Driven regain stated. App Prana-Bindu is
+    ;; a priced reroll, not a free enabler (gap 83).
+    :expect (fn [p]
+              (and (= [17 9] (:dice (:last-skill-test p)))
+                   (:passed? (:last-skill-test p))
+                   (= 0 (get-in p [:characters :cassandra
+                                   :determination]))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/kanly-ep2-mind-palace-diff-zero-sappho-extra-die"
+    :context :character
+    :provenance {:source :batch-c-kanly-ep2 :dice :stated
+                 :difficulty :stated :successes :stated
+                 :divergence :surplus-conversion-unreconciled}
+    :init (fn [_] (-> (ap-party {:pools {:momentum 0
+                                         :threat 0}})
+                      (assoc :active-id :pyrrha)
+                      (update-in [:characters :pyrrha :talents]
+                                 conj {:id :mind-palace})))
+    :cmds [{:type :test/declare :actor-id :pyrrha
+            :skill :understand :drive :truth
+            :base-difficulty 0 :focus? true
+            :focus-label "Data Analysis"}
+           {:type :test/apply-talent :talent-id :mind-palace
+            :effect-kind :recall-enabler}
+           {:type :test/buy-die :payment :threat}
+           {:type :test/resolve :dice [20 15 2]}]
+    ;; narrated (1:21:57-1:29:27): Mind Palace recall
+    ;; Difficulty 0, Sappho improvised as extra die after
+    ;; redundant-focus rejection, faces 20+15+2 = 3
+    ;; successes, GM calls it equivalent to four and
+    ;; questions one-for-one; 20 complication unmentioned;
+    ;; investigator asset handed to the Mentat. Surplus
+    ;; conversion and asset handoff are gap 84.
+    :expect (fn [p]
+              (and (= 3 (:successes (:last-skill-test p)))
+                   (= 0 (:difficulty (:last-skill-test p)))
+                   (= 1 (:complications (:last-skill-test p)))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/garblag-b1s4-mixed-conflict-espionage-first-gap"
+    :context :campaign
+    :provenance {:source :batch-c-garblag-b1s4
+                 :declaration :stated
+                 :divergence :no-mixed-conflict-type}
+    :init (fn [ds]
+            (campaign-fixture
+             ds {}
+             (ss-started
+              (ap-party {:pools {:momentum 0 :threat 0}})
+              {:type :espionage
+               :zones (conflict/zone-graph
+                       :espionage {:alley #{:roof}
+                                   :roof #{:alley}})
+               :asset-zones {:blade :alley}
+               :assets {:blade {:owner :cassandra
+                                :quality 0 :label "Blade"}}
+               :combatants
+               {:cassandra {:side :pc :tier :pc :skill 6
+                            :zone :alley}
+                :guard {:side :enemy :tier :notable
+                        :skill 6 :zone :roof}}})))
+    :cmds []
+    ;; narrated (0:13:02-0:13:28): mixed skirmish/
+    ;; espionage/intrigue declared, run initially as
+    ;; espionage, breakdown conditional and never formally
+    ;; re-declared. App conflict type is one keyword; no
+    ;; secondary types or breakdown transition (gap 85).
+    ;; Naive M1 overstates this as a breakdown event and
+    ;; stays red.
+    :expect (fn [c]
+              (let [p (:party c)]
+                (and (= :espionage
+                        (get-in p [:conflict :type]))
+                     (nil? (get-in p [:conflict :types]))
+                     (projections/invariants-hold? p))))}
+   {:name "ap/garblag-b1s4-pranabindu-hearing-postroll-threat-die"
+    :context :character
+    :provenance {:source :batch-c-garblag-b1s4 :dice :stated
+                 :difficulty :stated :prices :stated
+                 :divergence :no-postroll-die-purchase}
+    :init (fn [_] (assoc-in (ap-party {:pools {:momentum 1
+                                               :threat 2}})
+                            [:characters :cassandra
+                             :skills :discipline] 8))
+    :cmds [{:type :test/declare :skill :discipline
+            :drive :truth :base-difficulty 4 :focus? true
+            :focus-label "Observe"}
+           {:type :test/resolve :dice [1 10 14]}
+           ;; Table rerolls 14 -> 20, then GM allows buying
+           ;; another die after the roll for 1 Threat; extra
+           ;; die 10 makes the 4th success, complication
+           ;; retained. App buys only before resolve.
+           {:cmd {:type :test/buy-die :payment :threat}
+            :expect-invalid? true}]
+    ;; narrated (0:59:53-1:03:16): Difficulty 4, dice
+    ;; 1+10+14 = 3 successes, reroll to 20 complication,
+    ;; post-roll Threat die 10 = 4th success. GAP 86.
+    :expect (fn [p]
+              (and (= 3 (:successes (:last-skill-test p)))
+                   (not (:passed? (:last-skill-test p)))
+                   (= 2 (get-in p [:pools :threat]))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/garblag-b1s4-dayla-distributed-successes-gap"
+    :context :character
+    :provenance {:source :batch-c-garblag-b1s4 :dice :stated
+                 :successes :stated :difficulty :reconstructed
+                 :divergence :no-success-allocation}
+    :init (fn [_] (ap-party {:pools {:momentum 0 :threat 0}}))
+    :cmds [{:type :test/declare :skill :communicate
+            :drive :duty :base-difficulty 1 :focus? true
+            :focus-label "Oratory"}
+           {:type :test/resolve :dice [6 6]}]
+    ;; narrated (1:25:19-1:26:44): Communicate/Duty, dice
+    ;; two 6s = 4 successes distributed 1 to self, 3 across
+    ;; everybody else so allies converge on time. App banks
+    ;; surplus as Momentum; per-actor allocation of
+    ;; successes has no state (gap 87).
+    :expect (fn [p]
+              (and (= 4 (:successes (:last-skill-test p)))
+                   (= 3 (get-in p [:pools :momentum]))
+                   (nil? (:success-allocations p))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/garblag-b1s4-determination-plus-one-divergence"
+    :context :character
+    :provenance {:source :batch-c-garblag-b1s4
+                 :successes :stated :dice :reconstructed
+                 :divergence :determination-plus-one-vs-plus-two}
+    :init (fn [_] (ap-party {:pools {:momentum 0 :threat 0}}))
+    :cmds [{:type :test/declare :skill :communicate
+            :drive :duty :base-difficulty 2}
+           {:type :test/add-difficulty :delta -1 :kind :asset
+            :label "Mask of Power asset"}
+           {:type :test/rule-statement :ruling :applies}
+           {:type :test/add-automatic-successes :successes 2
+            :kind :determination :label "Determination"}
+           {:type :test/buy-die :payment :threat}
+           {:type :test/resolve :dice [9 12 13]}]
+    ;; narrated (2:32:44-2:33:59): Mask asset lowers
+    ;; Difficulty by 1, three dice, 3 successes, "make it
+    ;; four by spending a determination", aligned Duty
+    ;; statement. App Determination +2 gives 5 here; the
+    ;; +1 form is the stated divergence (gap 82), second
+    ;; table confirming E18.
+    :expect (fn [p]
+              (and (= 5 (:successes (:last-skill-test p)))
+                   (= 1 (:difficulty (:last-skill-test p)))
+                   (= 0 (get-in p [:characters :cassandra
+                                   :determination]))
+                   (projections/invariants-hold? p)))}
+   {:name "ap/garblag-b1s4-two-threat-leg-mangled"
+    :context :character
+    :provenance {:source :batch-c-garblag-b1s4
+                 :successes :stated :prices :stated
+                 :dice :reconstructed
+                 :divergence :no-consequence-severity-price}
+    :init (fn [_] (ap-party {:pools {:momentum 0 :threat 4}}))
+    :cmds [{:type :test/declare :skill :communicate
+            :drive :faith :base-difficulty 2}
+           {:type :test/resolve :dice [9 12]}
+           {:type :pool/adjust :pool :threat :delta -2}
+           {:type :trait/create
+            :spec {:label "Leg mangled" :scope :character
+                   :target-id :cassandra :delta 1
+                   :expiry :scene-end :route :declared
+                   :provenance {:kind :complication
+                                :pinned? true}}}]
+    ;; narrated (2:43:57-3:00:41): rescue roll 2 successes,
+    ;; GM spends 2 Threat not to cancel successes but to
+    ;; mangle Morgan's leg; tourniquet, prosthetic in
+    ;; epilogue. Threat debit and wound trait representable;
+    ;; price-to-severity mapping has no state (gap 88).
+    :expect (fn [p]
+              (and (= 2 (:successes (:last-skill-test p)))
+                   (:passed? (:last-skill-test p))
+                   (= 2 (get-in p [:pools :threat]))
+                   (boolean (some #(= "Leg mangled" (:label %))
+                                  (:traits p)))
+                   (projections/invariants-hold? p)))}
 
 ])
 

@@ -893,6 +893,172 @@ Glass Cannon: first full conflict taught from scratch (ep2), sandworm zone escap
 
 **Priority: Medium-High.**
 
+
+## 73. Multi-faction warfare turns and allied pools
+
+**Evidence.** Shifting Sands E15 runs four factions (Ikshana, independents, PC-directed Harkonnens, Fremen) with initiative passing faction to faction and remote command with no asset (2:43-37:36); E18 adds an allied faction with its own last Momentum point spent on defence (8:23), "only move your own assets" (1:07), allied turns that "don't count as ours" (1:10), and a worm acting at round end. Determination is refused on a non-PC defence (E18 8:13).
+
+**Current state.** Conflict is two-sided (`:pc`/`:enemy`) with one Momentum pool and one Threat pool. Allied-but-not-owned factions, per-faction pools and turn order, and remote command have no state.
+
+**Proposed change.** Faction as a first-class conflict participant with side, owner/controller, pool, and turn slot; two-sided conflicts are the two-faction special case.
+
+**Priority: High** — it is the finale pair's whole structure.
+
+## 74. Hidden assets, scouting search, and resource income
+
+**Evidence.** E15 Fremen assets are hidden until scouted (25:21); searching costs 2 in colossal zones and 1 elsewhere (18:34), revealing fighters, sappers, a 3-load spice blow, and a worm-rider across two scout turns; a dropped harvester harvests one load per turn with a worm chance, no action cost (37:51). E18 strands harvesters and counts loads aloud (2:01, 29:39).
+
+**Current state.** Assets are visible state; obtain-information spends can label a search, but searched-zone state, hidden reveal, secret GM rolls, and passive resource income do not exist.
+
+**Proposed change.** Hidden flag plus searched state per zone with trait-priced search descriptors; resource tracks with per-turn income and hazard as banked items.
+
+**Priority: High** for warfare-scale play; Medium otherwise.
+
+## 75. Asset speed, normal move, and grid adjacency
+
+**Evidence.** E15 thopter and carryall move two zones baseline, 2 Momentum for a third (4:59, 12:16, 35:30); a normal move exists beside subtle/bold, and its failure grants no enemy shift (49:33-50:12); diagonal movement is allowed on the 3x3 grid.
+
+**Current state.** Move path is one zone, or two with `:extra-zone?` at 2 Momentum; approach must be `:subtly` or `:boldly`; adjacency is graph edges with no geometry.
+
+**Proposed change.** Asset speed as data, `:normally` approach with no keep discount and no failure shift, optional grid coordinates deriving adjacency.
+
+**Priority: Medium-High.**
+
+## 76. Trait and asset die economy in conflict
+
+**Evidence.** E15 Passive Scrutiny automatic success restricted to once per conflict, converted to a Determined trait on the thopter granting a die across turns (13:57-15:00); Sappho asset grants a die for a few turns; a personality trait lowers Difficulty (28:09); the overclocked complication is +1 Difficulty removable only by the whole team's action (27:26), beside the 2 Momentum/2 Threat buy-off declined twice (17:16, 41:31).
+
+**Current state.** Named traits and banked complications exist; once-per-conflict talent budgets, trait-on-asset die grants with duration, and team-action complication removal do not.
+
+**Proposed change.** Trait records gain die-grant effect kind and remaining-duration; talent uses carry a per-conflict budget; complication removal gains an action-cost descriptor row.
+
+**Priority: Medium-High.**
+
+## 77. Environmental opponent round economy
+
+**Evidence.** E18 worm ends rounds in harvester zones, random target proposed and declined for GM fiat (13:08-14:01), thumpers redirect it by owed-aid declaration with no roll or price (16:23-19:28), worm moves south at round end (23:49). E15 harvester worm chance per turn (37:51).
+
+**Current state.** Extends gap 68: no environmental actor, round-end move, target selection, or owed-aid expenditure state.
+
+**Proposed change.** Environmental combatant with round-end descriptor rows (move, target, redirect) priced or fiat-labelled, never silent.
+
+**Priority: Medium.**
+
+## 78. One asset move per turn; free attach/detach
+
+**Evidence.** E15 teach: "You move one asset" per turn, characters attached to assets, attach/detach in the same zone costs no action (4:09-4:26). Naive E15 M1 guessed exactly this limit.
+
+**Current state.** Carrier placement and zone traits exist, attach direction is asset-to-carrier, and a second asset move in one turn is accepted, asserted by `ap/ss-e15-one-asset-attach-zone-traits-gap`.
+
+**Proposed change.** Per-turn asset-move budget in conflict state with a labelled override price; attach/detach as free same-zone commands.
+
+**Priority: Medium-High.**
+
+## 79. Commanded-unit defeat math
+
+**Evidence.** E15 commanded unit: overcome the commander's Discipline 5 as HP, every success worth 2 points, 3 successes destroys it; opposed 5 v 5 is a standstill, unit intact (43:56-48:41). Quality 1 would add a die, negated by complication.
+
+**Current state.** Attack defeat track is Skill + defensive Quality with points 2 + attacking Quality; target-asset removal is outright on success; ties are plain failures with no standstill state. Asserted by `ap/ss-e15-commanded-unit-standstill-divergence`.
+
+**Proposed change.** Commanded-unit combatant kind with commander-skill requirement and points-per-success, tie recorded as standstill.
+
+**Priority: Medium-High.**
+
+## 80. Subtle-move third die; raised keep cost paid in bonus successes
+
+**Evidence.** E18 subtle move rolls 3 dice at Difficulty 2 (4:27-5:19; rule stated E17); enemy keep cost raised +2 by talent (E16), paid as 1 spare success + 1 Threat with Threat audited at 1, warning adds Difficulty paid the same way (19:28-22:23). E15 keep ladder: free after subtle, 2 Momentum standard, +2 Threat offered and declined twice.
+
+**Current state.** Subtle grants free keep only, third die unpriced and unlabelled; `:cost-modifier` charges the whole raised cost in one pool, so the E18 payment is invalid at Threat 1, asserted by `ap/ss-e18-raised-keep-mixed-payment-divergence`.
+
+**Proposed change.** Subtle approach grants a labelled bonus die; initiative descriptors accept mixed payment (bonus successes plus pool) with each part ledgered.
+
+**Priority: High** — the shortlist's price-ladder purpose.
+
+## 81. Allied-faction Momentum, interference, vehicle cargo
+
+**Evidence.** E18 allied faction spends its last Momentum on defence, bomber interference die rolls 20 with complication unmanifested, equal successes 2 v 2 take out a carryall which drops a 3-load harvester (7:20-9:30); carried-by-other-faction harvester is shift-immune (23:07-23:14).
+
+**Current state.** One Momentum pool, no interference-asset complication route, no vehicle defeat track or cargo state, shift has no carrier-faction immunity. Extends gaps 61/63/64/73.
+
+**Proposed change.** Faction pools (gap 73), interference as a banked complication source, cargo as carrier placement with drop on defeat.
+
+**Priority: Medium-High.**
+
+## 82. Determination +1 automatic success, unaligned
+
+**Evidence.** E18 Determination spent for one automatic success with no statement check, after season-expiry pressure stated aloud (8:11, 25:56); Garblag b1-s4 "make it four by spending a determination" from 3 successes (2:32:44-2:33:59). Third table form beside Inherit +2 and Kanly automatic-1 die.
+
+**Current state.** App Determination is +2 automatic successes, statement-gated. Both moments assert the app total one higher under divergence names; the naive Determination +1 entries stay red by design. Extends gaps 54/58.
+
+**Proposed change.** Party pool policy for Determination value and statement gating, like the difficulty-raise pricing policy, defaulting to current behaviour.
+
+**Priority: Medium-High.**
+
+## 83. Driven regain, Determination convert-a-die, talent effect kinds
+
+**Evidence.** Kanly ep2 Caelan spends Determination three times: preload automatic 1 converting a rolled 20 so no complication (0:21:54-0:24:02), strike critical with Driven regain (0:51:06-0:55:35), Prana-Bindu critical on a stated 17 with no regain stated (1:05:37-1:07:07). Driven regain is 1d20 at or under Discipline, twice stated. Passive Scrutiny free question, Subtle Step enabler, Crysknife Master Momentum-on-success, Slow Blade, Prana-Bindu as free enabler rather than priced reroll.
+
+**Current state.** App Determination adds +2 and leaves a rolled 20's complication banked; Driven, Passive Scrutiny, Subtle Step, Crysknife Master, and Slow Blade are absent from the catalog; no Momentum-on-success effect kind. Extends gaps 49/54/60/72.
+
+**Proposed change.** Convert-a-die Determination form with complication removal, Driven regain command, catalog rows with closed effect kinds including Momentum-on-success and enabler.
+
+**Priority: High** — densest Determination episode in the corpus.
+
+## 84. Espionage contest as plain tests; architect asset handoff
+
+**Evidence.** Kanly ep2 espionage combat framed as a contest with no zones, initiative, or defeat track; Baron disarm Difficulty 4 exactly met with complication bite and Poisoned trait; gola does not stop after a successful strike; Quality 1 blade enables without plain-test effect or Momentum refund (0:43:23-0:55:35). Mind Palace Difficulty 0 recall, Sappho improvised extra die, surplus called equivalent to four successes, investigator asset handed between owners (1:21:57-1:29:27). Garblag volunteer escalation/complication to reduce Threat is taught with no amount (0:06:31-0:11:48).
+
+**Current state.** Plain tests, named traits, and recall enabler represent the pieces; notable non-stop, Quality in plain tests, consumable adjuncts, asset owner handoff outside conflict, and volunteer-to-reduce-Threat do not exist. Extends gaps 51/61/64/67.
+
+**Proposed change.** Attack intent and defeat progress outside conflict, asset transfer command with provenance, volunteer descriptor rows with stated amounts required.
+
+**Priority: Medium.**
+
+## 85. Mixed conflict type declaration and breakdown
+
+**Evidence.** Garblag b1-s4 mixed skirmish/espionage/intrigue declared, run initially as espionage, breakdown conditional and never formally re-declared on mic (0:13:02-0:13:28), though fighting erupts later.
+
+**Current state.** Conflict type is one keyword; no secondary types or breakdown transition. Naive M1 overstates the transcript as a breakdown event and stays red; Batch C gap-asserts the declaration only.
+
+**Proposed change.** Primary plus secondary conflict types with a breakdown command preserving zones, assets, and tracks.
+
+**Priority: Medium** — single-table evidence.
+
+## 86. Post-resolution die purchase; rerolled complication retained
+
+**Evidence.** Garblag b1-s4 Prana-Bindu hearing: Difficulty 4, dice 1+10+14 = 3 successes, reroll 14 to 20 complication, GM allows buying another die after the roll for 1 Threat, extra die 10 makes the fourth success, complication retained (0:59:53-1:03:16).
+
+**Current state.** Pending test buys dice before resolve; post-roll purchase is invalid, asserted by `ap/garblag-b1s4-pranabindu-hearing-postroll-threat-die`.
+
+**Proposed change.** GM-discretion post-resolution die descriptor, priced in Threat, labelled as discretion in provenance, complication state unchanged.
+
+**Priority: Medium-High.**
+
+## 87. Distributed-success allocation
+
+**Evidence.** Garblag b1-s4 leader roll dice two 6s = 4 successes distributed 1 to self, 3 across everybody else so allies converge on time (1:25:19-1:26:44); excess successes converted to +10 minutes each earlier (1:19:02-1:20:31).
+
+**Current state.** Group/ally dice pool successes into the lead total and surplus banks as Momentum; allocation to named actors or time has no state.
+
+**Proposed change.** Surplus spend descriptor allocating successes to named participants or a clock, ledgered per recipient.
+
+**Priority: Medium.**
+
+## 88. GM Threat spend as consequence-severity escalation
+
+**Evidence.** Garblag b1-s4 rescue roll 2 successes; GM spends 2 Threat not to cancel successes but to mangle Morgan's leg, tourniquet and prosthetic follow (2:43:57-3:00:41). Apricot asset price negotiated 1 versus 2 Momentum by scale in the same episode (0:25:09-0:25:41).
+
+**Current state.** Threat debit and pinned wound trait are representable; price-to-severity mapping and narrative-purchase price rationale have no state. Extends gaps 44/53/57.
+
+**Proposed change.** Consequence-escalation descriptor rows with severity labels; narrative purchases record negotiated price rationale.
+
+**Priority: Medium.**
+
+## What Batch C does not evidence
+
+Delve generation, macro travel, house creation in play, and AP earning triggers remain unexercised. E15 contains no Determination mention; E18 has one Determination spend and two refusals, correcting the shortlist's plural. Kanly ep2 M1 teach/demo and Garblag apricot negotiation are counters/gap evidence without scenarios. Keep Initiative price ladder is now pinned across tables: free after subtle everywhere, 2 Momentum standard, +2 Threat form declined at Shifting Sands, raised +2 paid mixed at E18, Kanly 1 Momentum remains the outlier (gap 56).
+
+
 ## What Batch B does not evidence
 
 Delve generation, macro travel, house creation in play, supporting characters, and AP earning triggers. Enemy seize declined (ep5 1:30:43) and the ep4 "defeat one, two, or three" line (2:11:02, dialogue fiction) are recorded without scenarios. Keep Initiative price at this table is the app price (2 Momentum, free after subtle, +2 Threat form); gap 56's Kanly price of 1 remains the outlier. Determination audit at ep2 2:20:41 confirms spend-then-challenge-to-regain as the lifecycle the pending test implements.
@@ -934,5 +1100,10 @@ Counting rules: one count per distinct timestamped instance; recurring recitatio
 | Inherit the Sand ep5 | ≥10 | ≥4 | ≥14 | ≥10 | ≥2 | Duel Difficulty/quality prices recited per move; enemy seize declined; compelled attack owed into next round (gaps 65–67) |
 | Inherit the Sand ep4 | ≥12 | ≥5 | ≥16 | ≥12 | ≥3 | Worm zone conflict; pool audit before most moves; fractured leg and leaking fuel carried (gaps 65/68/69) |
 | Inherit the Sand ep6 (advancement segment) | ≥4 | ≥2 | ≥4 | ≥3 | ≥1 | 10 AP recounted per character; Aurelius purchase forgotten then recalled; 1 AP leftovers (gap 70) |
+
+| Shifting Sands E15 | ≥7 | ≥5 | ≥11 | ≥12 | ≥6 | Warfare turns, hidden assets, pool arithmetic unreconciled (gaps 73-79) |
+| Shifting Sands E18 (finale) | ≥6 | ≥5 | ≥10 | ≥9 | ≥3 | Edited 35-minute finale; multi-faction pools, mixed keep payment, Determination +1 (gaps 73/80-82) |
+| Garblag Kanly ep2 | ≥7 | ≥6 | ≥10 | ≥11 | ≥5 | Determination chain x3, Driven regain x2, conflation correction opens episode (gaps 83-84) |
+| Garblag b1-s4 | ≥8 | ≥5 | ≥10 | ≥7 | ≥3 | Mixed conflict, post-roll Threat die, distributed successes, leg wound owed (gaps 85-88) |
 
 Falsification shape: a conflict- or delve-heavy episode with low counters weakens the thesis that bookkeeping, not missing machinery, is the legacy cost; high counters in an episode whose machinery is fully present strengthen it. Kanly ep7 is the first such data point. The counters also give the pool-ledger build a before/after measure: same counters, app-assisted table, per `docs/gm-usability-test.md`.

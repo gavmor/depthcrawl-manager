@@ -1,6 +1,6 @@
 # Mechanics Inventory — Full Actual-Play Corpus
 
-Inventory of mechanics **used** across the transcribed corpus, against app coverage. Companion to `actual-play-gaps.md` (gaps 1–72, deep-mined episodes) and `actual-play-acceptance.md` (157 `ap/*` scenarios after pending-test, naive-ledger promotion, near-miss nudges, remaining affordances, and Inherit Batch B).
+Inventory of mechanics **used** across the transcribed corpus, against app coverage. Companion to `actual-play-gaps.md` (gaps 1–88, deep-mined episodes) and `actual-play-acceptance.md` (179 `ap/*` scenarios after pending-test, naive-ledger promotion, near-miss nudges, remaining affordances, Inherit Batch B, house creation, trait-state, and Batch C).
 
 ## Corpus and evidence grades
 
