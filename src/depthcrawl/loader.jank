@@ -2,11 +2,11 @@
   "Dataset loading at the shell boundary: EDN data files read with
    read-string, *read-eval* false (jank has no clojure.edn yet),
    validated against depthcrawl.schema before use."
-  (:require [depthcrawl.schema :as schema]))
+  (:require [depthcrawl.schema :as schema]
+            [kit.edn :as kedn]))
 
 (defn read-edn [s]
-  (binding [*read-eval* false]
-    (read-string s)))
+  (kedn/read-str! s))
 
 (defn load-dataset [path]
   (let [dataset (read-edn (slurp path))

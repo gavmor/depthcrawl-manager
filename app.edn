@@ -1,7 +1,8 @@
 {:app/name "depthcrawl-manager"
- :kit/version "0.4.7"
+ :kit/version "0.4.9"
  :binaries
  [{:name "depthcrawl-gm" :kind :gui :entry studio.core
    :capabilities #{:ui/core :ui/test-driver}}
   {:name "depthcrawl-cli" :kind :console :entry cli.core}]
- :source-paths ["src"]}
+ :source-paths ["src"]
+ :resource-paths ["resources"]}

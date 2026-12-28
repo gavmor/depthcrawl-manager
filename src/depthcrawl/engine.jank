@@ -182,7 +182,7 @@
         (seq follow-ups) (assoc :follow-ups follow-ups)))))
 
 (defn rng-next [seed die-sides]
-  (let [next-seed (mod (+ (* 1103515245 (long seed)) 12345) 2147483648)]
+  (let [next-seed (kernel/rng-step seed)]
     [(inc (mod next-seed (long die-sides))) next-seed]))
 
 (defn- encounter [dataset state depth threshold dice]

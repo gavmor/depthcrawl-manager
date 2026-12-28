@@ -2,7 +2,8 @@
   "Bottom layer (ADR-001): generic pure validation combinators,
    clamp, the deterministic LCG d20 draw, and the GraphNode
    protocol registry (ADR-007). No domain knowledge. Accumulating validation: every predicate is
-   evaluated and all errors are collected, never fail-fast.")
+   evaluated and all errors are collected, never fail-fast."
+  (:require [kit.rng :as rng]))
 
 (defn clamp [n lo hi]
   (max lo (min hi n)))
@@ -33,10 +34,7 @@
 (defn error-count [errors]
   (reduce + 0 (map count (vals errors))))
 
-(defn rng-step
-  "One LCG step (same constants as depthcrawl.engine/rng-next)."
-  [seed]
-  (mod (+ (* 1103515245 (long seed)) 12345) 2147483648))
+(def rng-step rng/lcg-step)
 
 (defn draw-d20
   "seed -> [roll 1..20 next-seed]. Explicit threading keeps every
@@ -71,15 +69,11 @@
             (assoc acc k (if (contains? acc k) (f (get acc k) v) v)))
           a b))
 
-(defn state-unit [a] (fn [s] [a s]))
+(def state-unit rng/state-unit)
 
-(defn state-flat-map [sa f]
-  (fn [s]
-    (let [[a s1] (sa s)]
-      ((f a) s1))))
+(def state-flat-map rng/state-flat-map)
 
-(defn state-map [sa f]
-  (state-flat-map sa (fn [a] (state-unit (f a)))))
+(def state-map rng/state-map)
 
 (defn state-map2 [sa sb f]
   (state-flat-map sa (fn [a] (state-map sb (fn [b] (f a b))))))

@@ -1,0 +1,127 @@
+{:labels
+ {:party-roster "Party roster"
+  :new-planned "New Planned character"
+  :randomize "Randomize Agent"
+  :new-in-play "New Creation-in-Play character"
+  :remove-active "Remove active"
+  :save-party "Save party.edn"
+  :load-party "Load party.edn"
+  :validation "Validation (all errors)"
+  :no-errors "No errors -- Planned rules satisfied"
+  :create-first "Create a character to begin."
+  :faction "Faction template (optional, one only)"
+  :archetype "Archetype (placeholder data)"
+  :skills "Skills (Planned total 28, each 4-8)"
+  :focuses "Focuses"
+  :add-focus "Add focus"
+  :talents "Talents (parameterized; duplicates by id+param rejected)"
+  :add-talent "Add talent"
+  :drives "Drives (ratings 8 7 6 5 4; statements on 6-8)"
+  :assets "Assets (3 total, at least 1 tangible)"
+  :add-asset "Add asset"
+  :skill-roller "Skill roller (2d20 vs skill+drive, LCG dice)"
+  :extended "Extended Tests"
+  :conflict "Conflict (zones & asset movement)"
+  :dataset "Dataset (.edn)"
+  :rescan "Rescan datasets"
+  :mode "Mode"
+  :seeking "Seeking"
+  :seed "Seed (deterministic)"
+  :actions "Actions"
+  :entry-point "Entry point"
+  :visited "Visited nodes (go back)"
+  :pinned "Pinned scene cards"
+  :routes "Routes"
+  :hidden-route "[Hidden Route masked]"
+  :entrance-first "Start here: pick a world on the left, then click Entrance."
+  :macro-help "Guild Heighliner Transit Lounge: travel between worlds (Setup & Party hub only)."
+  :delve-help "Explore one world, node by node."
+  :abstract-help "Abstract: intrigue instead of geography -- pivot between domains (social, political, ...)."
+  :pivot-help "Pivot = shift the scene to another domain. Targeted needs a lead; Blind rolls for the domain."
+  :sheet-toggle-show "Show character sheet editing + advancement"
+  :sheet-toggle-hide "Hide character sheet editing + advancement"
+  :live-play "Live play: pools + skill roller"
+  :dataset-help "Setup utility: dataset file (datasets/*.edn beside the binary)."
+  :unavailable-suffix " (unavailable)"}
+
+ :error-labels
+ {:det/empty "No Determination remaining."
+  :drive/locked "Drive is crossed out."
+  :momentum/no-passed-test "Requires a successful Skill Test."}
+
+ :domain-labels
+ {:dueling "Dueling (Body Zones)"
+  :skirmish "Skirmish (Tactical Areas)"
+  :warfare "Warfare (Strategic Regions)"
+  :espionage "Espionage (Plot Nodes)"
+  :intrigue "Intrigue (Social Connections)"}
+
+ :reason-labels
+ {:opening-balance "Opening balance" :bonus-die "Bonus die"
+  :difficulty-raise "Difficulty raise" :automatic-successes "Automatic successes"
+  :surplus-banked "Surplus banked" :surplus-overflow "Surplus overflow"
+  :obtain-information "Obtain information" :create-asset "Create asset"
+  :create-trait "Create trait" :narrative-purchase "Narrative purchase"
+  :award "Award" :complication-buyoff "Complication buy-off"
+  :keep-initiative "Keep initiative" :seize-initiative "Seize initiative"
+  :resist-defeat "Resist defeat" :lasting-defeat "Lasting defeat"
+  :extra-zone "Extra zone" :attack-bonus "Attack bonus"
+  :determination-spend "Determination spend" :determination-gain "Determination gain"
+  :scene-decay "Scene decay" :session-lifecycle "Session lifecycle"
+  :adventure-start "Adventure start" :gm-adjustment "GM adjustment"
+  :reroll "Re-roll" :complication-manifest "Complication manifested"
+  :extra-move "Extra move" :talent-effect "Talent effect"
+  :house-trait "House trait"}
+
+ :default-labels
+ {:world "World" :depth "Depth" :progress "Progress"}
+
+ :houses
+ {:atreides {:id :atreides :label "House Atreides" :tone :atreides}
+  :harkonnen {:id :harkonnen :label "House Harkonnen" :tone :harkonnen}
+  :corrino {:id :corrino :label "House Corrino" :tone :corrino}}
+
+ :house-cycle [nil :atreides :harkonnen :corrino]
+
+ :token-vocabulary
+ {:surface/canvas {:target "WindowBg"}
+  :surface/card {:target "ChildBg, FrameBg"}
+  :surface/rail {:target "scoped ChildBg"}
+  :surface/inset-read {:target "scoped ChildBg + PushFont (borderless inset; surface shift only)"}
+  :surface/inset-gm {:target "scoped ChildBg (borderless inset)"}
+  :ink/primary {:target "Text"}
+  :ink/muted {:target "TextDisabled (V/contrast floored)"}
+  :ink/interactive {:target "Button, ButtonHovered, ButtonActive, TextLink"}
+  :state/current {:target "scoped Button/ChildBg + Border (dual-cue: fill + >> marker + label)"}
+  :state/locked {:target "scoped FrameBg + TextDisabled (dual-cue: seal medallion + label)"}
+  :state/dimmed {:target "scoped TextDisabled + Border (no interactive color)"}
+  :signal/momentum {:target "scoped Text / PlotHistogram / AddCircleFilled"}
+  :signal/threat {:target "scoped Text / Button / Border"}
+  :signal/determination {:target "scoped Text / badge"}
+  :signal/shield {:target "scoped Text (shimmer)"}
+  :signal/teal {:target "scoped Text (ok/complete)"}
+  :map/route-standard {:target "ImDrawList::AddLine solid (IM_COL32)"}
+  :map/route-side {:target "ImDrawList::AddLine dashed (IM_COL32)"}
+  :map/route-loop {:target "ImDrawList::AddCircleFilled dotted (IM_COL32)"}
+  :map/filigree {:target "ImDrawList::AddRect/AddLine outer-only (IM_COL32)"}}
+
+ :parchment-palette
+ {:dark? false
+  :bg [0.93 0.87 0.72] :surface [0.97 0.93 0.82]
+  :rail [0.90 0.82 0.64] :ink [0.16 0.12 0.08]
+  :muted [0.45 0.38 0.28] :accent [0.72 0.45 0.10]
+  :teal [0.10 0.42 0.28] :amber [0.68 0.38 0.04]
+  :read-bg [0.13 0.12 0.11] :read-ink [0.96 0.91 0.78]
+  :gm-bg [0.88 0.78 0.58] :gm-ink [0.38 0.30 0.20]
+  :momentum [0.62 0.36 0.04] :threat [0.62 0.08 0.12]
+  :determination [0.55 0.42 0.05]
+  :shield [0.30 0.25 0.75]}
+
+ :semantic-colors
+ {:momentum [0.85 0.55 0.12] :threat [0.72 0.12 0.16]
+  :determination [0.80 0.62 0.15] :scarlet [0.65 0.10 0.14]
+  :shield [0.45 0.40 0.95] :gold [0.80 0.62 0.15]}
+
+ :house-tints
+ {:atreides [0.12 0.35 0.20] :harkonnen [0.55 0.08 0.10]
+  :corrino [0.80 0.62 0.15]}}

@@ -1,52 +1,13 @@
 (ns depthcrawl.gen
   "Pure State[RNG,A] generator combinators over the LCG.
-   A generator is a function seed -> [value next-seed]; combinators
-   thread the seed explicitly, so every generated value is
-   deterministic and reproducible from its seed. No rand-int."
-  (:require [depthcrawl.kernel :as v]))
+   Delegates to upstream kit.rng so determinism and combinator laws are shared."
+  (:require [kit.rng :as rng]))
 
-(defn run-gen [gen seed] (gen seed))
-
-;; Generators are State[RNG,A] actions (ADR-002): reuse the generic
-;; State combinators from validation.jank rather than duplicating.
-(def gen-unit v/state-unit)
-
-(defn gen-map [f gen] (v/state-map gen f))
-
-(def gen-flat-map v/state-flat-map)
-
-(defn gen-int
-  "Uniform-ish integer in [lo hi] inclusive (modulo bias accepted;
-   determinism matters here, not cryptographic quality)."
-  [lo hi]
-  (fn [seed]
-    (let [seed (v/rng-step seed)]
-      [(+ lo (mod seed (inc (- hi lo)))) seed])))
-
-(defn gen-one-of [coll]
-  (let [coll (vec coll)]
-    (if (empty? coll)
-      (gen-unit nil)
-      (gen-map (fn [i] (nth coll i))
-               (gen-int 0 (dec (count coll)))))))
-
-(defn gen-shuffle
-  "Fisher-Yates shuffle as a generator."
-  [coll]
-  (fn [seed]
-    (loop [xs (vec coll) i (dec (count coll)) seed seed]
-      (if (<= i 0)
-        [xs seed]
-        (let [[j seed] ((gen-int 0 i) seed)]
-          (recur (assoc xs i (nth xs j) j (nth xs i))
-                 (dec i) seed))))))
-
-(defn gen-sequence
-  "Traverse a vector of generators into a generator of a vector."
-  [gens]
-  (reduce (fn [acc gen]
-            (gen-flat-map acc
-                          (fn [xs]
-                            (gen-map (fn [x] (conj xs x)) gen))))
-          (gen-unit [])
-          gens))
+(def run-gen rng/run-gen)
+(def gen-unit rng/gen-unit)
+(def gen-map rng/gen-map)
+(def gen-flat-map rng/gen-flat-map)
+(def gen-int rng/gen-int)
+(def gen-one-of rng/gen-one-of)
+(def gen-shuffle rng/gen-shuffle)
+(def gen-sequence rng/gen-sequence)

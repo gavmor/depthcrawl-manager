@@ -22,7 +22,8 @@
             [depthcrawl.macro :as macro]
             [depthcrawl.character :as character]
             [depthcrawl.conflict :as conflict]
-            [depthcrawl.kernel :as kernel]))
+            [depthcrawl.kernel :as kernel]
+            [kit.edn :as kedn]))
 
 ;; Composition root for pending-test continuations (RFC section 7.2):
 ;; character owns the identity :skill-test continuation, conflict
@@ -218,8 +219,7 @@
                    :msg "Saved roster failed validation."}]))))
 
 (defn- edn-roundtrip [value]
-  (binding [*read-eval* false]
-    (read-string (pr-str value))))
+  (kedn/read-str! (pr-str value)))
 
 (defn campaign-step
   "Fold one command into a campaign:

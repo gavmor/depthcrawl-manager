@@ -16,7 +16,10 @@
             [depthcrawl.character.traits :as traits]
             [depthcrawl.character.house :as house]
             [depthcrawl.character.advancement :as advancement]
+            [kit.resource :as kres]
             [kit.ui-facade :as facade]))
+
+(def ^:private ui-tables (kres/read-edn! "depthcrawl/ui-tables.edn"))
 
 (defn facade-row
   "Wrap a descriptor row in a kit.ui-facade constructor:
@@ -531,22 +534,7 @@
                       :momentum-gained (or (:momentum-generated last-test) 0)})})))
 
 
-(def reason-labels
-  {:opening-balance "Opening balance" :bonus-die "Bonus die"
-   :difficulty-raise "Difficulty raise" :automatic-successes "Automatic successes"
-   :surplus-banked "Surplus banked" :surplus-overflow "Surplus overflow"
-   :obtain-information "Obtain information" :create-asset "Create asset"
-   :create-trait "Create trait" :narrative-purchase "Narrative purchase"
-   :award "Award" :complication-buyoff "Complication buy-off"
-   :keep-initiative "Keep initiative" :seize-initiative "Seize initiative"
-   :resist-defeat "Resist defeat" :lasting-defeat "Lasting defeat"
-   :extra-zone "Extra zone" :attack-bonus "Attack bonus"
-   :determination-spend "Determination spend" :determination-gain "Determination gain"
-   :scene-decay "Scene decay" :session-lifecycle "Session lifecycle"
-   :adventure-start "Adventure start" :gm-adjustment "GM adjustment"
-   :reroll "Re-roll" :complication-manifest "Complication manifested"
-   :extra-move "Extra move" :talent-effect "Talent effect"
-   :house-trait "House trait"})
+(def reason-labels (:reason-labels ui-tables))
 
 (defn pool-ledger [party & [dataset ui]]
   (let [ledger (vec (:pool-ledger party))
@@ -933,18 +921,9 @@
 (defn- world-label [dataset world]
   (or (get-in dataset [:worlds world :label])
       (when world (name world)) ""))
-(def default-labels {:world "World" :depth "Depth" :progress "Progress"})
-
-(def houses
-  ;; ADR-011: projections emit semantic :tone only -- house
-  ;; livery RGB lives in ui.theme/house-tints, never here.
-  {:atreides {:id :atreides :label "House Atreides"
-              :tone :atreides}
-   :harkonnen {:id :harkonnen :label "House Harkonnen"
-               :tone :harkonnen}
-   :corrino {:id :corrino :label "House Corrino"
-             :tone :corrino}})
-(def house-cycle [nil :atreides :harkonnen :corrino])
+(def default-labels (:default-labels ui-tables))
+(def houses (:houses ui-tables))
+(def house-cycle (:house-cycle ui-tables))
 
 (defn header-pane [dataset session view & [ui]]
   (let [labels (merge default-labels (:ui/labels dataset))
