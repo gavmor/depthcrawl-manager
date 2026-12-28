@@ -5,7 +5,8 @@
    write state. No ui.* here, so projections are assertable in
    the scenario runner. Placeholder/default shapes live here, not
    in the UI."
-  (:require [depthcrawl.character :as character]
+  (:require [clojure.string :as str]
+            [depthcrawl.character :as character]
             [depthcrawl.conflict :as conflict]
             [depthcrawl.engine :as engine]
             [depthcrawl.kernel :as kernel]
@@ -170,7 +171,7 @@
                   (when (seq blank-skills)
                     [{:key :skills
                       :label (str "Fill blank Skills ("
-                                  (apply str (interpose ", " (map :label blank-skills)))
+                                  (str/join ", " (map :label blank-skills))
                                   "); " (- 28 rated) " points to reach total 28")
                       :cue "Fill blank Skill (4-8)"}])
                   (when (and (empty? blank-skills) (not= 28 rated))
@@ -237,17 +238,45 @@
                             (complete-status? ch)))
         ap (or (:advancement-points ch) 0)
         cdata (:character dataset)
+        retrain? (boolean (:retrain? ui))
         skill-cost (character/next-skill-cost ch)
         focus-cost (character/next-focus-cost ch)
         talent-cost (character/next-talent-cost ch)
         retrain (fn [c] (quot (inc c) 2))
-        missing (count (:missing-items creation))]
+        missing (count (:missing-items creation))
+        lock-reason (when-not enabled?
+                      (if (pos? missing)
+                        (str "Fill " missing " remaining slot(s) to unlock")
+                        "Locked until creation complete"))
+        with-effective
+        (fn [u]
+          (let [cost (if retrain? (:retrain-cost u) (:cost u))
+                eff-blocked (or (:blocked-reason u)
+                                (when (and retrain? (nil? cost))
+                                  "Not retrainable")
+                                (when-not enabled? lock-reason)
+                                (when (and cost (< ap cost))
+                                  "Not enough AP"))]
+            (assoc u
+                   :effective-cost cost
+                   :effective-blocked eff-blocked)))
+        owned-talent-ids (set (map :id (:talents ch)))
+        default-param-for
+        (fn [talent]
+          (get {:skill (:primary-skill ch)
+                :drive (:ambition-drive ch)
+                :category (first (:categories talent))}
+               (:param-type talent)))]
     {:enabled? enabled?
-     :lock-reason (when-not enabled?
-                    (if (pos? missing)
-                      (str "Fill " missing " remaining slot(s) to unlock")
-                      "Locked until creation complete"))
+     :lock-reason lock-reason
      :ap ap
+     :eligible-focus-skills
+     (vec (filter (fn [sk] (>= (or (get (:skills ch) (:id sk)) 0) 6))
+                  (:skills cdata)))
+     :available-talents
+     (vec (for [talent (:talents cdata)
+                :when (not (contains? owned-talent-ids (:id talent)))]
+            (assoc talent :default-param (default-param-for talent))))
      :triggers [{:id :pain :label "Pain (+1)" :points 1}
                 {:id :failure :label "Failure (+1)" :points 1
                  :note "Difficulty 3+"}
@@ -260,58 +289,59 @@
                  :note (when (:impressed-group-this-session? ch)
                          "Used this session")}]
      :upgrades
-     (vec (concat
-           (for [sk (:skills cdata)
-                 :let [rating (get (:skills ch) (:id sk))
-                       blocked (cond (nil? rating) "Blank skill"
-                                     (>= rating 8) "Max 8"
-                                     (contains? (set (:advanced-skills ch))
-                                                (:id sk))
-                                     "Already advanced"
-                                     :else nil)]]
-             {:upgrade :skill :target (:id sk) :label (:label sk)
-              :rating rating :cost skill-cost
-              :retrain-cost (retrain skill-cost)
-              :affordable? (and enabled? (nil? blocked) (>= ap skill-cost))
-              :retrain-affordable? (and enabled? (nil? blocked)
-                                        (>= ap (retrain skill-cost)))
-              :blocked-reason blocked
-              :sacrifice-options
-              (vec (for [o (:skills cdata)
-                         :let [r (get (:skills ch) (:id o))]
-                         :when (and (not= (:id o) (:id sk))
-                                    (integer? r) (> r 4))]
-                     {:id (:id o) :label (str (:label o) " " r "->" (dec r)
-                                              " (min 4)")}))})
-           [{:upgrade :focus :label "New Focus" :cost focus-cost
-             :retrain-cost (retrain focus-cost)
-             :affordable? (and enabled? (>= ap focus-cost))
-             :blocked-reason nil
-             :sacrifice-options (mapv (fn [f] {:id (:label f)
-                                               :label (:label f)
-                                               :entry f})
-                                      (:focuses ch))}
-            {:upgrade :talent :label "New Talent" :cost talent-cost
-             :retrain-cost (retrain talent-cost)
-             :affordable? (and enabled? (>= ap talent-cost))
-             :blocked-reason nil
-             :sacrifice-options (mapv (fn [t] {:id (:id t)
-                                               :label (name (:id t))
-                                               :entry t})
-                                      (:talents ch))}]
-           (for [[idx a] (map-indexed vector (:assets ch))]
-             (if (:permanent? a)
-               {:upgrade :asset-quality :target idx :label (:label a)
-                :cost (* 2 (inc (or (:quality a) 0)))
-                :retrain-cost nil
-                :affordable? (and enabled?
-                                  (>= ap (* 2 (inc (or (:quality a) 0)))))
-                :blocked-reason nil}
-               {:upgrade :asset-permanent :target idx :label (:label a)
-                :cost 3 :retrain-cost nil
-                :affordable? (and enabled? (>= ap 3))
-                :blocked-reason (when (:temporary? a)
-                                  "Temporary asset")}))))
+     (mapv with-effective
+           (concat
+            (for [sk (:skills cdata)
+                  :let [rating (get (:skills ch) (:id sk))
+                        blocked (cond (nil? rating) "Blank skill"
+                                      (>= rating 8) "Max 8"
+                                      (contains? (set (:advanced-skills ch))
+                                                 (:id sk))
+                                      "Already advanced"
+                                      :else nil)]]
+              {:upgrade :skill :target (:id sk) :label (:label sk)
+               :rating rating :cost skill-cost
+               :retrain-cost (retrain skill-cost)
+               :affordable? (and enabled? (nil? blocked) (>= ap skill-cost))
+               :retrain-affordable? (and enabled? (nil? blocked)
+                                         (>= ap (retrain skill-cost)))
+               :blocked-reason blocked
+               :sacrifice-options
+               (vec (for [o (:skills cdata)
+                          :let [r (get (:skills ch) (:id o))]
+                          :when (and (not= (:id o) (:id sk))
+                                     (integer? r) (> r 4))]
+                      {:id (:id o) :label (str (:label o) " " r "->" (dec r)
+                                               " (min 4)")}))})
+            [{:upgrade :focus :label "New Focus" :cost focus-cost
+              :retrain-cost (retrain focus-cost)
+              :affordable? (and enabled? (>= ap focus-cost))
+              :blocked-reason nil
+              :sacrifice-options (mapv (fn [f] {:id (:label f)
+                                                :label (:label f)
+                                                :entry f})
+                                       (:focuses ch))}
+             {:upgrade :talent :label "New Talent" :cost talent-cost
+              :retrain-cost (retrain talent-cost)
+              :affordable? (and enabled? (>= ap talent-cost))
+              :blocked-reason nil
+              :sacrifice-options (mapv (fn [t] {:id (:id t)
+                                                :label (name (:id t))
+                                                :entry t})
+                                       (:talents ch))}]
+            (for [[idx a] (map-indexed vector (:assets ch))]
+              (if (:permanent? a)
+                {:upgrade :asset-quality :target idx :label (:label a)
+                 :cost (* 2 (inc (or (:quality a) 0)))
+                 :retrain-cost nil
+                 :affordable? (and enabled?
+                                   (>= ap (* 2 (inc (or (:quality a) 0)))))
+                 :blocked-reason nil}
+                {:upgrade :asset-permanent :target idx :label (:label a)
+                 :cost 3 :retrain-cost nil
+                 :affordable? (and enabled? (>= ap 3))
+                 :blocked-reason (when (:temporary? a)
+                                   "Temporary asset")}))))
      :drives-note "Drives change through Challenge and Recovery, never AP."
      ;; catalog descriptor rows + per-character history: AP
      ;; rows say Advancement Points, ambition rows say Ambition
@@ -322,11 +352,14 @@
                                       {:char-id (:id ch)})
                      (select-keys d [:requirement :summary
                                      :requires-ack?
-                                     :acknowledged?]))))
+                                     :acknowledged?])
+                     (when (:requires-ack? d)
+                       {:talent-id (or (get-in d [:cmd :talent :id])
+                                       (keyword (subs (name (:id d)) 7)))}))))
            (advancement/catalog-descriptors
             dataset party
             {:char-id (:id ch)
-             :retrain? (boolean (:retrain? ui))
+             :retrain? retrain?
              :acknowledged (or (:acknowledged-talents ui) #{})
              :sacrifice-skill (:sacrifice-skill ui)
              :sacrifice-focus (:sacrifice-focus ui)
@@ -342,6 +375,11 @@
      :history-invariants-hold?
      (advancement/ledger-invariants-hold? party)}))
 
+(defn- drive-needs-statement? [e]
+  (boolean (and (integer? (:rating e))
+                (>= (:rating e) 6)
+                (or (nil? (:statement e)) (= "" (:statement e))))))
+
 (defn- drive-panel [dataset ch]
   {:determination (or (:determination ch) 0)
    :determination-max 3
@@ -353,6 +391,7 @@
                    :rating (:rating e)
                    :status (or (:status e) :active)
                    :statement (:statement e)
+                   :needs-statement? (drive-needs-statement? e)
                    :can-recover? (= :crossed-out (:status e))}))})
 
 (defn character-sheet
@@ -360,11 +399,19 @@
   ([dataset party] (character-sheet dataset party {}))
   ([dataset party ui]
    (let [ch (active-char party)
-         creation (when ch (creation-slice dataset ch))]
+         creation (when ch (creation-slice dataset ch))
+         drive-defs (or (get-in dataset [:character :drives]) [])]
      (when ch
        {:creation creation
         :advancement (advancement-slice dataset party ch creation ui)
         :drive-panel (drive-panel dataset ch)
+        :drive-needs-statement
+        (set (keep (fn [[id e]] (when (drive-needs-statement? e) id))
+                   (:drives ch)))
+        :drive-swap-pairs
+        (vec (partition 2 1 (map :id drive-defs)))
+        :blank-skill-cue "Cue: Fill blank Skill (4-8), locks once set"
+        :default-fill-rating 5
         :id (:id ch)
         :active-char-id (:id ch)
         :name (:name ch)
@@ -410,14 +457,13 @@
                                             (character/talent-def
                                              dataset (:id t)))
                                       cdata (:character dataset)]
-                                  (case (:param-type def)
-                                    :skill (:skills cdata)
-                                    :drive (:drives cdata)
-                                    :category
-                                    (mapv (fn [c]
-                                            {:id c :label (name c)})
-                                          (:categories def))
-                                    [{:id nil :label "None"}]))))
+                                  (get {:skill (:skills cdata)
+                                        :drive (:drives cdata)
+                                        :category (mapv (fn [c]
+                                                          {:id c :label (name c)})
+                                                        (:categories def))}
+                                       (:param-type def)
+                                       [{:id nil :label "None"}]))))
                        (:talents ch))
         :drives (:drives ch)
         :drives-sorted
@@ -1356,6 +1402,10 @@
      :domains (vec (:domains h))
      :traits (:traits h)
      :homeworld (:homeworld h)
+     :demo-homeworld-dice {:moons 2 :celestial-bodies 16
+                           :habitable-planets 3 :day-length 5
+                           :year-length 50 :continents 3
+                           :landmass 12}
      :banner (:banner h)
      :motto (or (:motto h) "") :ruler (or (:ruler h) "")
      :consort (or (:consort h) "") :heir (or (:heir h) "")

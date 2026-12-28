@@ -170,24 +170,159 @@
                           :msg "Advancement locked until creation is complete"}]}])
       :else (assoc party :last-result result))))
 
-(defn party-step
-  "Pure roster transitions; shell renders and persists."
-  ([dataset party event]
-   (party-step {:continuations default-continuations} dataset party event))
-  ([deps dataset party event]
-  (cond
-    (and (keyword? (:type event))
-         (= "advancement" (namespace (:type event))))
-    ;; ADR-008 commands (incl. unknown ones -> :invalid default)
-    (advancement-event dataset party event)
-    (and (keyword? (:type event))
-         (= "house" (namespace (:type event))))
-    (apply-party-result party (house/step dataset party event)
-                        (:type event))
-    :else
-    (let [ch (creation/active-character party)]
-      (case (:type event)
-      :party/new
+(def ^:private no-active-char-result
+  [:invalid {:active-id [(creation/err :party-active "No active character")]}])
+
+(defn- with-active-char
+  "Wraps a character handler [deps dataset party ch event] so missing
+   active character returns the canonical :party-active error."
+  [handler]
+  (fn [deps dataset party event]
+    (if-let [ch (creation/active-character party)]
+      (handler deps dataset party ch event)
+      (assoc party :last-result no-active-char-result))))
+
+(def ^:private test-step-events
+  [:test/declare :test/amend :test/add-difficulty :test/remove-difficulty
+   :test/set-feasibility :test/buy-die :test/add-ally :test/remove-ally
+   :test/add-automatic-successes :test/voice-compulsion
+   :test/remove-automatic-successes :test/rule-statement
+   :test/resolve-contradiction :test/resolve :test/cancel
+   :test/succeed-at-cost :test/spend-surplus :test/refund-obtain-info
+   :test/clear :test/add-participant :test/remove-participant
+   :test/apply-talent :test/apply-house-trait :test/apply-trait
+   :test/reroll :test/failure-consequence])
+
+(def ^:private trait-step-events
+  [:trait/create :trait/pin :trait/unpin :trait/expire :trait/next-round])
+
+(def ^:private banked-step-events
+  [:banked/apply :banked/add :banked/hold :banked/pin :banked/unpin
+   :banked/lapse :banked/resolve :banked/expire-unpinned])
+
+(defn- delegate-test-step [deps dataset party event]
+  (apply-party-result party (test/step deps dataset party event) :test))
+
+(defn- delegate-trait-step [_deps dataset party event]
+  (apply-party-result party (traits/step dataset party event) :trait))
+
+(defn- delegate-banked-step [_deps dataset party event]
+  (apply-party-result party (banked/step dataset party event) :banked))
+
+(def char-handlers
+  "Flat dispatch table for active-character commands [deps dataset party ch event]."
+  {:char/set-field
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/set-field dataset ch (:field event)
+                                                     (:value event))))
+   :char/select-faction
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/select-faction dataset ch
+                                                          (:faction-id event))))
+   :char/clear-faction
+   (fn [_ dataset party ch _]
+     (creation/with-result party (creation/clear-faction dataset ch)))
+   :char/apply-archetype
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/apply-archetype dataset ch
+                                                           (:archetype-id event))))
+   :char/set-skill
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/set-skill dataset ch (:skill event)
+                                                     (:rating event))))
+   :char/swap-drives
+   (fn [_ dataset party ch event]
+     (creation/with-result party [:valid (creation/maybe-complete-character
+                                          dataset
+                                          (creation/swap-drive-rating ch (:a event)
+                                                                      (:b event)))]))
+   :char/set-drive
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/set-drive dataset ch (:drive event)
+                                                     (:rating event))))
+   :char/set-drive-statement
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/set-drive-statement dataset ch
+                                                               (:drive event)
+                                                               (:statement event))))
+   :char/add-focus
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/add-focus dataset ch (:focus event))))
+   :char/set-focus
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/set-focus dataset ch (:idx event)
+                                                     (:focus event))))
+   :char/remove-focus
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/remove-focus dataset ch (:idx event))))
+   :char/add-talent
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/add-talent dataset ch (:talent event))))
+   :char/set-talent
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/set-talent dataset ch (:idx event)
+                                                      (:talent event))))
+   :char/remove-talent
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/remove-talent dataset ch (:idx event))))
+   :char/add-asset
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/add-asset dataset ch (:asset event))))
+   :char/set-asset
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/set-asset dataset ch (:idx event)
+                                                     (:asset event))))
+   :char/remove-asset
+   (fn [_ dataset party ch event]
+     (creation/with-result party (creation/remove-asset dataset ch (:idx event))))
+   :char/gm-edit
+   (fn [_ _ party ch event]
+     (creation/with-result party [:valid (assoc ch :gm-edit-mode?
+                                                (boolean (:on? event)))]))
+   :char/finalize
+   (fn [_ dataset party ch _]
+     (creation/with-result party (creation/finalize-planned-character dataset ch)))
+   :char/start-in-play
+   (fn [_ dataset party ch _]
+     (creation/with-result party (creation/start-in-play dataset ch)))
+   :char/earn-advancement
+   (fn [_ dataset party ch event]
+     (advancement-event dataset party
+                        {:type :advancement/grant
+                         :char-id (:id ch)
+                         :points (:points event)}
+                        true))
+   :char/spend-advancement
+   (fn [_ dataset party ch event]
+     (advancement-event dataset party
+                        {:type :advancement/grant
+                         :char-id (:id ch)
+                         :points (- (or (:points event) 0))
+                         :label "Advancement Points spent (GM)"}
+                        true))
+   :char/skill-test
+   (fn [deps dataset party _ch event]
+     (let [result (test/legacy-skill-test deps dataset party event)]
+       (if (= :valid (first result))
+         (assoc (second result) :last-result [:valid :skill-test])
+         (assoc party
+                :last-skill-test {:valid? false
+                                  :code (or (:code (second result))
+                                            (:code (first (:errors (second result))))
+                                            (:code (first (first (vals (second result))))))
+                                  :errors (second result)}
+                :last-result result))))})
+
+(def party-handlers
+  "Flat HashMap dispatch table for party-step: avoids nested case macro
+   expansion while keeping all supported event types inspectable as data."
+  (merge
+   (into {} (map (fn [[k f]] [k (with-active-char f)]) char-handlers))
+   (zipmap test-step-events (repeat delegate-test-step))
+   (zipmap trait-step-events (repeat delegate-trait-step))
+   (zipmap banked-step-events (repeat delegate-banked-step))
+   {:party/new
+    (fn [_ dataset party event]
       (let [id (keyword (str "char-" (:next-id party)))
             draft (creation/new-draft dataset id (or (:mode event) :planned))
             arch (first (:archetypes (creation/char-data dataset)))
@@ -196,15 +331,17 @@
             (assoc-in [:characters id] created)
             (update :order conj id)
             (assoc :active-id id :last-result [:valid id])
-            (update :next-id inc)))
+            (update :next-id inc))))
 
-      :party/select
+    :party/select
+    (fn [_ _ party event]
       (if (contains? (:characters party) (:id event))
         (assoc party :active-id (:id event) :last-result [:valid (:id event)])
         (assoc party :last-result
-               [:invalid {:active-id [(creation/err :party-active "No such character")]}]))
+               [:invalid {:active-id [(creation/err :party-active "No such character")]}])))
 
-      :party/remove
+    :party/remove
+    (fn [_ _ party event]
       (let [id (:id event)
             order (filterv #(not= id %) (:order party))]
         (-> party
@@ -212,9 +349,10 @@
             (assoc :order order
                    :active-id (if (= id (:active-id party))
                                 (first order) (:active-id party))
-                   :last-result [:valid id])))
+                   :last-result [:valid id]))))
 
-      :party/randomize-agent
+    :party/randomize-agent
+    (fn [_ dataset party _]
       (let [id (or (:active-id party)
                    (keyword (str "char-" (:next-id party))))
             [result seed] (creation/random-planned-character
@@ -230,9 +368,10 @@
               (update :next-id (fn [n]
                                  (if (contains? (:characters party) id)
                                    n (inc n)))))
-          (assoc party :rng seed :last-result result)))
+          (assoc party :rng seed :last-result result))))
 
-      :party/load
+    :party/load
+    (fn [_ dataset party event]
       ;; normalize first so pre-ADR-003 saves (no drive :status,
       ;; unclamped Determination) migrate instead of failing load
       (let [loaded (if (and (map? (:party event))
@@ -242,15 +381,17 @@
             check (creation/validate-party dataset loaded)]
         (if (:valid? check)
           (assoc loaded :last-result [:valid :loaded])
-          (assoc party :last-result [:invalid (:errors check)])))
+          (assoc party :last-result [:invalid (:errors check)]))))
 
-      :pool/buy-bonus-die
+    :pool/buy-bonus-die
+    (fn [_ _ party event]
       (let [result (pools/buy-bonus-die party (:payment event))]
         (if (= :valid (first result))
           (assoc (second result) :last-result [:valid :bonus-die])
-          (assoc party :last-result result)))
+          (assoc party :last-result result))))
 
-      :pool/adjust
+    :pool/adjust
+    (fn [_ _ party event]
       (apply-party-result party
                           (pools/ledger-apply
                            party {:pool (:pool event)
@@ -260,9 +401,10 @@
                                   :source {:kind :gm}
                                   :actor-id (:actor-id event)
                                   :clamp? true})
-                          :pool)
+                          :pool))
 
-      :pool/award
+    :pool/award
+    (fn [_ _ party event]
       (apply-party-result party
                           (pools/ledger-apply
                            party {:pool (or (:pool event) :momentum)
@@ -272,9 +414,10 @@
                                   :source {:kind :gm}
                                   :actor-id (:actor-id event)
                                   :clamp? true})
-                          :award)
+                          :award))
 
-      :pool/end-scene
+    :pool/end-scene
+    (fn [_ _ party _]
       ;; End Scene: Momentum decays, every unpinned
       ;; complication lapses, and every unpinned named trait
       ;; expires (pinned persist visibly).
@@ -286,9 +429,10 @@
           (assoc (traits/expire-scene-end
                   (banked/expire-unpinned (second r)))
                  :last-result [:valid :end-scene])
-          (assoc party :last-result r)))
+          (assoc party :last-result r))))
 
-      :pool/new-adventure
+    :pool/new-adventure
+    (fn [_ _ party event]
       (let [pc (:player-count event)]
         (if (not (and (integer? pc) (pos? pc)))
           (assoc party :last-result
@@ -317,9 +461,10 @@
                                          :source {:kind :adventure}
                                          :clamp? true}))))
                                r1 (:characters party))]
-                (apply-party-result party r2 :new-adventure))))))
+                (apply-party-result party r2 :new-adventure)))))))
 
-      :pool/succeed-at-cost
+    :pool/succeed-at-cost
+    (fn [_ _ party _]
       (let [result (let [r (pools/succeed-at-cost party)]
                      (if (= :valid (first r))
                        [:valid (banked/create-complications
@@ -330,20 +475,22 @@
                        r))]
         (if (= :valid (first result))
           (assoc (second result) :last-result [:valid :success-at-cost])
-          (assoc party :last-result result)))
+          (assoc party :last-result result))))
 
-      :char/spend-determination
+    :char/spend-determination
+    (fn [_ dataset party event]
       (apply-party-result party
                           (drives/spend-determination dataset party event)
-                          :determination-spent)
+                          :determination-spent))
 
-      :char/drive-contradiction
+    :char/drive-contradiction
+    (fn [_ dataset party event]
       (apply-party-result party
-                          (drives/resolve-drive-contradiction dataset party
-                                                       event)
-                          :contradiction)
+                          (drives/resolve-drive-contradiction dataset party event)
+                          :contradiction))
 
-      :char/recover-drive
+    :char/recover-drive
+    (fn [_ _ party event]
       (let [char-id (or (:char-id event) (:active-id party))
             target (get (:characters party) char-id)
             result (if target
@@ -354,151 +501,45 @@
           (-> party
               (assoc-in [:characters char-id] (second result))
               (assoc :last-result [:valid :drive-recovered]))
-          (assoc party :last-result result)))
+          (assoc party :last-result result))))
 
-
-      :test/declare (apply-party-result party (test/step deps dataset party event) :test)
-      :test/amend (apply-party-result party (test/step deps dataset party event) :test)
-      :test/add-difficulty (apply-party-result party (test/step deps dataset party event) :test)
-      :test/remove-difficulty (apply-party-result party (test/step deps dataset party event) :test)
-      :test/set-feasibility (apply-party-result party (test/step deps dataset party event) :test)
-      :test/buy-die (apply-party-result party (test/step deps dataset party event) :test)
-      :test/add-ally (apply-party-result party (test/step deps dataset party event) :test)
-      :test/remove-ally (apply-party-result party (test/step deps dataset party event) :test)
-      :test/add-automatic-successes (apply-party-result party (test/step deps dataset party event) :test)
-      :test/voice-compulsion (apply-party-result party (test/step deps dataset party event) :test)
-      :test/remove-automatic-successes (apply-party-result party (test/step deps dataset party event) :test)
-      :test/rule-statement (apply-party-result party (test/step deps dataset party event) :test)
-      :test/resolve-contradiction (apply-party-result party (test/step deps dataset party event) :test)
-      :test/resolve (apply-party-result party (test/step deps dataset party event) :test)
-      :test/cancel (apply-party-result party (test/step deps dataset party event) :test)
-      :test/succeed-at-cost (apply-party-result party (test/step deps dataset party event) :test)
-      :test/spend-surplus (apply-party-result party (test/step deps dataset party event) :test)
-      :test/refund-obtain-info (apply-party-result party (test/step deps dataset party event) :test)
-      :test/clear (apply-party-result party (test/step deps dataset party event) :test)
-
-      :test/add-participant (apply-party-result party (test/step deps dataset party event) :test)
-      :test/remove-participant (apply-party-result party (test/step deps dataset party event) :test)
-      :test/apply-talent (apply-party-result party (test/step deps dataset party event) :test)
-      :test/apply-house-trait (apply-party-result party (test/step deps dataset party event) :test)
-      :test/apply-trait (apply-party-result party (test/step deps dataset party event) :test)
-      :test/reroll (apply-party-result party (test/step deps dataset party event) :test)
-      :test/failure-consequence (apply-party-result party (test/step deps dataset party event) :test)
-      :trait/create (apply-party-result party (traits/step dataset party event) :trait)
-      :trait/pin (apply-party-result party (traits/step dataset party event) :trait)
-      :trait/unpin (apply-party-result party (traits/step dataset party event) :trait)
-      :trait/expire (apply-party-result party (traits/step dataset party event) :trait)
-      :trait/next-round (apply-party-result party (traits/step dataset party event) :trait)
-      :banked/apply (apply-party-result party (banked/step dataset party event) :banked)
-      :banked/add (apply-party-result party (banked/step dataset party event) :banked)
-      :banked/hold (apply-party-result party (banked/step dataset party event) :banked)
-      :banked/pin (apply-party-result party (banked/step dataset party event) :banked)
-      :banked/unpin (apply-party-result party (banked/step dataset party event) :banked)
-      :banked/lapse (apply-party-result party (banked/step dataset party event) :banked)
-      :banked/resolve (apply-party-result party (banked/step dataset party event) :banked)
-      :banked/expire-unpinned (apply-party-result party (banked/step dataset party event) :banked)
-
-      :test/setup
+    :test/setup
+    (fn [_ _ party event]
       (assoc party
              :skill-test-setup (merge (:skill-test-setup party)
                                       (:setup event))
-             :last-result [:valid :skill-test-setup])
+             :last-result [:valid :skill-test-setup]))
 
-      :extended/start
+    :extended/start
+    (fn [_ _ party event]
       (apply-party-result party (resolution/start-extended-test party event)
-                          :extended-started)
+                          :extended-started))
 
-      :extended/advance
+    :extended/advance
+    (fn [_ _ party event]
       (apply-party-result party
                           (resolution/advance-extended-test party (:id event)
-                                                 (:points event))
-                          :extended-advanced)
+                                                            (:points event))
+                          :extended-advanced))}))
 
-      ;; everything below acts on the active character
-      (if-not ch
-        (assoc party :last-result
-               [:invalid {:active-id [(creation/err :party-active
-                                           "No active character")]}])
-        (case (:type event)
-          :char/set-field
-          (creation/with-result party (creation/set-field dataset ch (:field event)
-                                        (:value event)))
-          :char/select-faction
-          (creation/with-result party (creation/select-faction dataset ch
-                                             (:faction-id event)))
-          :char/clear-faction
-          (creation/with-result party (creation/clear-faction dataset ch))
-          :char/apply-archetype
-          (creation/with-result party (creation/apply-archetype dataset ch
-                                              (:archetype-id event)))
-          :char/set-skill
-          (creation/with-result party (creation/set-skill dataset ch (:skill event)
-                                        (:rating event)))
-          :char/swap-drives
-          (creation/with-result party [:valid (creation/maybe-complete-character
-                                      dataset
-                                      (creation/swap-drive-rating ch (:a event)
-                                                         (:b event)))])
-          :char/set-drive
-          (creation/with-result party (creation/set-drive dataset ch (:drive event)
-                                        (:rating event)))
-          :char/set-drive-statement
-          (creation/with-result party (creation/set-drive-statement dataset ch
-                                                  (:drive event)
-                                                  (:statement event)))
-          :char/add-focus
-          (creation/with-result party (creation/add-focus dataset ch (:focus event)))
-          :char/set-focus
-          (creation/with-result party (creation/set-focus dataset ch (:idx event)
-                                        (:focus event)))
-          :char/remove-focus
-          (creation/with-result party (creation/remove-focus dataset ch (:idx event)))
-          :char/add-talent
-          (creation/with-result party (creation/add-talent dataset ch (:talent event)))
-          :char/set-talent
-          (creation/with-result party (creation/set-talent dataset ch (:idx event)
-                                         (:talent event)))
-          :char/remove-talent
-          (creation/with-result party (creation/remove-talent dataset ch (:idx event)))
-          :char/add-asset
-          (creation/with-result party (creation/add-asset dataset ch (:asset event)))
-          :char/set-asset
-          (creation/with-result party (creation/set-asset dataset ch (:idx event)
-                                        (:asset event)))
-          :char/remove-asset
-          (creation/with-result party (creation/remove-asset dataset ch (:idx event)))
-          :char/gm-edit
-          (creation/with-result party [:valid (assoc ch :gm-edit-mode?
-                                            (boolean (:on? event)))])
-          :char/finalize
-          (creation/with-result party (creation/finalize-planned-character dataset ch))
-          :char/start-in-play
-          (creation/with-result party (creation/start-in-play dataset ch))
-          :char/earn-advancement
-          (advancement-event dataset party
-                             {:type :advancement/grant
-                              :char-id (:id ch)
-                              :points (:points event)}
-                             true)
-          :char/spend-advancement
-          (advancement-event dataset party
-                             {:type :advancement/grant
-                              :char-id (:id ch)
-                              :points (- (or (:points event) 0))
-                              :label "Advancement Points spent (GM)"}
-                             true)
-          :char/skill-test
-          (let [result (test/legacy-skill-test deps dataset party event)]
-            (if (= :valid (first result))
-              (assoc (second result) :last-result [:valid :skill-test])
-              (assoc party
-                     :last-skill-test {:valid? false
-                                       :code (or (:code (second result))
-                                                 (:code (first (:errors (second result))))
-                                                 (:code (first (first (vals (second result))))))
-                                       :errors (second result)}
-                     :last-result result)))
-          party)))))))
+(defn party-step
+  "Pure roster transitions; shell renders and persists."
+  ([dataset party event]
+   (party-step {:continuations default-continuations} dataset party event))
+  ([deps dataset party event]
+   (let [etype (:type event)]
+     (cond
+       (and (keyword? etype) (= "advancement" (namespace etype)))
+       ;; ADR-008 commands (incl. unknown ones -> :invalid default)
+       (advancement-event dataset party event)
+       (and (keyword? etype) (= "house" (namespace etype)))
+       (apply-party-result party (house/step dataset party event) etype)
+       :else
+       (if-let [handler (get party-handlers etype)]
+         (handler deps dataset party event)
+         (if (creation/active-character party)
+           party
+           (assoc party :last-result no-active-char-result)))))))
 
 (defn step-with-deps
   [deps dataset party cmd]
