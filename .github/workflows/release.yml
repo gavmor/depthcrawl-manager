@@ -22,11 +22,12 @@ jobs:
   build:
     # Pinned to the released kit version in app.edn. The reusable
     # workflow runs the kit-owned UI facade gate itself.
-    uses: gavmor/cljn-cosmo/.github/workflows/build-app.yml@v0.4.10
+    uses: gavmor/cljn-cosmo/.github/workflows/build-app.yml@v0.4.11
     with:
       artifact-name: depthcrawl-ape
       test-command: |
         "$JANK_BIN" --module-path src:test:$KIT_DIR/src run-main depthcrawl.core-test
+        "$JANK_BIN" -I "$KIT_DIR/cpp" --module-path src:test:$KIT_DIR/src run-main depthcrawl.studio-views-test
         "$JANK_BIN" -I "$KIT_DIR/cpp" --module-path src:test:$KIT_DIR/src run-main depthcrawl.gui-acceptance-test
 
   smoke-linux:

@@ -1,0 +1,299 @@
+(ns depthcrawl.studio-views-test
+  "Headless catamorphism tests (Kit 0.4.11) over all 7 pure `studio.panes/view-*`
+   functions. Uses `kit.ui-tree/collect-descriptors`, `kit.ui-tree/collect-surfaces`,
+   and `kit.ui-tree/fold-tree` directly (zero custom walkers, zero Xvfb) to verify
+   that EVERY interactive control emitted across `:launchpad`, `:hub`, `:delve`,
+   `:character`, and `:conflict` states is a valid `kit.ui-facade` descriptor."
+  (:require [depthcrawl.core :as router]
+            [depthcrawl.engine :as engine]
+            [depthcrawl.loader :as loader]
+            [depthcrawl.character :as character]
+            [depthcrawl.conflict :as conflict]
+            [kit.ui-facade :as facade]
+            [kit.ui-tree :as ui-tree]
+            [studio.panes :as panes]
+            [studio.projections :as projections]))
+
+(def ^:private legacy-control-tags
+  #{:btn :inp :fld :combo :slider :check :tog
+    :primary :escalation :toggle-btn :danger})
+
+(def ^:private dice
+  {:loc [10 12] :det [5 5] :evt [10 12] :enc-check 2 :enc [10 12]
+   :disp 4 :transit-rolls [2 4 6] :evt-follow-ups [[8 9] [11 12]]})
+
+(defn- step! [ds s cmd]
+  (let [r (router/step ds s cmd)]
+    (if (= :valid (first r)) (second r) s)))
+
+(defn- pe! [p ds ev]
+  (character/party-step ds p ev))
+
+(defn- build-rich-party [ds]
+  (let [p0 (pe! (character/new-party) ds {:type :party/new :mode :planned})
+        p1 (-> p0
+               (pe! ds {:type :char/set-field :field :name :value "Paul Atreides"})
+               (pe! ds {:type :char/set-field :field :concept :value "Ducal heir"})
+               (pe! ds {:type :char/set-field :field :reputation-trait :value "Prescient"})
+               (pe! ds {:type :char/set-field :field :ambition :value "Survive Arrakis"})
+               (pe! ds {:type :char/set-skill :skill :battle :rating 8})
+               (pe! ds {:type :char/set-skill :skill :communicate :rating 7})
+               (pe! ds {:type :char/set-skill :skill :discipline :rating 5})
+               (pe! ds {:type :char/add-focus :focus {:skill :battle :label "Duelling"}})
+               (pe! ds {:type :char/add-focus :focus {:skill :communicate :label "Negotiation"}})
+               (pe! ds {:type :char/add-talent :talent {:id :cautious :param :discipline}})
+               (pe! ds {:type :char/add-talent :talent {:id :specialist :param :dueling}})
+               (pe! ds {:type :char/set-drive-statement :drive :duty :statement "Serve the House"})
+               (pe! ds {:type :char/set-drive-statement :drive :faith :statement "Trust the desert"})
+               (pe! ds {:type :char/set-drive-statement :drive :justice :statement "Judge fairly"})
+               (pe! ds {:type :char/add-asset :asset {:label "Crysknife" :tangible? true}})
+               (pe! ds {:type :char/add-asset :asset {:label "House Guard" :tangible? false}})
+               (pe! ds {:type :char/add-asset :asset {:label "Signet Ring" :tangible? true}})
+               (pe! ds {:type :char/finalize})
+               ;; Advancement AP + extended test + house creation
+               (pe! ds {:type :advancement/earn :trigger :scene})
+               (pe! ds {:type :advancement/earn :trigger :session})
+               (pe! ds {:type :extended/start :id :ext-1 :label "Decode cipher" :requirement 8})
+               (pe! ds {:type :house/create})
+               (pe! ds {:type :house/set-field :field :name :value "Atreides"})
+               (pe! ds {:type :house/set-field :field :type :value :major})
+               (pe! ds {:type :house/add-domain
+                        :domain {:role :primary :field :military :specialty "Elite troops" :contested? true}})
+               (pe! ds {:type :house/add-domain
+                        :domain {:role :secondary :field :political :specialty "Landsraad"}})
+               (pe! ds {:type :house/set-trait :kind :domain :label "Honourable"})
+               (pe! ds {:type :house/set-trait :kind :reputation :label "Loyal"})
+               (pe! ds {:type :house/add-enemy})
+               (pe! ds {:type :house/add-relationship
+                        :relationship {:kind :interparty :who "Gurney" :prompt "" :answer "Mentor"}})
+               (pe! ds {:type :house/set-loyalties
+                        :loyalties [{:kind :house :label "Atreides" :secret? false}]})
+               ;; Drive contradiction cross-out for recovery controls
+               (pe! ds {:type :char/drive-contradiction :drive :faith :choice :challenge})
+               ;; Named trait for trait-strip lifecycle rows
+               (pe! ds {:type :pool/adjust :pool :threat :delta 4}))]
+    ;; Add a second party member so ally options appear
+    (let [p2 (pe! p1 ds {:type :party/new :mode :in-play})
+          first-id (first (:order p1))]
+      (pe! p2 ds {:type :party/select :id first-id}))))
+
+(defn- start-demo-conflict [party]
+  (let [r (conflict/start-conflict
+           party
+           {:type :skirmish
+            :zones (conflict/zone-graph :skirmish
+                                        {:guard #{:mid}
+                                         :mid #{:guard :core}
+                                         :core #{:mid}})
+            :asset-zones {:asset-1 :guard :opposing-asset :mid}
+            :assets {:asset-1 {:owner :hero :quality 1 :wielded? true}
+                     :opposing-asset {:owner :notable-foe :quality 1
+                                      :defensive? true :wielded? true}}
+            :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :guard}
+                         :minor-foe {:side :enemy :tier :minor :skill 6 :zone :mid}
+                         :notable-foe {:side :enemy :tier :notable :skill 6 :zone :mid}}})]
+    (if (= :valid (first r)) (second r) party)))
+
+(defn- base-ui [overrides]
+  (merge {:view :setup
+          :dataset-file "dune.edn"
+          :dataset-files ["dune.edn"]
+          :seed-text "42"
+          :pivot-skill :understand
+          :roll-skill :battle
+          :roll-drive :duty
+          :roll-difficulty 2
+          :roll-focus? false
+          :roll-comp-level 1
+          :roll-ally-id nil
+          :roll-aligned? true
+          :roll-impossible? false
+          :mod-asset-labels #{}
+          :mod-complication? false
+          :mod-enable? false
+          :decl-trait "Dust storm"
+          :trait-label "Leaking fuel"
+          :trait-delta 1
+          :trait-scope :scene
+          :trait-expiry :scene-end
+          :recover-statement "New faith"
+          :raised-statement "Raised duty"
+          :extended-label "Extended test"
+          :extended-requirement 8
+          :conflict-approach :subtly
+          :conflict-extra-zone? false
+          :show-sheet? true
+          :pinned-expanded? true
+          :show-roll-math? true
+          :map-expanded? false
+          :campaign-active? true
+          :campaign-error nil
+          :return-view :delve
+          :theme :parchment
+          :house :atreides
+          :confirm-armed {:id [:header "test"] :expires-at-ms 999999.0}
+          :retrain? true
+          :sacrifice-skill :discipline
+          :show-advancement-history? true
+          :show-difficulty-breakdown? true}
+         overrides))
+
+(defn- collect-legacy-tags [tree]
+  (ui-tree/fold-tree
+   {:empty      (fn [] [])
+    :leaf       (fn [_] [])
+    :descriptor (fn [_] [])
+    :surface    (fn [_] [])
+    :node       (fn [tag _ child-accs]
+                  (let [rest-tags (reduce into [] child-accs)]
+                    (if (contains? legacy-control-tags tag)
+                      (conj rest-tags tag)
+                      rest-tags)))
+    :seq        (fn [child-accs] (reduce into [] child-accs))}
+   tree))
+
+(defn- validate-view!
+  "Runs `kit.ui-tree/collect-descriptors` and `kit.ui-tree/collect-surfaces`
+   over `tree`, asserting every descriptor passes `facade/validate-descriptor`,
+   every surface passes `facade/validate-surface`, and zero legacy tags exist."
+  [label tree & [{:keys [min-descriptors] :or {min-descriptors 1}}]]
+  (let [descs    (ui-tree/collect-descriptors tree)
+        surfaces (ui-tree/collect-surfaces tree)
+        bad-d    (vec (keep (fn [d]
+                              (let [res (facade/validate-descriptor d)]
+                                (when-not (= :valid (first res))
+                                  {:descriptor d :errors (second res)})))
+                            descs))
+        bad-s    (vec (keep (fn [s]
+                              (let [res (facade/validate-surface s)]
+                                (when-not (= :valid (first res))
+                                  {:surface s :errors (second res)})))
+                            surfaces))
+        legacy   (collect-legacy-tags tree)
+        ok?      (and (>= (count descs) min-descriptors)
+                      (empty? bad-d)
+                      (empty? bad-s)
+                      (empty? legacy))]
+    (println (if ok? "ok  " "FAIL")
+             label
+             (str "(" (count descs) " descriptors, "
+                  (count surfaces) " surfaces)"))
+    (when-not ok?
+      (when (< (count descs) min-descriptors)
+        (println "  expected at least" min-descriptors "descriptors, got" (count descs)))
+      (when (seq bad-d)
+        (println "  invalid descriptors:" (pr-str (take 3 bad-d))))
+      (when (seq bad-s)
+        (println "  invalid surfaces:" (pr-str (take 3 bad-s))))
+      (when (seq legacy)
+        (println "  legacy control tags found:" (pr-str legacy))))
+    {:ok? ok? :descs descs :surfaces surfaces}))
+
+(defn -main [& _args]
+  (let [ds          (loader/load-dataset "datasets/dune.edn")
+        s0          (engine/initial-state ds)
+        s-entered   (step! ds s0 {:type :action :action :entrance :dice dice})
+        s-deeper    (step! ds s-entered {:type :action :action :go-deeper :dice dice})
+        s-pinned    (let [s-b (step! ds s-deeper {:type :builder/pin})]
+                      (if (seq (:pinned-cards s-b))
+                        s-b
+                        (assoc s-deeper :pinned-cards
+                               [{:id :pin-1 :title "Desert Ambush"
+                                 :slots [{:title "Sardaukar" :squad-size "1 Squad"
+                                          :traits "Veteran" :notes "Attack at dusk"}]}])))
+        s-abstract  (let [w (first (filter #(= :abstract (:mode %)) (vals (:worlds ds))))]
+                      (if w
+                        (let [s1 (step! ds s0 {:type :select-world :world (:id w)})
+                              s2 (step! ds s1 {:type :action :action :entrance :dice dice})]
+                          s2)
+                        (assoc s-deeper :mode :abstract)))
+        rich-party  (build-rich-party ds)
+        conf-party  (start-demo-conflict rich-party)
+        pt-declared (pe! rich-party ds {:type :test/declare
+                                        :skill :battle :drive :duty
+                                        :base-difficulty 2 :comp-level 1 :focus? true})
+        pt-contra   (pe! pt-declared ds {:type :test/rule-statement :ruling :contradicts})
+        pt-resolved (pe! pt-declared ds {:type :test/resolve})
+        ;; Projections across all states
+        v-launch    (projections/project-all ds s0 (character/new-party)
+                                             (base-ui {:view :setup :campaign-active? false}))
+        v-bare      (projections/project-all nil nil (character/new-party)
+                                             (base-ui {:view :setup :campaign-active? false
+                                                       :dataset-files []}))
+        v-hub       (projections/project-all ds s-deeper rich-party
+                                             (base-ui {:view :setup :campaign-active? true}))
+        v-pre-delve (projections/project-all ds s0 rich-party
+                                             (base-ui {:view :delve :campaign-active? true}))
+        v-delve     (projections/project-all ds s-pinned rich-party
+                                             (base-ui {:view :delve :campaign-active? true
+                                                       :map-expanded? false}))
+        v-delve-exp (projections/project-all ds s-pinned rich-party
+                                             (base-ui {:view :delve :campaign-active? true
+                                                       :map-expanded? true}))
+        v-abstract  (projections/project-all ds s-abstract rich-party
+                                             (base-ui {:view :delve :campaign-active? true}))
+        v-char-none (projections/project-all ds s-deeper rich-party
+                                             (base-ui {:view :character :campaign-active? true}))
+        v-char-decl (projections/project-all ds s-deeper pt-declared
+                                             (base-ui {:view :character :campaign-active? true}))
+        v-char-cont (projections/project-all ds s-deeper pt-contra
+                                             (base-ui {:view :character :campaign-active? true}))
+        v-char-res  (projections/project-all ds s-deeper pt-resolved
+                                             (base-ui {:view :character :campaign-active? true}))
+        v-conf-idle (projections/project-all ds s-deeper rich-party
+                                             (base-ui {:view :conflict :campaign-active? true}))
+        v-conf-act  (projections/project-all ds s-deeper conf-party
+                                             (base-ui {:view :conflict :campaign-active? true}))
+        checks
+        [(validate-view! "view-header (launchpad)"
+                         (panes/view-header (:header v-launch) 1264.0)
+                         {:min-descriptors 0})
+         (validate-view! "view-header (active hub/delve)"
+                         (panes/view-header (:header v-hub) 1264.0))
+         (validate-view! "view-pinned-strip (expanded)"
+                         (panes/view-pinned-strip (:pinned-scene v-delve) 1264.0))
+         (validate-view! "view-pinned-strip (collapsed)"
+                         (panes/view-pinned-strip
+                          (assoc (:pinned-scene v-delve) :expanded? false) 1264.0))
+         (validate-view! "view-utilities-bar (delve)"
+                         (panes/view-utilities-bar (:utilities-bar v-delve) 1264.0))
+         (validate-view! "view-utilities-bar (conflict)"
+                         (panes/view-utilities-bar (:utilities-bar v-conf-act) 1264.0))
+         (validate-view! "view-setup (launchpad)"
+                         (panes/view-setup (:setup v-launch) 1264.0 784.0))
+         (validate-view! "view-setup (bare missing dataset)"
+                         (panes/view-setup (:setup v-bare) 1264.0 784.0))
+         (validate-view! "view-setup (hub + house + retrain + lounge)"
+                         (panes/view-setup (:setup v-hub) 1264.0 784.0))
+         (validate-view! "view-depthcrawl (pre-delve)"
+                         (panes/view-depthcrawl (:depthcrawl v-pre-delve) 1264.0 784.0))
+         (validate-view! "view-depthcrawl (active + cards + dag)"
+                         (panes/view-depthcrawl (:depthcrawl v-delve) 1264.0 784.0))
+         (validate-view! "view-depthcrawl (expanded map)"
+                         (panes/view-depthcrawl (:depthcrawl v-delve-exp) 1264.0 784.0))
+         (validate-view! "view-depthcrawl (abstract mode)"
+                         (panes/view-depthcrawl (:depthcrawl v-abstract) 1264.0 784.0))
+         (validate-view! "view-character (pending-test :none + sheet + retrain)"
+                         (panes/view-character (:character v-char-none) 1264.0 784.0))
+         (validate-view! "view-character (pending-test :declared)"
+                         (panes/view-character (:character v-char-decl) 1264.0 784.0))
+         (validate-view! "view-character (pending-test :contradicted)"
+                         (panes/view-character (:character v-char-cont) 1264.0 784.0))
+         (validate-view! "view-character (pending-test :resolved)"
+                         (panes/view-character (:character v-char-res) 1264.0 784.0))
+         (validate-view! "view-conflict-tab (no active conflict)"
+                         (panes/view-conflict-tab (:character v-conf-idle) 1264.0 784.0))
+         (validate-view! "view-conflict-tab (active conflict + traits)"
+                         (panes/view-conflict-tab (:character v-conf-act) 1264.0 784.0))]
+        all-descs (reduce into [] (map :descs checks))
+        kinds     (set (map :kind all-descs))
+        req-kinds #{:mode :action :toggle :selection :text-input :bounded-numeric}
+        kinds-ok? (every? #(contains? kinds %) req-kinds)]
+    (println (if kinds-ok? "ok  " "FAIL")
+             "descriptor kinds coverage:" (pr-str kinds))
+    (println "Total collected & validated descriptors:" (count all-descs))
+    (if (and (every? :ok? checks) kinds-ok?)
+      (println "STUDIO VIEWS CATAMORPHISM TESTS: ALL PASS")
+      (throw (ex-info "studio_views_test failures"
+                      {:failed (count (remove :ok? checks))
+                       :kinds kinds})))))

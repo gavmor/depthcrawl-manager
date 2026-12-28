@@ -4,8 +4,9 @@
    ui.draw primitives. No raw Push/Pop, no color math, no
    IM_COL32 here -- palettes live in ui.theme, geometry in
    ui.draw, stack hygiene in theme's try/finally macros.
-   Closure factories (action-btn, input-fn, ...) bind emit!
-   once per pane so each control is one line: label + command."
+   Interactive controls are strictly `kit.ui-facade` descriptor
+   maps rendered by `kit.ui-components/render!` with Dune
+   `(:action-styles ctx)` and Dune domain visual handlers."
   (:require [clojure.string :as str]
             [kit.ui-components :as kit-ui]
             [kit.ui-facade :as facade]
@@ -17,20 +18,11 @@
   ;; Bridge bindings, including the unqualified symbols
   ;; ui.theme macros emit (push-color-slot etc.).
   (:refer-global :rename {ui.set_cursor set-cursor
-                          ui.set_next_item_width set-item-width
                           ui.text_colored text-colored
                           ui.text text
                           ui.button button
-                          ui.progress progress-bar
                           ui.same_line same-line
                           ui.same_line_at same-line-at
-                          ui.separator separator
-                          ui.input_text input-text
-                          ui.combo_search combo-search
-                          ui.slider_double slider-double
-                          ui.checkbox checkbox
-                          ui.toggle toggle
-                          ui.selectable selectable
                           ui.button_width button-width
                           ui.dummy dummy
                           ui.text_wrapped text-wrapped
@@ -47,8 +39,6 @@
                           ui.pop_style_colors pop-style-colors
                           ui.push_font_default push-font-default
                           ui.pop_font pop-font
-                          ui.begin_child_bordered
-                          begin-child-bordered
                           ui.begin_child_plain
                           begin-child-plain
                           ui.separator_text separator-text
@@ -59,15 +49,9 @@
                           ui.end_child end-child
                           ui.push_id push-id
                           ui.pop_id pop-id
-                          ui.channels_split channels-split
-                          ui.channels_set_current
-                          channels-set-current
-                          ui.channels_merge channels-merge
                           ui.content_avail_x content-avail-x
                           ui.cursor_pos_x cursor-pos-x
-                          ui.begin_table begin-table
                           ui.table_next_row table-next-row
-                          ui.table_next_column table-next-column
                           ui.table_set_column_index
                           table-set-column-index
                           ui.end_table end-table
@@ -337,35 +321,6 @@
         (filter (fn [u] (= :action (:kind u)))
                 (facade/valid-descriptors utilities)))))
 
-(defn primary-btn!
-  "Oversized sole-primary affordance: spice-amber colored
-   full-width button with markers; the one loud next action."
-  [label width emit! cmd]
-  (let [col (c :momentum)]
-    (when (button-colored (str ">> " label " <<") width
-                          (nth col 0) (nth col 1) (nth col 2))
-      (emit! cmd))))
-
-(defn escalation-btn!
-  "Wormsign pulse: amber<->crimson breathing primary for
-   Pin / Run Conflict at escalation."
-  [label width emit! cmd]
-  (let [col (mix (c :momentum) (c :threat) (pulse))]
-    (when (button-colored (str ">> " label " <<") width
-                          (nth col 0) (nth col 1) (nth col 2))
-      (emit! cmd))))
-
-(defn toggle-btn!
-  "Sub-mode/current-item button: active gets determination
-   fill + >> marker (dual cue, sized to text -- see tab!)."
-  [label active? emit! cmd]
-  (if active?
-    (let [col (c :determination)]
-      ;; current state is not an action: render, never emit
-      (button-colored (str ">> " label) 0.0
-                      (nth col 0) (nth col 1) (nth col 2)))
-    (when (button label) (emit! cmd))))
-
 (defn error-banner! [error]
   (when error
     (colored! (c :threat)
@@ -375,103 +330,19 @@
                              (:msg error)))
                     (str error)))))
 
-;; ---------- declarative command templates + closure factories ----------
-;; Widgets accept either a plain callback (fn [v] cmd) or a pure-data
-;; command template resolved by `resolve-cmd`, avoiding per-widget
-;; anonymous closures on the 60Hz render path.
+;; ---------- declarative command templates ----------
 
 (def ^:private app-cmd-resolvers
-  {:char    (fn [[_ base k] v] {:cmd :char :event (assoc base k v)})
-   :char-in (fn [[_ base path] v] {:cmd :char :event (assoc-in base path v)})
-   :engine  (fn [[_ base k] v] {:cmd :engine :event (assoc base k v)})})
+  {:char     (fn [[_ base k] v] {:cmd :char :event (assoc base k v)})
+   :char-int (fn [[_ base k] v]
+               {:cmd :char :event (assoc base k (long (+ (double v) 0.5)))})
+   :char-in  (fn [[_ base path] v] {:cmd :char :event (assoc-in base path v)})
+   :engine   (fn [[_ base k] v] {:cmd :engine :event (assoc base k v)})})
 
 (defn resolve-cmd
   "Delegates to `kit.ui-tree/resolve-cmd` with Dune domain shortcuts."
   [spec v]
   (ui-tree/resolve-cmd spec v app-cmd-resolvers))
-
-(defn action-btn
-  "Returns (fn [label cmd]) and (fn [label enabled? cmd]):
-   button emitting cmd, disabled label when not enabled?."
-  [emit!]
-  (fn
-    ([label cmd] (when (button label) (emit! cmd)))
-    ([label enabled? cmd]
-     (if enabled?
-       (when (button label) (emit! cmd))
-       (colored! (c :muted)
-                     (str label
-                          (labels/label :unavailable-suffix)))))))
-
-(defn input-fn [emit!]
-  (fn [id value width on-change]
-    (set-item-width width)
-    (let [entered (input-text id (or value ""))]
-      (when (not= entered (or value ""))
-        (emit! (resolve-cmd on-change entered))))))
-
-(defn field-fn
-  "Labelled text field (420px), on-change: fn or command template."
-  [emit!]
-  (let [inp (input-fn emit!)]
-    (fn [label id value on-change]
-      (text label)
-      (inp id value 420.0 on-change))))
-
-(defn combo-fn
-  "Autocomplete combo over [{:id :label}] options; on-change
-   receives the chosen id (fn or command template)."
-  [emit!]
-  (fn [id current options width on-change]
-    (set-item-width width)
-    (let [current-label (or (:label (first (filter
-                                            #(= current (:id %))
-                                            options)))
-                            "None")
-          chosen (combo-search id current-label
-                               (str/join "," (map :label options)))
-          chosen-id (:id (first (filter #(= chosen (:label %))
-                                        options)))]
-      (when (and (some? chosen-id) (not= chosen-id current))
-        (emit! (resolve-cmd on-change chosen-id))))))
-
-(defn slider-fn
-  "Integer slider (rounded); on-change receives the long (fn or template)."
-  [emit!]
-  (fn [id value lo hi width on-change]
-    (set-item-width width)
-    ;; kit slider_double lacks ImGuiSliderFlags_AlwaysClamp,
-    ;; so Ctrl+Click typing can exceed bounds: clamp here,
-    ;; at the renderer, before anything emits
-    (let [v (max lo (min hi (slider-double id (double value)
-                                           lo hi)))
-          r (long (+ v 0.5))]
-      (when (not= r value)
-        (emit! (resolve-cmd on-change r))))))
-
-(defn check-fn [emit!]
-  (fn [label value on-change]
-    (let [v (checkbox label (boolean value))]
-      (when (not= v (boolean value))
-        (emit! (resolve-cmd on-change v))))))
-
-(defn toggle-fn [emit!]
-  (fn [label value on-change]
-    (let [v (toggle label (boolean value))]
-      (when (not= v (boolean value))
-        (emit! (resolve-cmd on-change v))))))
-
-(defn controls
-  "Service handle binding emit! once for all control renderers."
-  [emit!]
-  {:emit!  emit!
-   :btn    (action-btn emit!)
-   :inp    (input-fn emit!)
-   :fld    (field-fn emit!)
-   :combo  (combo-fn emit!)
-   :slider (slider-fn emit!)
-   :check  (check-fn emit!)
-   :tog    (toggle-fn emit!)})
 
 ;; ---------- result card (depthcrawl node content) ----------
 
@@ -516,57 +387,73 @@
                       (- right-w 18.0) show-math?))
              (finally (unindent 18.0)))))))
 
-;; ---------- App-Specific Handlers + Legacy Positional ACL ----------
-;; Generic layout, stack hygiene, display, and first-class `kit.ui-facade`
-;; `:descriptor` / `:surface` rendering live upstream in `kit.ui-components`.
-;; Only Dune theme/domain widgets and the shrinking legacy positional ACL
-;; for unmigrated pane controls live here.
+;; ---------- Dune Action Styles & App-Specific Visual Handlers ----------
+;; Interactive controls are exclusively `kit.ui-facade` descriptor maps
+;; validated and dispatched by upstream `kit.ui-components`. Dune styles
+;; for `:action` descriptors plug into `(:action-styles ctx)`, and
+;; `dune-handlers` owns strictly non-interactive Dune visuals and containers.
 
 (defn- resolve-bg [bg]
   (if (keyword? bg)
     (get {:rail (rail-bg) :white (white) :surface (surface)} bg (white))
     bg))
 
-(def ^:private legacy-control-acl
-  "Anti-Corruption Layer for legacy positional interactive tags in studio.panes
-   until panes migrate directly to `kit.ui-facade` descriptor maps."
-  {:btn        (fn [_ c ctx]
-                 (if (= 2 (count c))
-                   ((:btn ctx) (nth c 0) (nth c 1))
-                   ((:btn ctx) (nth c 0) (nth c 1) (nth c 2))))
-   :primary    (fn [_ c ctx]
-                 (primary-btn! (nth c 0) (nth c 1) (:emit! ctx) (nth c 2)))
-   :escalation (fn [_ c ctx]
-                 (escalation-btn! (nth c 0) (nth c 1) (:emit! ctx) (nth c 2)))
-   :toggle-btn (fn [_ c ctx]
-                 (toggle-btn! (nth c 0) (nth c 1) (:emit! ctx) (nth c 2)))
-   :danger     (fn [_ c ctx]
-                 (let [cnt (count c)]
-                   (cond
-                     (= cnt 3) (danger-btn! (nth c 0) (:emit! ctx)
-                                            (nth c 1) (nth c 2))
-                     (= cnt 4) (danger-btn! (nth c 0) (:emit! ctx)
-                                            (nth c 1) (nth c 2) (nth c 3))
-                     :else     (danger-btn! (nth c 0) (:emit! ctx)
-                                            (nth c 1) (nth c 2)
-                                            (nth c 3) (nth c 4)))))
-   :inp        (fn [_ c ctx]
-                 ((:inp ctx) (nth c 0) (nth c 1) (nth c 2) (nth c 3)))
-   :fld        (fn [_ c ctx]
-                 ((:fld ctx) (nth c 0) (nth c 1) (nth c 2) (nth c 3)))
-   :combo      (fn [_ c ctx]
-                 ((:combo ctx) (nth c 0) (nth c 1) (nth c 2)
-                               (nth c 3) (nth c 4)))
-   :slider     (fn [_ c ctx]
-                 ((:slider ctx) (nth c 0) (nth c 1) (nth c 2)
-                                (nth c 3) (nth c 4) (nth c 5)))
-   :check      (fn [_ c ctx]
-                 ((:check ctx) (nth c 0) (nth c 1) (nth c 2)))
-   :tog        (fn [_ c ctx]
-                 ((:tog ctx) (nth c 0) (nth c 1) (nth c 2)))})
+(defn- render-dune-styled-cta! [d ctx col]
+  (if-let [disabled (:disabled-reason d)]
+    (colored! (c :muted) (str (:label d) " [" disabled "]"))
+    (let [w   (double (or (:width d) 0.0))
+          lbl (str ">> " (:label d) " <<##" (name (:id d)))]
+      (when (button-colored lbl w (nth col 0) (nth col 1) (nth col 2))
+        (when-let [emit! (:emit! ctx)]
+          (emit! (:cmd d)))))))
+
+(def ^:private dune-action-styles
+  "Dune visual action styles dispatched via `(:action-styles ctx)` in
+   `kit.ui-components/render-facade-action!` after descriptor validation."
+  {:dune/action
+   (fn [d ctx]
+     (if-let [disabled (:disabled-reason d)]
+       (colored! (c :muted)
+                 (if (= "Unavailable" disabled)
+                   (str (:label d) (labels/label :unavailable-suffix))
+                   (str (:label d) " [" disabled "]")))
+       (let [lbl (facade/imgui-label d)
+             w   (:width d)]
+         (when (if (number? w)
+                 (button-width lbl (double w))
+                 (button lbl))
+           (when-let [emit! (:emit! ctx)]
+             (emit! (:cmd d)))))))
+
+   :dune/primary
+   (fn [d ctx]
+     (render-dune-styled-cta! d ctx (c :momentum)))
+
+   :dune/escalation
+   (fn [d ctx]
+     (render-dune-styled-cta! d ctx (mix (c :momentum) (c :threat) (pulse))))
+
+   :dune/toggle-active
+   (fn [d _ctx]
+     (let [col (c :determination)
+           lbl (str ">> " (:label d) "##" (name (:id d)))]
+       ;; current state is not an action: render, never emit
+       (button-colored lbl 0.0 (nth col 0) (nth col 1) (nth col 2))))
+
+   :dune/danger
+   (fn [d ctx]
+     (if-let [disabled (:disabled-reason d)]
+       (colored! (c :muted) (str (:label d) " [" disabled "]"))
+       (danger-btn! (:label d)
+                    (:emit! ctx)
+                    (:cmd d)
+                    (:confirm-armed ctx)
+                    (or (facade/confirm-mode d) :arm-relabel)
+                    (or (:surface-id ctx) :unspecified-surface))))})
 
 (def ^:private dune-handlers
-  "Dune theme typography, illuminated cards, badges, and scoped containers."
+  "Non-interactive Dune theme typography, illuminated cards, badges, and
+   scoped containers (no interactive control tags)."
   {:ink             (fn [_ c _] (ink! (nth c 0)))
    :teal            (fn [_ c _] (teal! (nth c 0)))
    :amber           (fn [_ c _] (amber! (nth c 0)))
@@ -586,11 +473,18 @@
    :connector       (fn [_ c _] (connector! (nth c 0)))
    :die             (fn [_ c _] (die! (nth c 0) (nth c 1)))
    :error           (fn [a c _] (error-banner! (if (seq a) a (nth c 0))))
-   :card            (fn [_ c _] (card! (nth c 0) (nth c 1) (nth c 2)
-                                       (when (> (count c) 3) (nth c 3))))
+   :card            (fn [a c _]
+                      (if (seq a)
+                        (card! (:label a) (:result a) (:width a) (:show-math? a))
+                        (card! (nth c 0) (nth c 1) (nth c 2)
+                               (when (> (count c) 3) (nth c 3)))))
    :tab-bar         (fn [_ c ctx] (tab-bar! (nth c 0) (:emit! ctx)))
-   :utility-cluster (fn [_ c ctx] (utility-cluster! (nth c 0) (:emit! ctx)
-                                                    (nth c 1)))
+   :utility-cluster (fn [_ c ctx]
+                      (utility-cluster! (nth c 0)
+                                        (:emit! ctx)
+                                        (if (> (count c) 1)
+                                          (nth c 1)
+                                          (:confirm-armed ctx))))
    :id              (fn [a c ctx]
                       (let [id   (if (contains? a :id) (:id a) (nth c 0))
                             body (if (contains? a :id) c (subvec c 1))]
@@ -609,14 +503,16 @@
                           (kit-ui/render-seq! ctx (subvec c 5)))))})
 
 (def ^:private all-handlers
-  (merge kit-ui/default-handlers dune-handlers legacy-control-acl))
+  (merge kit-ui/default-handlers dune-handlers))
 
 (defn render!
   "Interprets a pure-data UI tree via upstream `kit.ui-components/render!`
-   with Dune domain handlers and the legacy positional control ACL."
-  [tree emit!]
-  (when tree
-    (kit-ui/render! tree emit!
-                    {:handlers            all-handlers
-                     :extra-cmd-resolvers app-cmd-resolvers
-                     :ctx                 (controls emit!)})))
+   with Dune domain visual handlers and Dune-styled `kit.ui-facade` actions."
+  ([tree emit!] (render! tree emit! nil))
+  ([tree emit! ctx-opts]
+   (when tree
+     (kit-ui/render! tree emit!
+                     {:handlers            all-handlers
+                      :extra-cmd-resolvers app-cmd-resolvers
+                      :ctx                 (merge {:action-styles dune-action-styles}
+                                                  ctx-opts)}))))
