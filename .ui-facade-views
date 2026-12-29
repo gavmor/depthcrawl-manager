@@ -1,0 +1,4 @@
+# Path 1 pure Hiccup + kit.ui-facade views & projections (enforced by lein cosmo check-ui-facade)
+src/studio/panes.jank
+src/studio/projections.jank
+src/studio/labels.jank

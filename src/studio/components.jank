@@ -441,15 +441,17 @@
        (button-colored lbl 0.0 (nth col 0) (nth col 1) (nth col 2))))
 
    :dune/danger
-   (fn [d ctx]
-     (if-let [disabled (:disabled-reason d)]
-       (colored! (c :muted) (str (:label d) " [" disabled "]"))
-       (danger-btn! (:label d)
-                    (:emit! ctx)
-                    (:cmd d)
-                    (:confirm-armed ctx)
-                    (or (facade/confirm-mode d) :arm-relabel)
-                    (or (:surface-id ctx) :unspecified-surface))))})
+   {:handles-confirm? true
+    :render
+    (fn [d ctx]
+      (if-let [disabled (:disabled-reason d)]
+        (colored! (c :muted) (str (:label d) " [" disabled "]"))
+        (danger-btn! (:label d)
+                     (:emit! ctx)
+                     (:cmd d)
+                     (:confirm-armed ctx)
+                     (or (facade/confirm-mode d) :arm-relabel)
+                     (or (:surface-id ctx) :unspecified-surface))))}})
 
 (def ^:private dune-handlers
   "Non-interactive Dune theme typography, illuminated cards, badges, and
