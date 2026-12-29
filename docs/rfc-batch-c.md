@@ -18,52 +18,55 @@ Following `docs/rfc-remaining-affordances.md` and `docs/design-language.md`, thi
 
 ## 2. Cluster A (High Priority): Determination Forms, Talents & Move/Keep Economy (Gaps 78, 80, 82, 83)
 
-### 2.1 Determination Policy & Convert-a-Die (Gaps 82, 83)
-Extend `:pool-policy` (introduced for `:difficulty-raise-pricing` in gap 65) with a closed `:determination-form` sum type dispatched via a flat `determination-strategies` map:
+### 2.1 Determination Policy, Pre-Commit `:rolled` Phase & Convert-a-Die (Gaps 82, 83)
+Extend `:pool-policy` (introduced for `:difficulty-raise-pricing` in gap 65) with a closed `:determination-form` sum type dispatched via a flat `determination-strategies` map holding `{:requires-statement? :table-divergence? :guard-cap-fn :validate-cmd-fn :apply-fn}`:
 
 ```edn
 :pool-policy
 {:determination-form :plus-two-aligned      ;; default (aligned statement required; +2 abstraction)
  ;; or :plus-one-unaligned                  ;; table divergence (E18/Garblag): +1 auto success, unaligned
- ;; or :convert-die-auto-one                ;; table divergence (Kanly): post-roll/preload convert die to 1, clearing 20 comp
+ ;; or :convert-die-auto-one                ;; table divergence (Kanly): pre-roll or :rolled convert die to 1, clearing 20 comp
  :difficulty-raise-pricing :flat-one}
 ```
 
-- **RAW vs. Divergence honesty:** Official RAW Determination pre-selects one pool d20 *before* rolling as an automatic `1` (2 successes with focus). Both `:plus-one-unaligned` and post-roll `:convert-die-auto-one` (converting a rolled `20` and wiping its complication) carry `:table-divergence? true` in strategy metadata and ledger/history provenance.
-- **`:convert-die-auto-one` (Gap 83):** Total boundary check requires `0 <= die-idx < (count dice)` when converting a rolled die (or preloads a `1` when declared pre-roll). Replaces the chosen die's effective face with `1`, recomputes successes, and **removes** any complication that die would have banked (recorded in `:result :history` with `:kind :determination-convert :table-divergence? true`).
+- **Unified pure `evaluate-test` & `:rolled` phase:** Split resolution into `:test/roll` (`:declared` → `:rolled`, computing provisional results via shared pure `evaluate-test` without banking pools or firing conflict continuations) and `:test/commit` (`:rolled` → `:resolved`, banking/holding surplus via `:fresh-momentum`, banking complications, and firing conflict continuations). `:test/resolve` composes `roll + commit` when no post-roll adjustment is needed. Both `:test/convert-die` and `:test/reroll` run in `:rolled` via `evaluate-test`, so converted/rerolled dice automatically reach conflict moves, attacks, defeat tracks, and surplus Momentum.
+- **No placeholder successes:** Pre-roll `:convert-die-auto-one` stores its reservation in dedicated `:pending-conversion` (never inside `:automatic-successes`), so `:test/reroll` never receives phantom free successes. Applied conversion lives once on `(:conversion t)` (no duplicate keys on `:result`).
+- **RAW vs. Divergence honesty:** Official RAW Determination pre-selects one pool d20 *before* rolling as an automatic `1` (2 successes with focus). Both `:plus-one-unaligned` and post-roll `:convert-die-auto-one` (converting a rolled `20` and wiping its complication) carry `:table-divergence? true` in strategy metadata and ledger/history provenance. *(Transcript note: verify Kanly ep2 0:21:54–0:24:02 on whether Caelan declared pre-roll or converted a rolled 20 post-roll; both paths work through `:pending-conversion` and `:rolled` `:test/convert-die`.)*
 - **Non-PC defence refusal (Gap 73/82, RAW):** Determination spend guards reject non-PC / allied-faction actors (`:determination/non-pc-actor`) rather than silently debiting a PC's pool.
 
 ### 2.2 Driven Regain & Talent Effect Kinds (Gap 83)
-- **Driven regain:** New `:resolved`-phase descriptor `:driven-regain` relevant when the actor has `:driven` and spent Determination on the current test. Executes `1d20 <= Discipline` (accepting explicit `:die` for deterministic scenarios); on success writes `:determination-gain` (`+1`, capped at 3) through `ledger-apply` with `{:kind :talent :id :driven}`.
-- **Closed talent `:effects` additions in `datasets/dune.edn` + `character/test.jank`:**
-  - `:momentum-on-success` (e.g., **Crysknife Master**): grants labelled bonus Momentum on a passed test, ledgered with talent provenance.
-  - `:free-question` (e.g., **Passive Scrutiny**): resolved-phase 0-cost obtain-information descriptor with optional `:uses-per-conflict 1` budget (shared with Gap 76).
-  - `:free-bonus-die` + `:enabler` (**Subtle Step**): grants **1 free bonus d20** on stealthy Move tests and subtle asset moves (RAW source of the subtle 3rd die).
-  - `:enabler` (**The Slow Blade**, **Prana-Bindu**): declared-phase feasibility enabler (Prana-Bindu retains both its free `:enabler` effect and its priced `:reroll` effect; Slow Blade functional summary notes ignoring one same-zone enemy asset when buying dice on melee duel/skirmish attacks).
-  - *Content discipline unchanged:* concise functional summaries only; zero verbatim rulebook prose.
+- **Driven regain:** `:resolved`-phase descriptor `:driven-regain` relevant when the actor has `:driven` and spent Determination on the current test. Executes `1d20 <= Discipline` (accepting explicit `:die` for deterministic scenarios); on success writes `:determination-gain` (`+1`, capped at 3) through `ledger-apply` with `{:kind :talent :id :driven}`, storing `:driven-regain` once on `t`.
+- **Closed talent `:effects` in `datasets/dune.edn` + flat `talent-effect-handlers` dispatch in `character/test.jank`:**
+  - `:scene-free-question` (**Passive Scrutiny**): `:scene`-phase descriptor (`:scene/free-question`, 1/scene, resets on `:pool/end-scene`) granting one free question on entering a scene (gap 76 separately tracks the 1/conflict automatic-success budget).
+  - `:free-bonus-die` + `:enabler` (**Subtle Step**): explicit `:test/apply-talent` makes the **first purchased extra d20 free** on sneaking (`:move`) or `:subtly` moves, consuming slot `0` of `[1 2 3]` so the next extra die costs `2` (then `3`) and total extra dice stay capped at `3` (5d20 max).
+  - `:ignore-enemy-asset` (**The Slow Blade**): Momentum-only (`:requires-momentum-die? true`, no Threat) melee duel/skirmish attack effect ignoring one enemy defensive asset.
+  - `:enabler` + `:reroll` (**Prana-Bindu**): retains both its free `:enabler` effect and priced `:reroll` effect (`:test/reroll` in `:rolled` supports both full-pool and single-die `:die-idx` + `:die` rerolls).
+  - `:momentum-on-success` (engine effect with optional `:weapon-label` guard): retained in `schema.jank` and `talent-effect-handlers` for table-layered datasets; **Crysknife Master** itself is kept out of rulebook `datasets/dune.edn` pending layered datasets (`#3`).
+  - *Content discipline unchanged:* concise functional summaries only; zero verbatim rulebook prose; zero unsourced talents in `datasets/dune.edn`.
 
 ### 2.3 One Asset Move Per Turn & Free Same-Zone Attach/Detach (Gap 78)
 - Track `:asset-moves-this-turn` (integer, default `0`, reset on turn handoff / `end-turn` / `side-turn` / `keep-initiative` / `seize-initiative` / `next-round`) and `:asset-move-limit` (default `1`) in conflict state.
-- Moving a second asset in the same turn without an explicit paid override (`:extra-move-momentum` / `:extra-move-threat` / `:override-move-limit?`) returns `[:invalid {:code :conflict/asset-move-limit}]`.
+- Moving a second asset in the same turn without an explicit paid `:extra-move-payment` (`:momentum` or `:threat`, **2 Momentum**, or **1 Momentum** under `:remote-command? true`, surfaced via `:extra-move-momentum` in `conflict/initiative-descriptors` and charged through the shared `apply-prices` pipeline) returns `[:invalid {:code :conflict/asset-move-limit}]`.
 - Same-zone `:conflict/attach-asset` / `:conflict/detach-asset` (`:conflict/place-asset`) remain free actions that **do not** increment `:asset-moves-this-turn`.
 
-### 2.4 Subtle Step 3rd Die & Atomic Mixed-Payment Raised Keep Initiative (Gap 80)
-- **Subtle third die (RAW-corrected):** Base `:subtly` move reduces Keep Initiative to `0` on success; it does **not** grant a free 3rd die unconditionally. The labelled free 3rd d20 (`{:kind :talent :talent-id :subtle-step :approach :subtly :bonus-dice 1}`) is granted when the acting character holds **`:subtle-step`** (or explicitly opts into `:subtle-bonus-die-divergence? true`, labelled `:table-divergence? true`).
-- **Atomic mixed-payment Keep Initiative (`:keep-mixed`, explicit table divergence):** Extend `:conflict/keep-initiative` and `:conflict-initiative` descriptors to accept composite `:payment-parts` when `:cost-modifier` raises the cost above a single pool, marked `:table-divergence? true` in descriptor & ledger provenance:
+### 2.4 Subtle Step Pricing & Side-Scoped `:fresh-momentum` / Unified Multi-Price `:keep-mixed` (Gap 80)
+- **Subtle third die (RAW-corrected):** Base `:subtly` move reduces Keep Initiative to `0` on success; it does **not** grant a free 3rd die unconditionally, and `declare-move` never silently injects dice. Characters with **`:subtle-step`** apply the talent explicitly in `:declared` (`:free-bonus-die` counted inside `total-extra-dice`, consuming slot `0` of `[1 2 3]`).
+- **Real side-scoped `:fresh-momentum` balance (`pools/record-test-surplus`, `spend-with-fresh`, `close-fresh-momentum`):**
+  - Replaces phantom `:bonus-successes`: for `:pc`, surplus banks up to 6 immediately and holds overflow above 6 in `:fresh-momentum` until the outcome window closes (`:test/clear`, turn/round/scene end, next declare); for `:enemy`, all surplus is held in `:fresh-momentum` (never touching PC Momentum) and unspent remainder banks into Threat on window close.
+  - Immediate spends draw matching-side `:fresh-momentum` first and the remainder from `ledger-apply`, eliminating double-spending and cross-side leakage. *(Open product ruling: confirm whether PC unbanked overflow above 6 should also cover Keep Initiative, or whether Keep Initiative draws strictly from banked Momentum + Threat.)*
+- **Unified multi-price `apply-prices` pipeline (`:keep-mixed`, explicit table divergence):** `conflict.jank` uses one `apply-prices` path over `descriptors/prices-of` for initiative and extra-move payments, validating all legs upfront before mutating `:fresh-momentum` or `ledger-apply`. `conflict/initiative-rows` auto-derives `:keep-mixed` when a raised keep cost spans matching-side `:fresh-momentum` and the side's pool:
 
 ```edn
-;; Example: enemy raised keep (+2 -> total 2), paid 1 spare success + 1 Threat
+;; Example: enemy raised keep (+2 -> total 2), paid 1 enemy :fresh-momentum + 1 Threat
 {:type :conflict/keep-initiative
  :side :enemy
  :payment :keep-mixed
- :payment-parts [{:source :bonus-successes :amount 1}
+ :payment-parts [{:pool :fresh-momentum :direction :spend :amount 1}
                  {:pool :threat :direction :spend :amount 1}]}
 ```
 
-- **Atomic two-track validation:** Both legs (`bonus-successes` availability AND pool sufficiency AND `(sum amounts) == effective-keep-cost`) are validated upfront before writing either state change; then `result-bind` commits pool movement through `ledger-apply` and records both legs in provenance so a failed pool check can never partially consume bonus successes.
-
-**Scenarios flipped in Cluster A (8):**
-`ap/ss-e15-one-asset-attach-zone-traits-gap`, `ap/ss-e18-saba-subtle-retreat-third-die-gap`, `ap/ss-e18-raised-keep-mixed-payment-divergence`, `ap/ss-e18-determination-plus-one-divergence`, `ap/kanly-ep2-determination-converts-twenty-driven-gap`, `ap/kanly-ep2-crysknife-master-momentum-on-success-gap`, `ap/kanly-ep2-pranabindu-enabler-determination-seventeen-gap`, `ap/garblag-b1s4-determination-plus-one-divergence`.
+**Scenarios flipped in Cluster A (7):**
+`ap/ss-e15-one-asset-attach-zone-traits-gap`, `ap/ss-e18-saba-subtle-retreat-third-die-gap`, `ap/ss-e18-raised-keep-mixed-payment-divergence`, `ap/ss-e18-determination-plus-one-divergence`, `ap/kanly-ep2-determination-converts-twenty-driven-gap`, `ap/kanly-ep2-pranabindu-enabler-determination-seventeen-gap`, `ap/garblag-b1s4-determination-plus-one-divergence`. *(`ap/kanly-ep2-crysknife-master-momentum-on-success-gap` stays a data-layer gap pending `#3` layered datasets.)*
 
 ---
 
@@ -126,8 +129,8 @@ Add an optional `:factions` map to conflict state using a single tagged `:pool-t
 
 ## 5. Invariants, Observation Laws & Naive-Ledger Discipline
 
-- **Single-writer pool invariant:** Every faction pool spend, mixed-payment pool leg, Driven regain, Crysknife Master bonus, post-roll Threat die, and consequence escalation routes through `pools/ledger-apply`. Invalid commands write zero ledger entries.
-- **Sum-type totality & smart boundary guards:** No half-populated states (`0 <= die-idx < (count dice)` for `:convert-die-auto-one`, `:basis` in `#{:fiat :owed-aid :random}` for `:env/redirect`, `(pos? amount)` for `:test/volunteer-escalation`, atomic dual-leg validation on `:keep-mixed`).
+- **Single-writer pool invariant:** Every faction pool spend, mixed-payment pool leg, Driven regain, `:momentum-on-success` bonus, post-roll Threat die, and consequence escalation routes through `pools/ledger-apply` (with side-scoped `:fresh-momentum` drawn first before ledger debit). Invalid commands write zero ledger entries.
+- **Sum-type totality & smart boundary guards:** No half-populated states (`0 <= die-idx < (count dice)` for `:convert-die-auto-one`, `:basis` in `#{:fiat :owed-aid :random}` for `:env/redirect`, `(pos? amount)` for `:test/volunteer-escalation`, upfront multi-price validation on `:keep-mixed`).
 - **UI facade & Kit `0.4.12` gate:** Every new surface row uses `kit.ui-facade` constructors inside `studio.projections` / `studio.panes`, passes `lein cosmo check-ui-facade` (including `.ui-facade-views`), and is validated by `depthcrawl.studio-views-test` (`kit.ui-tree/collect-descriptors`).
 - **Naive ledger honesty:** Closing a gap deliberately flips the matching `ap/*-gap` / `ap/*-divergence` scenario in `scenarios.jank` and updates `docs/actual-play-gaps.md` and `docs/actual-play-acceptance.md`. Naive expected-red entries whose transcripts were misread or overstated remain red by design.
 
@@ -136,7 +139,7 @@ Add an optional `:factions` map to conflict state using a single tagged `:pool-t
 ## 6. Phasing
 
 Each cluster lands as an independently shippable, CI-green commit:
-1. **Cluster A (`gaps 78, 80, 82, 83`):** Determination policy & convert-a-die, Driven/talents (Subtle Step free 3rd die, Crysknife Master, Passive Scrutiny, Slow Blade, Prana-Bindu enabler), 1-move-per-turn + free attach/detach, atomic mixed-payment raised keep. **Pause for review after Cluster A.**
+1. **Cluster A (`gaps 78, 80, 82, 83`):** Pre-commit `:rolled` phase + shared `evaluate-test`, Determination policy & convert-a-die, Driven/talents (Subtle Step slot-0 free extra die, Passive Scrutiny scene-entry free question, Slow Blade Momentum-only ignore enemy asset, Prana-Bindu enabler + reroll; Crysknife Master data deferred to `#3`), 1-move-per-turn + priced extra move + free attach/detach, real side-scoped `:fresh-momentum` & unified `apply-prices` `:keep-mixed`. **Pause for review after Cluster A.**
 2. **Cluster B (`gaps 73, 74, 75, 79, 81`):** Multi-faction participants/`:pool-target` + commander positioning, `:visibility :hidden|:revealed` + search/harvest, asset speed (Fast & Immobile)/`:normally`/derived 8-way grid, commanded-unit `2 + Quality`/standstill, `[:attached carrier-asset-id]` cargo & shift immunity.
 3. **Cluster C (`gaps 76, 77, 84, 85, 86, 87, 88`):** Trait die-grant/duration, environmental round-end rows, off-conflict contests/handoff, mixed-conflict breakdown, post-roll Threat die, distributed-success allocation, consequence-severity escalation.
 
@@ -149,5 +152,6 @@ Each cluster lands as an independently shippable, CI-green commit:
 3. **Commanded-unit math (Gap 79):** Explicit `:unit-kind :commanded-unit` alongside `:standard`, dispatched via flat `defeat-calculators` map (`2 + Quality` progress per successful attack, exact tie = `:standstill`).
 4. **Post-resolution Threat die (Gap 86):** Always-available `:resolved` descriptor `"GM Discretion: Extra Die (+1 Threat)"` on failed rolls (`:provenance :gm-discretion`, `:table-divergence? true`), re-evaluating via pure fold over updated `:dice` with complications preserved untouched.
 5. **Delivery cadence:** **Pause after Cluster A** for review against acceptance criteria before starting Cluster B & Cluster C.
-6. **Structural & RAW locks:** Subtle 3rd die gated on **`:subtle-step`** talent (never unconditional on base `:subtly` move); `:keep-mixed` marked explicit table divergence with atomic dual-leg validation; canonical cargo placement `[:attached carrier-asset-id]`; hidden state `:visibility :hidden | :revealed`; Immobile `:speed 0` assets supported in Cluster B.
+6. **Structural & RAW locks:** Subtle 3rd die gated on explicit **`:subtle-step`** talent consuming slot `0` of `[1 2 3]` (never silently injected on base `:subtly` move); `:keep-mixed` marked explicit table divergence over real side-scoped `:fresh-momentum` + `apply-prices`; canonical cargo placement `[:attached carrier-asset-id]`; hidden state `:visibility :hidden | :revealed`; Immobile `:speed 0` assets supported in Cluster B; unsourced/table talents (e.g. Crysknife Master) kept out of rulebook `datasets/dune.edn` pending layered datasets (`#3`).
+7. **Open ruling (post-PR #2 review):** Confirm whether PC unbanked `:fresh-momentum` overflow above 6 should also cover Keep Initiative, or whether Keep Initiative draws strictly from banked Momentum + Threat.
 

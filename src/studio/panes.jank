@@ -775,8 +775,20 @@
       (view-descriptor-rows (:price-menu pt) :char)
       [:row
        (act :test-resolve "Roll declared test" (char-cmd {:type :test/resolve}))
+       (act :test-roll "Roll (post-roll choices)" (char-cmd {:type :test/roll}))
        (act :test-cancel "Cancel test (refund prices)"
             (char-cmd {:type :test/cancel}))]])
+
+   :rolled
+   (fn [pt _ctx]
+     [:seq
+      [:text (str "Rolled (pre-commit): dice " (pr-str (get-in pt [:result :dice]))
+                  " -> " (get-in pt [:result :successes]) " successes vs Difficulty "
+                  (get-in pt [:result :difficulty])
+                  (if (get-in pt [:result :passed?]) " [PASS]" " [fail]"))]
+      (view-descriptor-rows (:rolled-menu pt) :char)
+      (act :test-cancel-rolled "Cancel test (refund prices)"
+           (char-cmd {:type :test/cancel}))])
 
    :resolved
    (fn [pt _ctx]
@@ -811,6 +823,8 @@
     [:seq
      [:sep]
      [:text "Pending test"]
+     (when (seq (:scene-talents pt))
+       (view-descriptor-rows (:scene-talents pt) :char))
      (when state-view
        (state-view pt {:ui (:ui slice)}))
      (view-banked-strip (:banked-items pt))

@@ -134,8 +134,10 @@
                                                      :form
                                                      :momentum-on-success
                                                      :free-question
+                                                     :scene-free-question
                                                      :determination-regain
-                                                     :free-bonus-die}
+                                                     :free-bonus-die
+                                                     :ignore-enemy-asset}
                                                    (:kind e)))
                                                 (:effects t)))
                                       (:talents c))

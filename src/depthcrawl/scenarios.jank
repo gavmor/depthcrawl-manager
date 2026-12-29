@@ -3496,8 +3496,7 @@
     :context :character
     :provenance {:source :naive-garblag-b1s4-m2 :dice :stated
                  :prices :stated :pools :stated
-                 :difficulty :reconstructed
-                 :divergence :capped-banking-preserved}
+                 :difficulty :reconstructed}
     :init (fn [_]
             (-> (character/new-party)
                 (assoc :characters
@@ -3514,21 +3513,15 @@
            {:type :test/spend-surplus :on :create-asset
             :amount 2
             :label "Seeding info: courier looks like him"}]
-    ;; Stated divergence preserved: excess is 2, but the cap
-    ;; banks only 1 (1 overflow ledgered), so after the
-    ;; 2-Momentum asset spend the pool is 4, not the naive
-    ;; arithmetic's 5. Asset is a character label only: no
-    ;; id, quality, or scene placement.
+    ;; Real fresh-Momentum balance: excess is 2 (1 banked 5->6,
+    ;; 1 held in :fresh-momentum overflow), so immediate 2-Momentum
+    ;; asset spend draws 1 overflow + 1 pool -> Momentum 5 (matching
+    ;; table arithmetic; unspent overflow logs :surplus-overflow on close).
     :expect (fn [p]
               (and (= 3 (:successes (:last-skill-test p)))
                    (= 2 (:excess-successes (:last-skill-test p)))
-                   (= 1 (:momentum-generated (:last-skill-test p)))
-                   (= 4 (get-in p [:pools :momentum]))
-                   (boolean (some #(and (= :surplus-overflow
-                                           (:reason %))
-                                        (= 1 (:delta %))
-                                        (= 0 (:applied %)))
-                                  (:pool-ledger p)))
+                   (= 5 (get-in p [:pools :momentum]))
+                   (nil? (:fresh-momentum p))
                    (boolean (some #(= "Seeding info: courier looks like him"
                                       (:label %))
                                   (get-in p [:characters :agent
@@ -3657,9 +3650,10 @@
                                 [{:id :pranabindu}])) )
     :cmds [{:type :test/declare :actor-id :cassandra
             :skill :discipline :drive :duty :difficulty 2}
-           {:type :test/resolve :dice [20 12]}
+           {:type :test/roll :dice [20 12]}
            {:type :test/reroll :talent-id :pranabindu
-            :dice [3 4]}]
+            :dice [3 4]}
+           {:type :test/commit}]
     :expect (fn [p]
               (and (get-in p [:pending-test 1 :result :passed?])
                    (= 1 (count (get-in p [:pending-test 1
@@ -3882,10 +3876,11 @@
             :label "Determination"}
            {:type :test/add-automatic-successes
             :successes 1 :kind :voice :label "Voice"}
-           {:type :test/resolve :dice [20]}
+           {:type :test/roll :dice [20]}
            {:type :test/reroll :talent-id :advisor
             :source-actor-id :aurelius
-            :dice [17]}]
+            :dice [17]}
+           {:type :test/commit}]
     ;; narrated (1:13:30-1:17:15): Difficulty 3, GM spends
     ;; 2 Threat to make 4 (Threat 5 -> 3), 1 Momentum buys a
     ;; die, Determination automatic critical (2), Voice
@@ -4997,14 +4992,16 @@
     ;; narrated (13:44-19:53): 4 successes incl. a stated
     ;; 20, Difficulty 1 from kept initiative, yield 3,
     ;; complication buy-off 2 Momentum/2 Threat declined,
-    ;; colossal search costs 2, ordinary 1. Pool arithmetic
-    ;; at the table does not reconcile; fixture Momentum is
-    ;; reconstructed and the discrepancy is counters evidence.
+    ;; colossal search costs 2, ordinary 1. With real
+    ;; :fresh-momentum overflow (5 - 1 + 3 -> 6 banked + 1 fresh,
+    ;; then -2 draws 1 fresh + 1 pool -> 5, then -1 -> 4),
+    ;; final pool is 4 and fresh-momentum is drained.
     :expect (fn [p]
               (and (= 4 (:successes (:last-skill-test p)))
                    (= 1 (:difficulty (:last-skill-test p)))
                    (= 1 (:complications (:last-skill-test p)))
-                   (= 3 (get-in p [:pools :momentum]))
+                   (= 4 (get-in p [:pools :momentum]))
+                   (nil? (:fresh-momentum p))
                    (= 2 (count (get-in p [:pending-test 1
                                           :surplus-spends])))
                    (projections/invariants-hold? p)))}
@@ -5065,12 +5062,14 @@
                    :approach :subtly
                    :test-spec {:char-id :saba :skill :move
                                :drive :duty :focus? true}}}
+           {:type :test/apply-talent :talent-id :subtle-step
+            :effect-kind :free-bonus-die}
            {:type :test/resolve :dice [2 9 18]}
            {:type :conflict/keep-initiative
             :spec {:side :pc :mode :extra-action}}]
     ;; narrated (4:27-5:19): subtle move, 3 dice (RAW: Subtle Step
-    ;; talent grants the free 3rd d20; base :subtly only zeroes keep),
-    ;; Difficulty 2, 3 successes, +1 Momentum, free keep.
+    ;; talent explicitly makes the first extra d20 free; base :subtly
+    ;; only zeroes keep), Difficulty 2, 3 successes, +1 Momentum, free keep.
     :expect (fn [c]
               (let [p (:party c)
                     sources (:bonus-sources (:last-skill-test p))]
@@ -5154,8 +5153,7 @@
    {:name "ap/ss-e18-raised-keep-mixed-payment-divergence"
     :context :campaign
     :provenance {:source :batch-c-e18 :dice :stated
-                 :prices :stated :pools :stated
-                 :table-divergence :keep-mixed}
+                 :prices :stated :pools :stated}
     :init (fn [ds]
             (campaign-fixture
              ds {}
@@ -5166,7 +5164,7 @@
                :zones (conflict/zone-graph
                        :skirmish {:z0 #{:z1} :z1 #{:z0}})
                :asset-zones {:fremen-asset :z0}
-               :assets {:fremen-asset {:owner :saba
+               :assets {:fremen-asset {:owner :guard
                                        :quality 0
                                        :label "Fremen"}}
                :combatants {:saba {:side :pc :tier :pc :skill 6
@@ -5175,32 +5173,32 @@
                                     :skill 6 :zone :z0}}})))
     :cmds [{:type :conflict/declare-move
             :spec {:asset-id :fremen-asset :path [:z1]
-                   :approach :subtly
+                   :approach :subtly :side :enemy
                    :test-spec {:char-id :saba :skill :move
                                :drive :duty :focus? false}}}
            {:type :test/resolve :dice [1 3]}
-           ;; GAP 80 closed (explicit table divergence :keep-mixed):
-           ;; Table pays raised cost 2 as 1 spare success + 1 Threat
-           ;; (Threat audited 1 -> 0), validated atomically.
+           ;; GAP 80 closed: enemy's 1 surplus lands in side-scoped
+           ;; :fresh-momentum (PC Momentum stays 0); raised keep cost 2
+           ;; draws 1 enemy fresh Momentum + 1 Threat via unified :keep-mixed.
            {:type :conflict/keep-initiative
             :spec {:side :enemy :mode :extra-action
                    :payment :keep-mixed
                    :cost-modifier 2
-                   :cost-modifier-label "Enemy keep cost +2"
-                   :payment-parts [{:source :bonus-successes :amount 1}
-                                   {:pool :threat :direction :spend :amount 1}]}}]
+                   :cost-modifier-label "Enemy keep cost +2"}}]
     ;; narrated (19:28-22:23): Fremen subtle dice 1+3 = 3
-    ;; successes (1 spare), keep cost raised +2, paid as
-    ;; 1 spare success + 1 Threat (Threat 1 -> 0).
+    ;; successes (1 enemy fresh Momentum), keep cost raised +2,
+    ;; paid as 1 enemy fresh Momentum + 1 Threat (Threat 1 -> 0,
+    ;; PC Momentum untouched at 0).
     :expect (fn [c]
               (let [p (:party c)
                     kp (get-in p [:conflict :last-keep-payment])]
                 (and (= 3 (:successes (:last-skill-test p)))
                      (= 0 (get-in p [:pools :threat]))
+                     (= 0 (get-in p [:pools :momentum]))
+                     (nil? (:fresh-momentum p))
                      (= :enemy (get-in p [:conflict :last-kept-side]))
                      (= :keep-mixed (:payment kp))
-                     (true? (:table-divergence? kp))
-                     (= 2 (count (:parts kp)))
+                     (= 2 (count (:prices kp)))
                      (projections/invariants-hold? p))))}
    {:name "ap/ss-e18-determination-plus-one-divergence"
     :context :character
@@ -5244,31 +5242,31 @@
                                  :pool-policy {:determination-form :convert-die-auto-one}})
                       (update-in [:characters :cassandra :talents]
                                  into [{:id :driven} {:id :passive-scrutiny}])))
-    :cmds [{:type :test/declare :skill :discipline
+    :cmds [{:type :scene/free-question :talent-id :passive-scrutiny
+            :label "Passive Scrutiny: hunter-seeker traits"}
+           {:type :test/declare :skill :discipline
             :drive :duty :base-difficulty 3 :focus? true
             :focus-label "Observation"}
            {:type :test/add-automatic-successes :successes 2
             :kind :determination :label "Determination (convert die to 1)"}
            {:type :test/resolve :dice [2 20]}
            {:type :test/driven-regain :die 4}
-           {:type :test/apply-talent :talent-id :passive-scrutiny
-            :effect-kind :free-question
-            :label "Passive Scrutiny: hunter-seeker traits"}
            {:type :test/spend-surplus :on :obtain-information
             :amount 1
             :label "Hunter-seeker: Harkonnen delegation"}]
-    ;; narrated (0:19:35-0:26:07): Passive Scrutiny free
-    ;; question, Discipline/Duty Difficulty 3, Advisor
-    ;; declined, Determination converts rolled 20 to natural 1
-    ;; (table divergence), Driven roll (4 <= Discipline) regains it,
-    ;; 4 successes, 0 complications, Momentum stays 4, surplus
-    ;; buys Harkonnen origin.
+    ;; narrated (0:19:35-0:26:07): Passive Scrutiny free scene-entry
+    ;; question (RAW), Discipline/Duty Difficulty 3, Advisor declined,
+    ;; Determination converts rolled 20 to natural 1 (table divergence),
+    ;; Driven roll (4 <= Discipline) regains it, 4 successes, 0
+    ;; complications, Momentum stays 4, surplus buys Harkonnen origin.
     :expect (fn [p]
-              (let [res (:last-skill-test p)]
+              (let [res (:last-skill-test p)
+                    pt (second (:pending-test p))]
                 (and (= 4 (:successes res))
                      (= 0 (:complications res))
-                     (true? (get-in res [:converted-die :table-divergence?]))
-                     (true? (get-in res [:driven-regain :regained?]))
+                     (true? (get-in pt [:conversion :table-divergence?]))
+                     (true? (get-in pt [:driven-regain :regained?]))
+                     (= 1 (get-in p [:scene-talent-uses :passive-scrutiny]))
                      (= 4 (get-in p [:pools :momentum]))
                      (= 1 (get-in p [:characters :cassandra
                                      :determination]))
@@ -5277,28 +5275,26 @@
     :context :character
     :provenance {:source :batch-c-kanly-ep2
                  :difficulty :stated :successes :stated
-                 :prices :stated :dice :reconstructed}
-    :init (fn [_] (-> (ap-party {:pools {:momentum 2
-                                         :threat 6}})
-                      (assoc-in [:characters :cassandra
-                                 :skills :move] 7)
-                      (update-in [:characters :cassandra :talents]
-                                 into [{:id :crysknife-master}
-                                       {:id :subtle-step}])))
+                 :prices :stated :dice :reconstructed
+                 :divergence :crysknife-master-unsourced-pending-layers}
+    :init (fn [_] (assoc-in (ap-party {:pools {:momentum 2
+                                               :threat 6}})
+                            [:characters :cassandra
+                             :skills :move] 7))
     :cmds [{:type :test/declare :skill :move :drive :power
             :base-difficulty 3 :focus? true
             :focus-label "Precision"}
            {:type :test/buy-die :payment :momentum}
-           {:type :test/resolve :dice [2 9 12]}
-           {:type :test/apply-talent :talent-id :crysknife-master
-            :effect-kind :momentum-on-success}]
+           {:type :test/resolve :dice [2 9 12]}]
     ;; narrated (0:27:37-0:32:50): Subtle Step Move/Power
     ;; Difficulty 3, spend 1 Momentum for three dice,
-    ;; 4 successes (1 surplus -> 2), Crysknife Master generates
-    ;; +1 free Momentum on success -> Momentum 3.
+    ;; 4 successes, Crysknife Master generates free Momentum
+    ;; on success. Engine supports :momentum-on-success with
+    ;; weapon condition, but Crysknife Master stays out of
+    ;; rulebook datasets/dune.edn pending layered datasets (#3).
     :expect (fn [p]
               (and (= 4 (:successes (:last-skill-test p)))
-                   (= 3 (get-in p [:pools :momentum]))
+                   (= 2 (get-in p [:pools :momentum]))
                    (projections/invariants-hold? p)))}
    {:name "ap/kanly-ep2-disarm-diff-four-complication-bite-poisoned"
     :context :character

@@ -2305,9 +2305,10 @@
         price-rows (get-in view [:pending-test :price-menu])
         resolved (ev declared {:type :test/resolve
                                :dice [20 12]})
-        rerolled (ev resolved {:type :test/reroll
-                               :talent-id :pranabindu
-                               :dice [3 4]})
+        rerolled (-> declared
+                     (ev {:type :test/roll :dice [20 12]})
+                     (ev {:type :test/reroll :talent-id :pranabindu :dice [3 4]})
+                     (ev {:type :test/commit}))
         manifested (ev resolved
                        {:type :banked/apply
                         :descriptor :manifest-complication-1
@@ -2837,12 +2838,14 @@
                                      :status-line]))])]))
 
 (defn batch-c-cluster-a-checks [dataset]
-  ;; Batch C Cluster A acceptance laws (gaps 78, 80, 82, 83):
-  ;; AC1 Determination policy + non-PC refusal + post-roll convert-die bounds
-  ;; AC2 Driven cap-at-3, Passive Scrutiny 1/conflict, Crysknife Master,
-  ;;     Prana-Bindu dual effects, Subtle Step RAW gating vs base :subtly, Slow Blade
-  ;; AC3 Move economy (1 move/turn, free attach/detach, resets)
-  ;; AC4 Atomic mixed-payment Keep Initiative (success + rollback)
+  ;; Batch C Cluster A acceptance & PR #2 review regression laws:
+  ;; - Bug 1: Post-roll :test/convert-die in :rolled flips failed conflict move -> pass & commits move + momentum + zero comps
+  ;; - Bug 2: Pre-roll :convert-die-auto-one + :test/reroll does NOT add +2 phantom automatic successes
+  ;; - Bug 3: Side-scoped :fresh-momentum (zero double-spend, cross-side blocked, PC overflow spendable & expires on close, enemy remainder banks to Threat)
+  ;; - Bug 4: Subtle Step consumes slot 0 of [1 2 3] (next paid die costs 2, then 3, max 3 extra) + rejects :boldly move
+  ;; - Rules: Passive Scrutiny scene-entry 1/scene (resets on end-scene), Slow Blade Momentum-only melee ignore enemy asset,
+  ;;          priced 2nd asset move (2 Momentum / 1 remote), Crysknife Master absent from rulebook dune.edn
+  ;; - Reachability: :rolled descriptors include :commit-test & :convert-die-N, initiative-rows auto-includes :keep-mixed
   (let [c-res (fn [p e] (character/step dataset p e))
         c-ev  (fn [p e] (second (c-res p e)))
         c-code (fn [p e]
@@ -2855,6 +2858,12 @@
         k-code (fn [p e]
                  (let [[st v] (k-res p e)]
                    [st (when (= :invalid st) (:code v))]))
+        ;; Campaign helper so :test/commit runs conflict continuations
+        camp-ev (fn [p cmds]
+                  (:party
+                   (reduce (fn [c cmd] (second (router/campaign-step dataset c cmd)))
+                           {:party p :session nil}
+                           cmds)))
         hero {:id :hero :status :complete :determination 1
               :skills {:battle 6 :communicate 6 :discipline 6
                        :move 6 :understand 6}
@@ -2866,9 +2875,9 @@
                         {:skill :discipline :label "Observation"}]
               :talents [{:id :driven}
                         {:id :passive-scrutiny}
-                        {:id :crysknife-master}
                         {:id :pranabindu}
-                        {:id :subtle-step}]
+                        {:id :subtle-step}
+                        {:id :slow-blade}]
               :assets []}
         ally {:id :ally-npc :status :complete :determination 1
               :npc? true
@@ -2880,7 +2889,7 @@
         base (-> (character/new-party)
                  (assoc :characters {:hero hero :ally-npc ally}
                         :order [:hero :ally-npc] :active-id :hero
-                        :pools {:momentum 2 :threat 1}))
+                        :pools {:momentum 6 :threat 1}))
         ;; AC1: default aligned Determination rejects unaligned & non-PC
         decl-default (c-ev base {:type :test/declare :actor-id :hero
                                  :skill :battle :drive :duty
@@ -2903,17 +2912,44 @@
                     (c-ev {:type :test/add-automatic-successes
                            :kind :determination :successes 1})
                     (c-ev {:type :test/resolve :dice [9 10]}))
-        ;; AC1: post-roll :test/convert-die on rolled 20 + bounds check
+        ;; Bug 1: Post-roll :test/convert-die in :rolled on a FAILED conflict move flips to PASS and commits move!
+        zones (conflict/zone-graph :skirmish {:z0 #{:z1} :z1 #{:z0}})
+        conf-base (k-ev (assoc base :pools {:momentum 2 :threat 1}
+                               :pool-policy {:determination-form :convert-die-auto-one})
+                        {:type :conflict/start
+                         :spec {:type :skirmish
+                                :zones zones
+                                :asset-zones {:blade :z0 :shield :z1}
+                                :assets {:blade {:owner :hero :quality 1 :wielded? true :label "Blade"}
+                                         :shield {:owner :foe :quality 1 :defensive? true :wielded? true :label "Shield"}}
+                                :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :z0}
+                                             :foe {:side :enemy :tier :notable :skill 6 :zone :z1}}}})
+        ;; Roll [18 20] fails Diff 2 (0 succ, 1 comp); convert die 1 (20->1) -> 2 succ (PASS, 0 comps), commit moves :blade to :z1!
+        rolled-fail-move (camp-ev conf-base
+                                  [{:type :conflict/declare-move
+                                    :spec {:asset-id :blade :path [:z1]
+                                           :approach :subtly
+                                           :test-spec {:char-id :hero :skill :move
+                                                       :drive :duty :focus? true}}}
+                                   {:type :test/roll :dice [18 20]}])
+        bad-idx-lo (c-code rolled-fail-move {:type :test/convert-die :die-idx -1})
+        bad-idx-hi (c-code rolled-fail-move {:type :test/convert-die :die-idx 2})
+        ;; Reachability: :rolled-menu exposes :commit-test and :convert-die-0 / :convert-die-1
+        rolled-proj (projections/pending-test dataset rolled-fail-move {})
+        rolled-ids (set (map :id (:rolled-menu rolled-proj)))
+        committed-conv-move (camp-ev rolled-fail-move
+                                     [{:type :test/convert-die :die-idx 1}
+                                      {:type :test/commit}])
+        ;; Bug 2: Pre-roll :convert-die-auto-one + :test/reroll does NOT grant +2 phantom automatic successes!
         p-conv (assoc base :pool-policy {:determination-form :convert-die-auto-one})
-        r-pre-conv (-> p-conv
-                       (c-ev {:type :test/declare :actor-id :hero
-                              :skill :discipline :drive :duty
-                              :base-difficulty 3 :focus? true})
-                       (c-ev {:type :test/resolve :dice [2 20]}))
-        bad-idx-lo (c-code r-pre-conv {:type :test/convert-die :die-idx -1})
-        bad-idx-hi (c-code r-pre-conv {:type :test/convert-die :die-idx 2})
-        r-post-conv (c-ev r-pre-conv {:type :test/convert-die :die-idx 1})
-        ;; AC2: Driven regain cap at 3 + fail above Discipline + double-roll guard
+        preroll-reroll (-> p-conv
+                           (c-ev {:type :test/declare :actor-id :hero
+                                  :skill :discipline :drive :duty :base-difficulty 3 :focus? true})
+                           (c-ev {:type :test/add-automatic-successes :kind :determination})
+                           (c-ev {:type :test/roll :dice [18 20]})
+                           (c-ev {:type :test/reroll :talent-id :pranabindu :dice [18 19]})
+                           (c-ev {:type :test/commit}))
+        ;; AC2: Driven regain caps at 3, single source of truth on t (not duplicated on :result), blocks double roll
         p-det3 (-> base
                    (assoc-in [:characters :hero :determination] 3)
                    (c-ev {:type :test/declare :actor-id :hero
@@ -2922,101 +2958,114 @@
                    (c-ev {:type :test/add-automatic-successes
                           :kind :determination :successes 2})
                    (c-ev {:type :test/resolve :dice [9 10]})
-                   ;; Boost back to 3 before Driven regain to verify cap at 3
                    (c-ev {:type :pool/adjust :pool :determination
                           :actor-id :hero :delta 1}))
         r-driven-capped (c-ev p-det3 {:type :test/driven-regain :die 3})
         r-driven-twice (c-code r-driven-capped {:type :test/driven-regain :die 3})
-        r-driven-miss (c-ev r-post-conv {:type :test/driven-regain :die 15})
-        ;; AC2: Crysknife Master blocks on fail, grants +1 Momentum on pass
-        r-fail (-> base
-                   (c-ev {:type :test/declare :actor-id :hero
-                          :skill :move :drive :duty :base-difficulty 3})
-                   (c-ev {:type :test/resolve :dice [18 19]}))
-        cm-on-fail (c-code r-fail {:type :test/apply-talent
-                                   :talent-id :crysknife-master
-                                   :effect-kind :momentum-on-success})
-        ;; AC2 + AC3: Conflict with Subtle Step vs non-Subtle-Step + move limit + Passive Scrutiny 1/conflict
-        zones (conflict/zone-graph :skirmish {:z0 #{:z1} :z1 #{:z0}})
-        conf-base (k-ev base {:type :conflict/start
-                              :spec {:type :skirmish
-                                     :zones zones
-                                     :asset-zones {:blade :z0}
-                                     :assets {:blade {:owner :hero :quality 0
-                                                      :label "Blade"}}
-                                     :combatants {:hero {:side :pc :tier :pc
-                                                         :skill 6 :zone :z0}
-                                                  :foe {:side :enemy :tier :notable
-                                                        :skill 6 :zone :z1}}}})
-        ;; Subtle move WITH :subtle-step -> bonus-sources has :subtle-step
-        m1-with-step (k-ev conf-base
-                           {:type :conflict/move-asset
-                            :spec {:asset-id :blade :path [:z1]
-                                   :approach :subtly
-                                   :test-spec {:char-id :hero :skill :move
-                                               :drive :duty :focus? true
-                                               :dice [2 9 18]}}})
-        ;; Subtle move WITHOUT :subtle-step -> 0 bonus sources (RAW)
-        conf-no-step (assoc-in conf-base [:characters :hero :talents] [])
-        m1-no-step (k-ev conf-no-step
-                         {:type :conflict/move-asset
-                          :spec {:asset-id :blade :path [:z1]
-                                 :approach :subtly
-                                 :test-spec {:char-id :hero :skill :move
-                                             :drive :duty :focus? true
-                                             :dice [2 9]}}})
-        ;; AC2: Passive Scrutiny 1/conflict limit
-        ps-1 (c-ev m1-with-step {:type :test/apply-talent
-                                 :talent-id :passive-scrutiny
-                                 :effect-kind :free-question})
-        ps-2-new-test (-> ps-1
-                          (c-ev {:type :test/declare :actor-id :hero
-                                 :skill :discipline :drive :duty
-                                 :base-difficulty 1})
-                          (c-ev {:type :test/resolve :dice [2 9]}))
-        ps-2-block (c-code ps-2-new-test {:type :test/apply-talent
-                                          :talent-id :passive-scrutiny
-                                          :effect-kind :free-question})
-        ;; AC3: 2nd move blocked, override works, end-turn resets
-        m2-blocked (k-code m1-with-step
+        ;; AC2: Passive Scrutiny is scene-level 1/scene (no test needed!) and resets on :pool/end-scene
+        ps-1 (c-ev base {:type :scene/free-question :talent-id :passive-scrutiny})
+        ps-2-block (c-code ps-1 {:type :scene/free-question :talent-id :passive-scrutiny})
+        ps-after-scene (-> ps-1
+                           (c-ev {:type :pool/end-scene})
+                           (c-res {:type :scene/free-question :talent-id :passive-scrutiny}))
+        ;; Bug 4: Subtle Step consumes slot 0 (0 cost) -> next paid die costs 2 (6->4), 3rd costs 3 (4->1), 4th blocked!
+        decl-subtle-move (camp-ev conf-base
+                                  [{:type :conflict/declare-move
+                                    :spec {:asset-id :blade :path [:z1]
+                                           :approach :subtly
+                                           :test-spec {:char-id :hero :skill :move
+                                                       :drive :duty :focus? true}}}])
+        decl-bold-move (camp-ev conf-base
+                                [{:type :conflict/declare-move
+                                  :spec {:asset-id :blade :path [:z1]
+                                         :approach :boldly
+                                         :test-spec {:char-id :hero :skill :move
+                                                     :drive :duty :focus? true}}}])
+        subtle-on-bold (c-code decl-bold-move {:type :test/apply-talent
+                                               :talent-id :subtle-step
+                                               :effect-kind :free-bonus-die})
+        subtle-ladder-base (assoc-in decl-subtle-move [:pools :momentum] 6)
+        subtle-step-0 (c-ev subtle-ladder-base {:type :test/apply-talent
+                                                :talent-id :subtle-step
+                                                :effect-kind :free-bonus-die})
+        subtle-buy-1 (c-ev subtle-step-0 {:type :test/buy-die :payment :momentum})
+        subtle-buy-2 (c-ev subtle-buy-1 {:type :test/buy-die :payment :momentum})
+        subtle-buy-3-cap (c-code subtle-buy-2 {:type :test/buy-die :payment :momentum})
+        ;; Slow Blade: Momentum-only melee attack ignores 1 enemy defensive asset
+        conf-melee (k-ev (assoc base :pools {:momentum 3 :threat 2})
+                         {:type :conflict/start
+                          :spec {:type :skirmish
+                                 :zones zones
+                                 :asset-zones {:blade :z0 :shield :z0}
+                                 :assets {:blade {:owner :hero :quality 1 :wielded? true :label "Blade"}
+                                          :shield {:owner :foe :quality 1 :defensive? true :wielded? true :label "Shield"}}
+                                 :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :z0}
+                                              :foe {:side :enemy :tier :notable :skill 6 :zone :z0}}}})
+        atk-decl (k-ev conf-melee
+                       {:type :conflict/declare-attack
+                        :spec {:attacker-id :hero :target-id :foe :asset-id :blade
+                               :side :pc :defense-dice [18 19]
+                               :test-spec {:char-id :hero :skill :battle :drive :duty}}})
+        sb-with-threat (-> atk-decl
+                           (c-ev {:type :test/buy-die :payment :threat})
+                           (c-code {:type :test/apply-talent
+                                    :talent-id :slow-blade
+                                    :effect-kind :ignore-enemy-asset}))
+        sb-with-mom (-> atk-decl
+                        (c-ev {:type :test/buy-die :payment :momentum})
+                        (c-ev {:type :test/apply-talent
+                               :talent-id :slow-blade
+                               :effect-kind :ignore-enemy-asset}))
+        ;; AC3: Move economy — 2nd move blocked without payment; priced at 2 Momentum (1 if :remote-command? true)
+        m1-done (k-ev (assoc conf-base :pools {:momentum 3 :threat 1})
+                      {:type :conflict/move-asset
+                       :spec {:asset-id :blade :path [:z1]
+                              :approach :subtly
+                              :test-spec {:char-id :hero :skill :move
+                                          :drive :duty :focus? true :dice [2 9]}}})
+        m2-blocked (k-code m1-done
                            {:type :conflict/declare-move
                             :spec {:asset-id :blade :path [:z0]
                                    :approach :subtly
-                                   :test-spec {:char-id :hero :skill :move
-                                               :drive :duty}}})
-        m2-after-end-turn (-> m1-with-step
-                              (k-ev {:type :conflict/end-turn :spec {}})
-                              (k-res {:type :conflict/declare-move
-                                      :spec {:asset-id :blade :path [:z0]
-                                             :approach :subtly
-                                             :test-spec {:char-id :hero
-                                                         :skill :move
-                                                         :drive :duty}}}))
-        ;; AC4: Atomic :keep-mixed — short pool leaves bonus-successes untouched
-        conf-mixed-fail (assoc-in m1-with-step [:pools :threat] 0)
-        mixed-short-res (k-code conf-mixed-fail
-                                {:type :conflict/keep-initiative
-                                 :spec {:side :enemy :mode :extra-action
-                                        :payment :keep-mixed
-                                        :cost-modifier 2
-                                        :payment-parts [{:source :bonus-successes :amount 1}
-                                                        {:pool :threat :direction :spend :amount 1}]}})
-        ;; AC4: Atomic :keep-mixed — short bonus successes leaves Threat untouched
-        conf-no-spare (k-ev conf-base
-                            {:type :conflict/move-asset
-                             :spec {:asset-id :blade :path [:z1]
-                                    :approach :subtly
-                                    :test-spec {:char-id :hero :skill :move
-                                                :drive :duty :focus? false
-                                                :dice [5 6 19]}}})
-        mixed-no-spare (k-code conf-no-spare
+                                   :test-spec {:char-id :hero :skill :move :drive :duty}}})
+        m2-remote-paid (k-ev m1-done
+                             {:type :conflict/declare-move
+                              :spec {:asset-id :blade :path [:z0]
+                                     :approach :subtly
+                                     :extra-move-payment :momentum
+                                     :remote-command? true
+                                     :test-spec {:char-id :hero :skill :move :drive :duty}}})
+        m2-std-paid (k-ev m1-done
+                          {:type :conflict/declare-move
+                           :spec {:asset-id :blade :path [:z0]
+                                  :approach :subtly
+                                  :extra-move-payment :momentum
+                                  :test-spec {:char-id :hero :skill :move :drive :duty}}})
+        ;; Bug 3: Side-scoped :fresh-momentum + unified :keep-mixed + cross-side refusal + close-fresh-momentum
+        ;; Enemy rolls surplus 1 -> enemy fresh-momentum 1, PC Momentum stays 2; end-turn banks enemy fresh to Threat!
+        enemy-move-done (camp-ev (assoc conf-base :pools {:momentum 2 :threat 1})
+                                 [{:type :conflict/declare-move
+                                   :spec {:asset-id :shield :path [:z0]
+                                          :approach :subtly :side :enemy
+                                          :test-spec {:char-id :hero :skill :move
+                                                      :drive :duty :focus? false}}}
+                                  {:type :test/resolve :dice [1 3]}])
+        enemy-rows (conflict/initiative-rows enemy-move-done {:side :enemy :mode :extra-action :cost-modifier 2})
+        enemy-after-turn (k-ev enemy-move-done {:type :conflict/end-turn :spec {:side :enemy}})
+        ;; Cross-side theft blocked: enemy cannot include :momentum in :keep-mixed prices
+        enemy-steal-pc (k-code enemy-move-done
                                {:type :conflict/keep-initiative
                                 :spec {:side :enemy :mode :extra-action
-                                       :payment :keep-mixed
-                                       :cost-modifier 2
-                                       :payment-parts [{:source :bonus-successes :amount 1}
-                                                       {:pool :threat :direction :spend :amount 1}]}})
-        ;; Catalog checks for Slow Blade & Prana-Bindu
+                                       :payment :keep-mixed :cost-modifier 2
+                                       :prices [{:pool :momentum :direction :spend :amount 1}
+                                                {:pool :threat :direction :spend :amount 1}]}})
+        ;; PC overflow above 6: pool 5 + 3 surplus -> pool 6 + fresh 2; clear logs :surplus-overflow 2
+        pc-overflow-res (-> (assoc base :pools {:momentum 5 :threat 0})
+                            (c-ev {:type :test/declare :actor-id :hero
+                                   :skill :move :drive :duty :base-difficulty 1 :focus? true})
+                            (c-ev {:type :test/resolve :dice [2 3]}))
+        pc-overflow-cleared (c-ev pc-overflow-res {:type :test/clear})
+        ;; Catalog check: rulebook dune.edn has :slow-blade/:pranabindu/:passive-scrutiny/:subtle-step/:driven, NOT :crysknife-master
         catalog (into {} (map (fn [t] [(:id t) t])
                               (get-in dataset [:character :talents])))]
     [(check "batch-c AC1 default Determination rejects unaligned & non-PC"
@@ -3027,43 +3076,70 @@
             [3 0]
             [(:successes (:last-skill-test r-plus1))
              (get-in r-plus1 [:characters :hero :determination])])
-     (check "batch-c AC1 post-roll convert-die bounds + clears rolled 20 complication"
+     (check "batch-c Bug1 post-roll convert-die in :rolled reaches conflict move on commit + bounds + UI rows"
             [[:invalid :test/invalid-die-idx]
              [:invalid :test/invalid-die-idx]
-             [2 1] 4 0 true 0]
+             true true
+             [18 1] 2 0 :z1 0]
             [bad-idx-lo bad-idx-hi
-             (:dice (:last-skill-test r-post-conv))
-             (:successes (:last-skill-test r-post-conv))
-             (:complications (:last-skill-test r-post-conv))
-             (true? (get-in r-post-conv [:last-skill-test :converted-die :table-divergence?]))
-             (count (filter #(= :pending (first %)) (:banked-items r-post-conv)))])
-     (check "batch-c AC2 Driven regain caps at 3, blocks double roll, handles miss"
-            [3 [:invalid :talent/already-applied] false]
+             (contains? rolled-ids :commit-test)
+             (contains? rolled-ids :convert-die-1)
+             (:dice (:last-skill-test committed-conv-move))
+             (:successes (:last-skill-test committed-conv-move))
+             (:complications (:last-skill-test committed-conv-move))
+             (get-in committed-conv-move [:conflict :asset-zones :blade])
+             (count (filter #(= :pending (first %)) (:banked-items committed-conv-move)))])
+     (check "batch-c Bug2 pre-roll convert-die + reroll adds ZERO phantom auto successes"
+            [0 false]
+            [(:successes (:last-skill-test preroll-reroll))
+             (:passed? (:last-skill-test preroll-reroll))])
+     (check "batch-c AC2 Driven regain caps at 3, stored once on t (not :result), blocks double roll"
+            [3 true nil [:invalid :talent/already-applied]]
             [(get-in r-driven-capped [:characters :hero :determination])
-             r-driven-twice
-             (get-in r-driven-miss [:last-skill-test :driven-regain :regained?])])
-     (check "batch-c AC2 Passive Scrutiny 1/conflict + Crysknife Master fail guard"
-            [[:invalid :talent/conflict-budget-exhausted]
-             [:invalid :talent/requires-success]]
-            [ps-2-block cm-on-fail])
-     (check "batch-c AC2 Subtle Step grants free 3rd d20; base :subtly does not (RAW)"
-            [:subtle-step 0]
-            [(get-in m1-with-step [:last-skill-test :bonus-sources 0 :talent-id])
-             (count (get-in m1-no-step [:last-skill-test :bonus-sources]))])
-     (check "batch-c AC2 catalog Prana-Bindu dual effects + Slow Blade + valid schema"
-            [#{:reroll :enabler} :enabler true]
-            [(set (map :kind (get-in catalog [:pranabindu :effects])))
+             (true? (get-in r-driven-capped [:pending-test 1 :driven-regain :regained?]))
+             (get-in r-driven-capped [:last-skill-test :driven-regain])
+             r-driven-twice])
+     (check "batch-c Rules Passive Scrutiny is scene-entry 1/scene and resets on end-scene"
+            [1 [:invalid :talent/scene-budget-exhausted] :valid]
+            [(get-in ps-1 [:scene-talent-uses :passive-scrutiny])
+             ps-2-block
+             (first ps-after-scene)])
+     (check "batch-c Bug4 Subtle Step consumes slot 0 (costs 0/2/3, capped at 3) and rejects :boldly"
+            [[:invalid :talent/approach-mismatch] 6 4 1 [:invalid :bonus-cap]]
+            [subtle-on-bold
+             (get-in subtle-step-0 [:pools :momentum])
+             (get-in subtle-buy-1 [:pools :momentum])
+             (get-in subtle-buy-2 [:pools :momentum])
+             subtle-buy-3-cap])
+     (check "batch-c Rules Slow Blade Momentum-only melee attack ignores 1 enemy defensive asset"
+            [[:invalid :talent/requires-momentum-die] 0]
+            [sb-with-threat
+             (get-in (camp-ev sb-with-mom [{:type :test/resolve :dice [18 19 20]}])
+                     [:last-skill-test :difficulty])])
+     (check "batch-c AC3 move economy blocks 2nd move; priced 2 Momentum (1 remote command)"
+            [[:invalid :conflict/asset-move-limit] 3 2]
+            [m2-blocked
+             (get-in m2-remote-paid [:pools :momentum])
+             (get-in m2-std-paid [:pools :momentum])])
+     (check "batch-c Bug3 side-scoped fresh Momentum, UI :keep-mixed reachability, cross-side refusal, close banking"
+            [2 1 true 2 [:invalid :conflict/invalid-mixed-payment] 2 true]
+            [(get-in enemy-move-done [:pools :momentum])
+             (get-in enemy-move-done [:fresh-momentum :amount])
+             (boolean (some #(= :keep-mixed (:id %)) enemy-rows))
+             (get-in enemy-after-turn [:pools :threat])
+             enemy-steal-pc
+             (get-in pc-overflow-res [:fresh-momentum :amount])
+             (boolean (some #(and (= :surplus-overflow (:reason %))
+                                  (= 2 (:delta %))
+                                  (= 0 (:applied %)))
+                            (:pool-ledger pc-overflow-cleared)))])
+     (check "batch-c Data rulebook catalog excludes unsourced :crysknife-master and validates"
+            [nil #{:reroll :enabler} :scene-free-question :ignore-enemy-asset true]
+            [(get catalog :crysknife-master)
+             (set (map :kind (get-in catalog [:pranabindu :effects])))
+             (get-in catalog [:passive-scrutiny :effects 0 :kind])
              (get-in catalog [:slow-blade :effects 0 :kind])
-             (:valid? (schema/validate-dataset dataset))])
-     (check "batch-c AC3 move economy blocks 2nd move and resets on end-turn"
-            [[:invalid :conflict/asset-move-limit] :valid]
-            [m2-blocked (first m2-after-end-turn)])
-     (check "batch-c AC4 atomic :keep-mixed rejects short pool or short spare without partial mutation"
-            [[:invalid :pool/insufficient]
-             [:invalid :conflict/insufficient-bonus-successes]
-             1]
-            [mixed-short-res mixed-no-spare
-             (get-in conf-no-spare [:pools :threat])])]))
+             (:valid? (schema/validate-dataset dataset))])]))
 
     (let [all (into (into (into (into (into (into results
                                             (character-checks dataset))

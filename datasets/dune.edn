@@ -1464,25 +1464,25 @@
        :gm-granted? true
        :summary "Assume another form; form state lasts the scene unless pinned or replaced. GM-granted where no player talent exists."
        :effects [{:kind :form :phase :declared}]}
-      ;; Batch C (gap 83) talent rows: concise functional summaries,
+      ;; Batch C (gap 83) talent rows: rulebook-sourced functional summaries,
       ;; closed structured effect kinds, zero verbatim prose.
+      ;; Note: unsourced table talents (e.g. Crysknife Master) stay out of
+      ;; rulebook data pending layered datasets (#3).
       {:id :driven :label "Driven" :param-type nil
        :summary "After spending Determination, roll 1d20 at or under Discipline to regain 1 Determination."
        :effects [{:kind :determination-regain :phase :resolved :skill :discipline}]}
       {:id :passive-scrutiny :label "Passive Scrutiny" :param-type nil
-       :summary "Ask one free observation question on a resolved test (once per conflict)."
-       :effects [{:kind :free-question :phase :resolved :uses-per-conflict 1}]}
+       :summary "Ask one free observation question upon entering a scene."
+       :effects [{:kind :scene-free-question :phase :scene :uses-per-scene 1}]}
       {:id :subtle-step :label "Subtle Step" :param-type nil
-       :summary "Grants 1 free bonus d20 on stealthy Move tests and subtle asset moves."
+       :summary "First extra d20 is free on stealthy Move tests and subtle asset moves."
        :effects [{:kind :enabler :phase :declared}
                  {:kind :free-bonus-die :phase :declared
                   :skill :move :approach :subtly :bonus-dice 1}]}
-      {:id :crysknife-master :label "Crysknife Master" :param-type nil
-       :summary "Gain +1 bonus Momentum on a successful test with a crysknife."
-       :effects [{:kind :momentum-on-success :phase :resolved :amount 1}]}
       {:id :slow-blade :label "Slow Blade" :param-type nil
-       :summary "When buying dice with Momentum or Threat on a melee duel or skirmish attack, ignore one enemy asset in the same zone."
-       :effects [{:kind :enabler :phase :declared}]}
+       :summary "When buying dice with Momentum on a melee duel or skirmish attack, ignore one enemy asset in the same zone."
+       :effects [{:kind :ignore-enemy-asset :phase :declared
+                  :skill :battle :requires-momentum-die? true :count 1}]}
       {:id :talent-placeholder-01 :label "Talent (placeholder)" :placeholder? true
        :summary "Placeholder talent; the table adjudicates." :effects []}
       {:id :talent-placeholder-02 :label "Talent (placeholder)" :placeholder? true

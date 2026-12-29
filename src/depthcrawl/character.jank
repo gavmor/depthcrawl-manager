@@ -116,6 +116,10 @@
 (def ensure-ledger pools/ensure-ledger)
 (def ledger-invariants-hold? pools/ledger-invariants-hold?)
 (def bank-surplus pools/bank-surplus)
+(def fresh-for-side pools/fresh-for-side)
+(def available-for-spend pools/available-for-spend)
+(def spend-with-fresh pools/spend-with-fresh)
+(def close-fresh-momentum pools/close-fresh-momentum)
 (def default-continuations
   {:skill-test (fn [_dataset party _resolved] [:valid party])})
 (defn configure-pending-test
@@ -187,12 +191,12 @@
    :test/set-feasibility :test/buy-die :test/add-ally :test/remove-ally
    :test/add-automatic-successes :test/voice-compulsion
    :test/remove-automatic-successes :test/rule-statement
-   :test/resolve-contradiction :test/resolve :test/cancel
+   :test/resolve-contradiction :test/roll :test/commit :test/resolve :test/cancel
    :test/succeed-at-cost :test/spend-surplus :test/refund-obtain-info
    :test/clear :test/add-participant :test/remove-participant
    :test/apply-talent :test/apply-house-trait :test/apply-trait
    :test/reroll :test/convert-die :test/driven-regain
-   :test/failure-consequence])
+   :test/failure-consequence :scene/free-question])
 
 (def ^:private trait-step-events
   [:trait/create :trait/pin :trait/unpin :trait/expire :trait/next-round])
@@ -419,16 +423,20 @@
 
     :pool/end-scene
     (fn [_ _ party _]
-      ;; End Scene: Momentum decays, every unpinned
-      ;; complication lapses, and every unpinned named trait
-      ;; expires (pinned persist visibly).
-      (let [r (pools/ledger-apply
-               party {:pool :momentum :delta -1
+      ;; End Scene: close pending fresh Momentum, reset scene talent
+      ;; budgets (e.g. Passive Scrutiny), decay Momentum, lapse unpinned
+      ;; complications, and expire unpinned scene traits.
+      (let [r (v/result-bind
+               (pools/close-fresh-momentum party)
+               (fn [p0]
+                 (pools/ledger-apply
+                  p0 {:pool :momentum :delta -1
                       :reason :scene-decay :label "End of scene"
-                      :source {:kind :scene} :clamp? true})]
+                      :source {:kind :scene} :clamp? true})))]
         (if (= :valid (first r))
           (assoc (traits/expire-scene-end
                   (banked/expire-unpinned (second r)))
+                 :scene-talent-uses {}
                  :last-result [:valid :end-scene])
           (assoc party :last-result r))))
 

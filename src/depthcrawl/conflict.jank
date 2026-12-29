@@ -367,17 +367,20 @@
     [:valid (assoc state :conflict nil)]))
 
 (defn next-round
-  "Advance the conflict round: :next-round traits whose
-   benefit round has passed expire (person-asset benefit)."
+  "Advance the conflict round: close pending fresh Momentum, reset
+   per-turn asset move counter, and expire :next-round traits."
   [state]
   (if (nil? (:conflict state))
     [:invalid {:code :conflict/none :msg "No active Conflict."}]
-    (let [round (inc (or (get-in state [:conflict :round]) 1))]
-      [:valid (traits/advance-round
-               (-> state
-                   (assoc-in [:conflict :round] round)
-                   (assoc-in [:conflict :asset-moves-this-turn] 0))
-               round)])))
+    (v/result-bind
+     (character/close-fresh-momentum state)
+     (fn [s0]
+       (let [round (inc (or (get-in s0 [:conflict :round]) 1))]
+         [:valid (traits/advance-round
+                  (-> s0
+                      (assoc-in [:conflict :round] round)
+                      (assoc-in [:conflict :asset-moves-this-turn] 0))
+                  round)])))))
 
 (defn shortest-path
   "Breadth-first path (excluding start, including target) through
@@ -991,48 +994,40 @@
      :dice (:dice test-spec)
      :ally-dice (:ally-dice test-spec)})))
 
-(defn- actor-has-talent? [state char-id talent-id]
-  (boolean (some #(= talent-id (:id %))
-                 (:talents (get-in state [:characters char-id])))))
+(defn- extra-move-price-for [side payment remote-command?]
+  (let [amt (if remote-command? 1 2)]
+    (cond
+      (= :momentum payment) {:pool :momentum :direction :spend :amount amt}
+      (and (= :threat payment) (= :enemy side)) {:pool :threat :direction :spend :amount amt}
+      (= :threat payment) {:pool :threat :direction :gain :amount amt}
+      :else nil)))
 
 (defn declare-move
   "Declare a Difficulty 2 movement test (Phase 2 form of
    move-asset). spec as move-asset. Guards (conflict, approach,
-   move limit, path length, graph path, test gate) all run before the
-   pending test opens; declaration itself moves no asset, pool,
-   or ledger entry. Resolve via :test/resolve; cancel refunds
-   any priced additions and leaves the conflict untouched.
-   RAW: base :subtly only zeroes Keep Initiative cost; the free 3rd d20
-   comes from the Subtle Step talent (or explicit table divergence).
+   move limit + priced extra-move payment, path length, graph path,
+   test gate) all run before the pending test opens.
+   RAW: base :subtly only zeroes Keep Initiative cost; Subtle Step's
+   free first extra d20 is applied explicitly via :test/apply-talent.
+   A second asset move in the same turn requires :extra-move-payment
+   (:momentum or :threat; 2 Momentum, or 1 if :remote-command? true).
    [:valid state] / [:invalid {:code :msg}]."
   [dataset state {:keys [asset-id path approach extra-zone?
-                         override-move-limit?
-                         subtle-bonus-die-divergence?
+                         extra-move-payment remote-command?
                          test-spec]
                   :as spec}]
   (let [conflict (:conflict state)
         approach-fn (get movement-approaches approach)
         steps (if extra-zone? 2 1)
         char-id (or (:char-id test-spec) (:active-id state))
+        side (or (:side spec)
+                 (get-in conflict [:combatants char-id :side])
+                 :pc)
         moves-used (or (:asset-moves-this-turn conflict) 0)
         move-limit (or (:asset-move-limit conflict) 1)
-        subtle-bonus-sources
-        (when (= :subtly approach)
-          (cond
-            (actor-has-talent? state char-id :subtle-step)
-            [{:kind :talent
-              :talent-id :subtle-step
-              :effect-kind :free-bonus-die
-              :approach :subtly
-              :bonus-dice 1
-              :label "Subtle Step (+1 free d20)"}]
-            subtle-bonus-die-divergence?
-            [{:kind :approach
-              :approach :subtly
-              :bonus-dice 1
-              :table-divergence? true
-              :label "Subtle move (+1 die, table divergence)"}]
-            :else []))]
+        over-limit? (>= moves-used move-limit)
+        extra-price (when over-limit?
+                      (extra-move-price-for side extra-move-payment remote-command?))]
     (-> [:valid state]
         (v/result-bind
          (v/require-pred (fn [_] (some? conflict))
@@ -1043,10 +1038,9 @@
                          {:code :conflict/unknown-approach
                           :msg "Choose :subtly or :boldly."}))
         (v/result-bind
-         (v/require-pred (fn [_] (or override-move-limit?
-                                     (< moves-used move-limit)))
+         (v/require-pred (fn [_] (or (not over-limit?) (some? extra-price)))
                          {:code :conflict/asset-move-limit
-                          :msg "One Asset move per turn (spend Momentum/Threat for an extra move)."}))
+                          :msg "One Asset move per turn (pay 2 Momentum, or 1 if commanding remotely, or Threat for an extra move)."}))
         (v/result-bind
          (v/require-pred (fn [_] (= steps (count path)))
                          {:code :conflict/invalid-path
@@ -1061,29 +1055,54 @@
               (let [blocker (test-guard s test-spec)]
                 (if blocker
                   [:invalid blocker]
-                  (declare-conflict-test
-                   dataset s
-                   {:base 2
-                    :bonus-sources subtle-bonus-sources
-                    :contributions
-                    (move-difficulty-contributions
-                     (assoc spec :zone-traits
-                            (zone-trait-contributions
-                             conflict (last path))
-                            :destination-assets
-                            (destination-asset-contributions
-                             conflict asset-id (last path))))
-                    :intent {:kind :conflict-move
-                             :label (str "Move asset "
-                                         (id-label asset-id))
-                             :asset-id asset-id
-                             :path (vec path)
-                             :approach approach
-                             :extra-zone? (boolean extra-zone?)
-                             :side (or (:side spec) :pc)
-                             :destination-zone (last path)
-                             :actor-id char-id}
-                    :test-spec test-spec}))))))))))
+                  (let [pay-res
+                        (if (nil? extra-price)
+                          [:valid s]
+                          (if (= :spend (:direction extra-price))
+                            (character/spend-with-fresh
+                             s {:pool (:pool extra-price)
+                                :amount (:amount extra-price)
+                                :side side
+                                :reason :extra-move
+                                :label (str "Extra asset move"
+                                            (when remote-command? " (remote command)"))
+                                :source {:kind :extra-move :asset-id asset-id
+                                         :side side :remote-command? (boolean remote-command?)}
+                                :actor-id char-id})
+                            (character/ledger-apply
+                             s {:pool (:pool extra-price)
+                                :delta (:amount extra-price)
+                                :reason :extra-move
+                                :label (str "Extra asset move"
+                                            (when remote-command? " (remote command)"))
+                                :source {:kind :extra-move :asset-id asset-id
+                                         :side side :remote-command? (boolean remote-command?)}
+                                :actor-id char-id})))]
+                    (v/result-bind
+                     pay-res
+                     (fn [s-paid]
+                       (declare-conflict-test
+                        dataset s-paid
+                        {:base 2
+                         :contributions
+                         (move-difficulty-contributions
+                          (assoc spec :zone-traits
+                                 (zone-trait-contributions
+                                  conflict (last path))
+                                 :destination-assets
+                                 (destination-asset-contributions
+                                  conflict asset-id (last path))))
+                         :intent {:kind :conflict-move
+                                  :label (str "Move asset "
+                                              (id-label asset-id))
+                                  :asset-id asset-id
+                                  :path (vec path)
+                                  :approach approach
+                                  :extra-zone? (boolean extra-zone?)
+                                  :side side
+                                  :destination-zone (last path)
+                                  :actor-id char-id}
+                         :test-spec test-spec})))))))))))))
 
 (defn move-asset
   "Resolve a Difficulty 2 skill test to move asset-id across
@@ -1497,24 +1516,24 @@
           (assoc-in [:conflict :can-keep-initiative?] true)))))
 
 (defn end-turn
-  "Mark a side's turn over. When the side opposing the last
-   Keep-the-Initiative keeper has acted, the initiative lock
-   clears and Keeping is available again. spec {:side};
-   :conflict/enemy-turn and :conflict/pc-turn force the side."
+  "Mark a side's turn over. Closes pending fresh Momentum, resets
+   per-turn move counter, and clears opposing initiative lock."
   [state {:keys [side] :or {side :enemy}}]
   (if (nil? (:conflict state))
     [:invalid {:code :conflict/none :msg "No active Conflict."}]
-    [:valid (-> state
-                (assoc-in [:conflict :active-actor] nil)
-                (assoc-in [:conflict :asset-moves-this-turn] 0)
-                (clear-opposing-initiative-lock side))]))
+    (v/result-bind
+     (character/close-fresh-momentum state)
+     (fn [s0]
+       [:valid (-> s0
+                   (assoc-in [:conflict :active-actor] nil)
+                   (assoc-in [:conflict :asset-moves-this-turn] 0)
+                   (clear-opposing-initiative-lock side))]))))
 
 (defn side-turn
   "ADR-009 symmetric turn: validate the acting combatant when
-   :actor-id is given (must be active and on `side`), run the
-   optional :action-fn (fn [state actor-id] -> state), set
-   :active-actor, clear the opposing initiative lock. Without
-   :actor-id this is the legacy end-turn form (studio button)."
+   :actor-id is given (must be active and on `side`), close pending
+   fresh Momentum, run optional :action-fn, set :active-actor, reset
+   move counter, and clear the opposing initiative lock."
   [state side {:keys [actor-id action-fn]}]
   (let [conflict (:conflict state)
         actor (get (:combatants conflict) actor-id)]
@@ -1530,6 +1549,7 @@
                            (= :active (:status actor)))))
           {:code :conflict/inactive-actor
            :msg "Actor is not an active combatant on that side."}))
+        (v/result-bind character/close-fresh-momentum)
         (v/result-bind
          (fn [s]
            (let [s1 (if action-fn (action-fn s actor-id) s)]
@@ -1553,19 +1573,14 @@
                                  ally-id)))})
 
 ;; ---------- initiative price forms (RFC section 4) ----------
-;; Payment is a descriptor choice, actor-dependent: PCs keep
-;; or seize by spending 2 Momentum or adding +2 Threat; enemy
-;; NPCs keep or seize by spending 2 Threat. In general, when
-;; a PC choice would add Threat, the NPC form spends the
-;; equivalent Threat instead. Relevance shows each side only
-;; its own form; the generated label states direction, and
-;; the handler recomputes price from the descriptor, rejecting
-;; unlisted priced forms. A raised keep cost is a modifier on
-;; the amount, recorded in the ledger source so provenance
-;; sums.
-
 (defn- initiative-amount [party ctx base]
   (+ base (or (:cost-modifier ctx) 0)))
+
+(defn- keep-cost [party ctx]
+  (initiative-amount party ctx (or (get-in party [:conflict :keep-initiative-cost]) 2)))
+
+(defn- extra-move-base [ctx]
+  (if (:remote-command? ctx) 1 2))
 
 (defn- keep-guard [side]
   (fn [_ party ctx]
@@ -1603,37 +1618,132 @@
          :msg "Choose :extra-action or :pass-to-ally."}
         :else nil))))
 
-(defn- afford [pool amount party]
-  (when (< (get-in party [:pools pool] 0) amount)
+(defn- afford [pool amount party side]
+  (when (< (character/available-for-spend party pool side) amount)
     {:code (if (= :momentum pool)
              :momentum/insufficient :pool/insufficient)
      :msg (str "Need " amount " "
                (descriptors/pool-label pool) ".")}))
 
+(defn- mixed-keep-prices
+  "Compute multi-price pool list for :keep-mixed:
+   uses explicit (:prices ctx) when provided, otherwise auto-derives a
+   legal mixed split from party's pools and matching-side :fresh-momentum
+   so :keep-mixed is reachable directly in initiative-rows and Studio UI."
+  [party ctx]
+  (if (seq (:prices ctx))
+    (vec (:prices ctx))
+    (let [side (or (:side ctx) :pc)
+          needed (keep-cost party ctx)]
+      (when (pos? needed)
+        (if (= :enemy side)
+          (let [fresh (character/fresh-for-side party :enemy)]
+            (when (and (pos? fresh) (< fresh needed))
+              [{:pool :fresh-momentum :direction :spend :amount fresh}
+               {:pool :threat :direction :spend :amount (- needed fresh)}]))
+          (let [avail-mom (character/available-for-spend party :momentum :pc)]
+            (when (and (pos? avail-mom) (< avail-mom needed))
+              [{:pool :momentum :direction :spend :amount avail-mom}
+               {:pool :threat :direction :gain :amount (- needed avail-mom)}])))))))
+
+(defn- validate-prices-atomic
+  "Validate a price vector atomically for `side` before mutating any balance."
+  [party side expected-total prices]
+  (let [valid-entry? (fn [p]
+                       (and (descriptors/valid-price? p)
+                            (contains? #{:momentum :fresh-momentum :threat} (:pool p))
+                            (pos? (:amount p))
+                            ;; Enforce side ownership of pools: enemy cannot spend PC Momentum
+                            (not (and (= :enemy side) (= :momentum (:pool p))))
+                            (not (and (= :pc side) (= :threat (:pool p)) (= :spend (:direction p))))))]
+    (cond
+      (not (and (sequential? prices) (seq prices) (every? valid-entry? prices)))
+      {:code :conflict/invalid-mixed-payment
+       :msg "Mixed payment requires valid positive pool price entries for the acting side."}
+      (and (some? expected-total)
+           (not= expected-total (reduce + 0 (map :amount prices))))
+      {:code :conflict/mixed-payment-mismatch
+       :msg (str "Payment prices must sum to " expected-total ".")}
+      :else
+      (let [spends (filter #(= :spend (:direction %)) prices)
+            ;; Sum required spend per pool bucket and check total against available
+            by-pool (reduce (fn [acc {:keys [pool amount]}]
+                              (update acc pool (fn [n] (+ (or n 0) amount))))
+                            {} spends)
+            fresh-avail (character/fresh-for-side party side)
+            fresh-req (get by-pool :fresh-momentum 0)
+            mom-req (get by-pool :momentum 0)
+            threat-req (get by-pool :threat 0)
+            mom-pool (get-in party [:pools :momentum] 0)
+            threat-pool (get-in party [:pools :threat] 0)]
+        (cond
+          (> fresh-req fresh-avail)
+          {:code :pool/insufficient
+           :msg (str "Need " fresh-req " Fresh Momentum, only " fresh-avail " available.")}
+          (and (= :pc side)
+               (> (+ fresh-req mom-req) (+ fresh-avail mom-pool)))
+          {:code :momentum/insufficient
+           :msg (str "Need " (+ fresh-req mom-req) " Momentum.")}
+          (and (= :enemy side)
+               (> (+ fresh-req threat-req) (+ fresh-avail threat-pool)))
+          {:code :pool/insufficient
+           :msg (str "Need " (+ fresh-req threat-req) " Threat/Fresh Momentum.")}
+          :else nil)))))
+
+(defn- apply-prices
+  "Single atomic payment pipeline for all initiative/extra-move descriptors:
+   applies each price entry in `prices` (:spend via spend-with-fresh,
+   :gain via ledger-apply). Zero-amount prices are no-ops."
+  [state prices {:keys [side reason label source actor-id]}]
+  (reduce
+   (fn [acc price]
+     (v/result-bind
+      acc
+      (fn [s]
+        (let [amt (:amount price)]
+          (cond
+            (zero? amt)
+            (character/ledger-apply
+             s {:pool (if (= :fresh-momentum (:pool price))
+                        :momentum
+                        (:pool price))
+                :delta 0
+                :reason reason
+                :label label
+                :source source
+                :actor-id actor-id})
+            (= :spend (:direction price))
+            (character/spend-with-fresh
+             s {:pool (:pool price)
+                :amount amt
+                :side side
+                :reason reason
+                :label label
+                :source source
+                :actor-id actor-id})
+            :else
+            (character/ledger-apply
+             s {:pool (:pool price)
+                :delta amt
+                :reason reason
+                :label label
+                :source source
+                :actor-id actor-id}))))))
+   [:valid state]
+   prices))
+
 (def initiative-descriptors
   [{:id :keep-momentum :phase :conflict-initiative
     :verb "Keep Initiative"
     :teach-key :teach/keep-momentum
-    :teach-copy "Keep the Initiative for 2 Momentum (free after a subtly move)."
+    :teach-copy "Keep the Initiative for 2 Momentum (free after a subtly move; draws matching fresh Momentum first)."
     :relevant? (fn [_ _ ctx] (= :pc (or (:side ctx) :pc)))
     :price-fn (fn [party ctx]
                 {:pool :momentum :direction :spend
-                 :amount (initiative-amount
-                          party ctx
-                          (or (get-in party
-                                      [:conflict
-                                       :keep-initiative-cost])
-                              2))})
+                 :amount (keep-cost party ctx)})
     :guard-fn (fn [dataset party ctx]
                 (or ((keep-guard :pc) dataset party ctx)
-                    (afford :momentum
-                            (initiative-amount
-                             party ctx
-                             (or (get-in party
-                                         [:conflict
-                                          :keep-initiative-cost])
-                                 2))
-                            party)))
+                    (afford :momentum (keep-cost party ctx) party :pc)))
     :to-cmd (fn [_ ctx]
               {:type :conflict/keep-initiative
                :spec (assoc ctx :payment :keep-momentum)})}
@@ -1644,12 +1754,7 @@
     :relevant? (fn [_ _ ctx] (= :pc (or (:side ctx) :pc)))
     :price-fn (fn [party ctx]
                 {:pool :threat :direction :gain
-                 :amount (initiative-amount
-                          party ctx
-                          (or (get-in party
-                                      [:conflict
-                                       :keep-initiative-cost])
-                              2))})
+                 :amount (keep-cost party ctx)})
     :guard-fn (keep-guard :pc)
     :to-cmd (fn [_ ctx]
               {:type :conflict/keep-initiative
@@ -1657,29 +1762,32 @@
    {:id :keep-spend-threat :phase :conflict-initiative
     :verb "Keep Initiative"
     :teach-key :teach/keep-spend-threat
-    :teach-copy "Enemy NPCs keep the Initiative by spending Threat (free after a subtly move)."
+    :teach-copy "Enemy NPCs keep the Initiative by spending Threat (draws enemy fresh Momentum first; free after a subtly move)."
     :relevant? (fn [_ _ ctx] (= :enemy (:side ctx)))
     :price-fn (fn [party ctx]
                 {:pool :threat :direction :spend
-                 :amount (initiative-amount
-                          party ctx
-                          (or (get-in party
-                                      [:conflict
-                                       :keep-initiative-cost])
-                              2))})
+                 :amount (keep-cost party ctx)})
     :guard-fn (fn [dataset party ctx]
                 (or ((keep-guard :enemy) dataset party ctx)
-                    (afford :threat
-                            (initiative-amount
-                             party ctx
-                             (or (get-in party
-                                         [:conflict
-                                          :keep-initiative-cost])
-                                 2))
-                            party)))
+                    (afford :threat (keep-cost party ctx) party :enemy)))
     :to-cmd (fn [_ ctx]
               {:type :conflict/keep-initiative
                :spec (assoc ctx :payment :keep-spend-threat)})}
+   {:id :keep-mixed :phase :conflict-initiative
+    :verb "Keep Initiative (mixed)"
+    :teach-key :teach/keep-mixed
+    :teach-copy "Split Keep Initiative cost across matching fresh Momentum and pool balances."
+    :relevant? (fn [_ party ctx] (boolean (seq (mixed-keep-prices party ctx))))
+    :prices-fn (fn [party ctx] (vec (mixed-keep-prices party ctx)))
+    :guard-fn (fn [dataset party ctx]
+                (let [side (or (:side ctx) :pc)
+                      prices (mixed-keep-prices party ctx)]
+                  (or ((keep-guard side) dataset party ctx)
+                      (validate-prices-atomic party side (keep-cost party ctx) prices))))
+    :to-cmd (fn [party ctx]
+              {:type :conflict/keep-initiative
+               :spec (assoc ctx :payment :keep-mixed
+                            :prices (vec (mixed-keep-prices party ctx)))})}
    {:id :seize-threat :phase :conflict-initiative
     :verb "Seize Initiative"
     :teach-key :teach/seize-threat
@@ -1702,24 +1810,41 @@
                  :amount (initiative-amount party ctx 2)})
     :guard-fn (fn [dataset party ctx]
                 (or ((seize-guard :enemy) dataset party ctx)
-                    (afford :threat
-                            (initiative-amount party ctx 2)
-                            party)))
+                    (afford :threat (initiative-amount party ctx 2) party :enemy)))
     :to-cmd (fn [_ ctx]
               {:type :conflict/seize-initiative
                :spec (assoc ctx :payment :seize-spend-threat)})}
+   {:id :extra-move-momentum :phase :conflict-initiative
+    :verb "Extra Move"
+    :teach-key :teach/extra-move-momentum
+    :teach-copy "Move an asset one extra zone for 2 Momentum (1 if commanding remotely)."
+    :relevant? (fn [_ _ ctx] (= :pc (or (:side ctx) :pc)))
+    :price-fn (fn [party ctx]
+                {:pool :momentum :direction :spend
+                 :amount (initiative-amount party ctx (extra-move-base ctx))})
+    :guard-fn (fn [_ party ctx]
+                (cond (nil? (:conflict party))
+                      {:code :conflict/none :msg "No active Conflict."}
+                      (nil? (:asset-id ctx))
+                      {:code :conflict/unknown-asset
+                       :msg "Select an asset for the extra move."}
+                      :else (afford :momentum
+                                    (initiative-amount party ctx (extra-move-base ctx))
+                                    party :pc)))
+    :to-cmd (fn [_ ctx]
+              {:type :conflict/extra-move
+               :spec (assoc ctx :payment :extra-move-momentum)})}
    {:id :extra-move-threat :phase :conflict-initiative
     :verb "Extra Move"
     :teach-key :teach/extra-move-threat
-    :teach-copy "Move an asset one extra zone by adding 2 Threat."
+    :teach-copy "Move an asset one extra zone by adding 2 Threat (1 if commanding remotely)."
     :relevant? (fn [_ _ ctx] (= :pc (or (:side ctx) :pc)))
     :price-fn (fn [party ctx]
                 {:pool :threat :direction :gain
-                 :amount (initiative-amount party ctx 2)})
+                 :amount (initiative-amount party ctx (extra-move-base ctx))})
     :guard-fn (fn [_ party ctx]
                 (cond (nil? (:conflict party))
-                      {:code :conflict/none
-                       :msg "No active Conflict."}
+                      {:code :conflict/none :msg "No active Conflict."}
                       (nil? (:asset-id ctx))
                       {:code :conflict/unknown-asset
                        :msg "Select an asset for the extra move."}
@@ -1730,42 +1855,23 @@
    {:id :extra-move-spend-threat :phase :conflict-initiative
     :verb "Extra Move"
     :teach-key :teach/extra-move-spend-threat
-    :teach-copy "Enemy NPCs move an asset one extra zone by spending 2 Threat."
+    :teach-copy "Enemy NPCs move an asset one extra zone by spending 2 Threat (1 if commanding remotely)."
     :relevant? (fn [_ _ ctx] (= :enemy (:side ctx)))
     :price-fn (fn [party ctx]
                 {:pool :threat :direction :spend
-                 :amount (initiative-amount party ctx 2)})
+                 :amount (initiative-amount party ctx (extra-move-base ctx))})
     :guard-fn (fn [_ party ctx]
                 (cond (nil? (:conflict party))
-                      {:code :conflict/none
-                       :msg "No active Conflict."}
+                      {:code :conflict/none :msg "No active Conflict."}
                       (nil? (:asset-id ctx))
                       {:code :conflict/unknown-asset
                        :msg "Select an asset for the extra move."}
                       :else (afford :threat
-                                    (initiative-amount party ctx 2)
-                                    party)))
+                                    (initiative-amount party ctx (extra-move-base ctx))
+                                    party :enemy)))
     :to-cmd (fn [_ ctx]
               {:type :conflict/extra-move
-               :spec (assoc ctx :payment
-                            :extra-move-spend-threat)})}
-   {:id :keep-mixed :phase :conflict-initiative
-    :verb "Keep Initiative (mixed payment, table divergence)"
-    :table-divergence? true
-    :teach-key :teach/keep-mixed
-    :teach-copy "Table divergence: pay raised Keep Initiative cost using spare successes from the resolved test plus pool points."
-    :relevant? (fn [_ _ ctx] (boolean (seq (:payment-parts ctx))))
-    :price-fn (fn [party ctx]
-                (let [pool-part (first (filter :pool (:payment-parts ctx)))]
-                  (when pool-part
-                    {:pool (:pool pool-part)
-                     :direction (:direction pool-part)
-                     :amount (:amount pool-part)})))
-    :guard-fn (fn [dataset party ctx]
-                ((keep-guard (or (:side ctx) :pc)) dataset party ctx))
-    :to-cmd (fn [_ ctx]
-              {:type :conflict/keep-initiative
-               :spec (assoc ctx :payment :keep-mixed)})}])
+               :spec (assoc ctx :payment :extra-move-spend-threat)})}])
 
 (defn initiative-descriptor [id]
   (descriptors/find-descriptor initiative-descriptors id))
@@ -1778,191 +1884,68 @@
                                :conflict-initiative
                                nil party ctx seen)))
 
-(defn- available-spare-successes
-  "Unspent spare successes from the most recently resolved test (Gap 80)."
-  [state]
-  (let [t (when (= :resolved (first (:pending-test state)))
-            (second (:pending-test state)))
-        surplus (or (get-in t [:result :surplus])
-                    (:surplus (:last-skill-test state))
-                    0)
-        spent (or (:bonus-successes-spent t) 0)]
-    (max 0 (- surplus spent))))
-
-(defn- validate-mixed-keep-parts
-  "Atomic dual-leg validator for `:keep-mixed` (Batch C, gap 80):
-   validates payment-parts shape, sum == effective cost, spare successes
-   availability, and pool affordability BEFORE mutating either state or ledger."
-  [state side ctx]
-  (let [parts (:payment-parts ctx)
-        base-cost (or (get-in state [:conflict :keep-initiative-cost]) 2)
-        needed (initiative-amount state ctx base-cost)
-        valid-part? (fn [part]
-                      (and (map? part)
-                           (integer? (:amount part))
-                           (pos? (:amount part))
-                           (or (= :bonus-successes (:source part))
-                               (and (contains? #{:momentum :threat} (:pool part))
-                                    (contains? #{:spend :gain} (:direction part))))))]
-    (cond
-      (not (and (sequential? parts) (seq parts) (every? valid-part? parts)))
-      {:code :conflict/invalid-mixed-payment
-       :msg "Mixed payment requires positive :bonus-successes and/or pool parts."}
-      (not= needed (reduce + 0 (map :amount parts)))
-      {:code :conflict/mixed-payment-mismatch
-       :msg (str "Mixed payment parts must sum to " needed ".")}
-      :else
-      (let [bonus-req (reduce + 0 (map :amount (filter #(= :bonus-successes (:source %)) parts)))
-            avail-bonus (available-spare-successes state)
-            pool-spends (filter #(and (:pool %) (= :spend (:direction %))) parts)
-            short-pool (first (keep (fn [{:keys [pool amount]}]
-                                      (afford pool amount state))
-                                    pool-spends))]
-        (cond
-          (> bonus-req avail-bonus)
-          {:code :conflict/insufficient-bonus-successes
-           :msg (str "Need " bonus-req " spare successes, only " avail-bonus " available.")}
-          short-pool
-          short-pool
-          :else nil)))))
-
-(defn- apply-mixed-keep-transition
-  [state spec side mode ctx]
-  (let [base-block ((keep-guard side) nil state ctx)
-        parts-block (when (nil? base-block)
-                      (validate-mixed-keep-parts state side ctx))]
-    (cond
-      base-block  [:invalid base-block]
-      parts-block [:invalid parts-block]
-      :else
-      (let [parts (vec (:payment-parts ctx))
-            bonus-req (reduce + 0 (map :amount (filter #(= :bonus-successes (:source %)) parts)))
-            pool-parts (vec (filter :pool parts))
-            mode-fn (get initiative-modes mode)
-            label (str "Keep Initiative (mixed: "
-                       (str/join " + "
-                                 (map (fn [p]
-                                        (if (= :bonus-successes (:source p))
-                                          (str (:amount p) " spare success"
-                                               (when (> (:amount p) 1) "es"))
-                                          (str (if (= :gain (:direction p)) "+" "spend ")
-                                               (:amount p) " "
-                                               (descriptors/pool-label (:pool p)))))
-                                      parts))
-                       ")")
-            apply-pools
-            (reduce
-             (fn [acc part]
-               (v/result-bind
-                acc
-                (fn [s]
-                  (character/ledger-apply
-                   s {:pool (:pool part)
-                      :delta (descriptors/price-delta part)
-                      :reason :keep-initiative
-                      :label label
-                      :source (cond-> {:kind :keep-initiative
-                                       :side side :mode mode
-                                       :payment :keep-mixed
-                                       :payment-parts parts
-                                       :table-divergence? true}
-                                (:cost-modifier spec)
-                                (assoc :cost-modifier (:cost-modifier spec)
-                                       :label (:cost-modifier-label spec)))
-                      :actor-id (:actor-id spec)}))))
-             [:valid state]
-             pool-parts)]
-        (v/result-bind
-         apply-pools
-         (fn [paid]
-           (let [p1 (if (and (pos? bonus-req)
-                             (= :resolved (first (:pending-test paid))))
-                      (update-in paid [:pending-test 1 :bonus-successes-spent]
-                                 (fn [n] (+ (or n 0) bonus-req)))
-                      paid)]
-             [:valid (-> p1
-                         (assoc-in [:conflict :keep-initiative-cost] 2)
-                         (assoc-in [:conflict :can-keep-initiative?] false)
-                         (assoc-in [:conflict :last-kept-side] side)
-                         (assoc-in [:conflict :initiative-holder] side)
-                         (assoc-in [:conflict :asset-moves-this-turn] 0)
-                         (assoc-in [:conflict :last-keep-payment]
-                                   {:payment :keep-mixed :parts parts
-                                    :table-divergence? true})
-                         (mode-fn spec))])))))))
-
 (defn- initiative-transition
-  [state spec descriptor-id reason verb]
+  [state spec descriptor-id reason _verb]
   (let [side (or (:side spec) :pc)
         mode (or (:mode spec) :extra-action)
-        ctx (assoc spec :side side :mode mode)]
-    (if (and (= :keep-initiative reason) (= :keep-mixed descriptor-id))
-      (apply-mixed-keep-transition state spec side mode ctx)
-      (let [desc (initiative-descriptor descriptor-id)]
-        (cond
-          (nil? desc)
-          [:invalid {:code :conflict/unknown-payment
-                     :msg "Initiative payment must name a descriptor."}]
-          (not (descriptors/relevant? desc nil state ctx))
-          [:invalid {:code :conflict/wrong-side-payment
-                     :msg "That price form belongs to the other side."}]
-          :else
-          (let [block (descriptors/guard desc nil state ctx)]
-            (if block
-              [:invalid block]
-              (let [price (first (descriptors/prices-of desc state ctx))
-                    mode-fn (get initiative-modes mode)]
-                (v/result-bind
-                 (character/ledger-apply
-                  state {:pool (:pool price)
-                         :delta (descriptors/price-delta price)
-                         :reason reason
-                         :label (descriptors/label-of desc state ctx)
-                         :source (cond-> {:kind reason
-                                          :side side :mode mode
-                                          :payment descriptor-id}
-                                   (:cost-modifier spec)
-                                   (assoc :cost-modifier
-                                          (:cost-modifier spec)
-                                          :label
-                                          (:cost-modifier-label spec)))
-                         :actor-id (:actor-id spec)})
-                 (fn [paid]
-                   [:valid (-> paid
-                               (assoc-in [:conflict
-                                          :keep-initiative-cost] 2)
-                               (assoc-in [:conflict
-                                          :can-keep-initiative?] false)
-                               (assoc-in [:conflict :last-kept-side]
-                                         (when (= :keep-initiative
-                                                  reason)
-                                           side))
-                               (assoc-in [:conflict :initiative-holder]
-                                         side)
-                               (assoc-in [:conflict :asset-moves-this-turn] 0)
-                               (mode-fn spec))]))))))))))
+        ctx (assoc spec :side side :mode mode)
+        desc (initiative-descriptor descriptor-id)]
+    (cond
+      (nil? desc)
+      [:invalid {:code :conflict/unknown-payment
+                 :msg "Initiative payment must name a descriptor."}]
+      (not (descriptors/relevant? desc nil state ctx))
+      [:invalid {:code :conflict/wrong-side-payment
+                 :msg "That price form belongs to the other side or is unavailable."}]
+      :else
+      (let [block (descriptors/guard desc nil state ctx)]
+        (if block
+          [:invalid block]
+          (let [prices (descriptors/prices-of desc state ctx)
+                mode-fn (get initiative-modes mode)
+                source (cond-> {:kind reason
+                                :side side :mode mode
+                                :payment descriptor-id}
+                         (> (count prices) 1)
+                         (assoc :prices prices)
+                         (:cost-modifier spec)
+                         (assoc :cost-modifier (:cost-modifier spec)
+                                :label (:cost-modifier-label spec)))]
+            (v/result-bind
+             (apply-prices state prices
+                           {:side side
+                            :reason reason
+                            :label (descriptors/label-of desc state ctx)
+                            :source source
+                            :actor-id (:actor-id spec)})
+             (fn [paid]
+               [:valid (cond-> (-> paid
+                                   (assoc-in [:conflict :keep-initiative-cost] 2)
+                                   (assoc-in [:conflict :can-keep-initiative?] false)
+                                   (assoc-in [:conflict :last-kept-side]
+                                             (when (= :keep-initiative reason) side))
+                                   (assoc-in [:conflict :initiative-holder] side)
+                                   (assoc-in [:conflict :asset-moves-this-turn] 0)
+                                   (mode-fn spec))
+                         (= :keep-initiative reason)
+                         (assoc-in [:conflict :last-keep-payment]
+                                   {:payment descriptor-id :prices prices}))]))))))))
 
 (defn keep-initiative
   "Keep the Initiative after a successful action, paying a
-   descriptor price form: PCs 2 Momentum (0 after subtly,
-   :keep-momentum default) or +2 Threat (:keep-threat);
-   enemy NPCs spend 2 Threat (:keep-spend-threat default);
-   or composite `:keep-mixed` with `:payment-parts`."
+   descriptor price form via the single multi-price pipeline."
   ([state] (keep-initiative state {}))
   ([state spec]
    (let [side (or (:side spec) :pc)
          payment (or (:payment spec)
-                     (when (seq (:payment-parts spec)) :keep-mixed)
+                     (when (seq (:prices spec)) :keep-mixed)
                      (if (= :enemy side)
                        :keep-spend-threat :keep-momentum))]
      (initiative-transition state spec payment
                             :keep-initiative "Keep Initiative"))))
 
 (defn seize-initiative
-  "Seize the Initiative from the opposing side: PCs add
-   +2 Threat (:seize-threat default), enemy NPCs spend
-   2 Threat (:seize-spend-threat default), ledgered
-   :seize-initiative. Same lock and mode effects as keep."
+  "Seize the Initiative from the opposing side."
   ([state] (seize-initiative state {}))
   ([state spec]
    (let [side (or (:side spec) :pc)
@@ -1973,11 +1956,8 @@
                             :seize-initiative "Seize Initiative"))))
 
 (defn extra-move
-  "Extra move for 2 Threat in the actor-dependent form:
-   PCs add +2 Threat, enemy NPCs spend 2 Threat, ledgered
-   :extra-move. spec {:asset-id :to-zone :side :actor-id
-   :payment}. Adjacency validated; a carried asset's carrier
-   moves with it."
+  "Extra move for 2 Momentum/Threat (1 if :remote-command? true),
+   routed through the single `apply-prices` pipeline."
   [state spec]
   (let [side (or (:side spec) :pc)
         payment (or (:payment spec)
@@ -1985,37 +1965,34 @@
                       :extra-move-spend-threat :extra-move-threat))
         desc (initiative-descriptor payment)
         conflict (:conflict state)
-        {:keys [asset-id to-zone]} spec]
+        {:keys [asset-id to-zone]} spec
+        ctx (assoc spec :side side)]
     (cond
       (nil? conflict)
       [:invalid {:code :conflict/none :msg "No active Conflict."}]
       (or (nil? desc)
-          (not (descriptors/relevant? desc nil state
-                                      (assoc spec :side side))))
+          (not (descriptors/relevant? desc nil state ctx)))
       [:invalid {:code :conflict/wrong-side-payment
                  :msg "That price form belongs to the other side."}]
       :else
-      (let [block (descriptors/guard desc nil state
-                                     (assoc spec :side side))]
+      (let [block (descriptors/guard desc nil state ctx)]
         (if block
           [:invalid block]
           (v/result-bind
            (v/move-token (:zones conflict) (:asset-zones conflict)
                          asset-id [to-zone])
            (fn [next-asset-zones]
-             (let [price (first (descriptors/prices-of
-                                 desc state (assoc spec :side side)))]
+             (let [prices (descriptors/prices-of desc state ctx)]
                (v/result-bind
-                (character/ledger-apply
-                 state {:pool (:pool price)
-                        :delta (descriptors/price-delta price)
-                        :reason :extra-move
-                        :label (descriptors/label-of
-                                desc state (assoc spec :side side))
-                        :source {:kind :extra-move
-                                 :asset-id asset-id :side side
-                                 :payment payment}
-                        :actor-id (:actor-id spec)})
+                (apply-prices state prices
+                              {:side side
+                               :reason :extra-move
+                               :label (descriptors/label-of desc state ctx)
+                               :source {:kind :extra-move
+                                        :asset-id asset-id :side side
+                                        :payment payment
+                                        :remote-command? (boolean (:remote-command? spec))}
+                               :actor-id (:actor-id spec)})
                 (fn [paid]
                   (let [carrier (carrier-of conflict asset-id)]
                     [:valid (-> paid
