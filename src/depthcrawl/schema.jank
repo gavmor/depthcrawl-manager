@@ -131,7 +131,11 @@
                                                      :surplus-spend
                                                      :recall-enabler
                                                      :opponent-failure-trait
-                                                     :form}
+                                                     :form
+                                                     :momentum-on-success
+                                                     :free-question
+                                                     :determination-regain
+                                                     :free-bonus-die}
                                                    (:kind e)))
                                                 (:effects t)))
                                       (:talents c))

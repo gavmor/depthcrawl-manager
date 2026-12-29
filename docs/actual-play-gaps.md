@@ -948,11 +948,11 @@ Glass Cannon: first full conflict taught from scratch (ep2), sandworm zone escap
 
 **Evidence.** E15 teach: "You move one asset" per turn, characters attached to assets, attach/detach in the same zone costs no action (4:09-4:26). Naive E15 M1 guessed exactly this limit.
 
-**Current state.** Carrier placement and zone traits exist, attach direction is asset-to-carrier, and a second asset move in one turn is accepted, asserted by `ap/ss-e15-one-asset-attach-zone-traits-gap`.
+**Current state.** **Closed (Batch C Cluster A, 2026-12-28).** `:asset-moves-this-turn` and `:asset-move-limit` (default `1`) live on `:conflict`; a second move in the same turn rejects with `:conflict/asset-move-limit` unless `:override-move-limit?` is paid, while same-zone attach/detach stays free and turn/round/initiative transitions reset the counter. Verified by `ap/ss-e15-one-asset-attach-zone-traits-gap`.
 
-**Proposed change.** Per-turn asset-move budget in conflict state with a labelled override price; attach/detach as free same-zone commands.
+**Proposed change.** Landed in Cluster A.
 
-**Priority: Medium-High.**
+**Priority: Medium-High (Closed).**
 
 ## 79. Commanded-unit defeat math
 
@@ -968,11 +968,11 @@ Glass Cannon: first full conflict taught from scratch (ep2), sandworm zone escap
 
 **Evidence.** E18 subtle move rolls 3 dice at Difficulty 2 (4:27-5:19; rule stated E17); enemy keep cost raised +2 by talent (E16), paid as 1 spare success + 1 Threat with Threat audited at 1, warning adds Difficulty paid the same way (19:28-22:23). E15 keep ladder: free after subtle, 2 Momentum standard, +2 Threat offered and declined twice.
 
-**Current state.** Subtle grants free keep only, third die unpriced and unlabelled; `:cost-modifier` charges the whole raised cost in one pool, so the E18 payment is invalid at Threat 1, asserted by `ap/ss-e18-raised-keep-mixed-payment-divergence`.
+**Current state.** **Closed (Batch C Cluster A, 2026-12-28).** RAW subtle moves zero Keep Initiative cost only; the free 3rd d20 is granted via `:subtle-step` (`:free-bonus-die` provenance in `:bonus-sources`, verified by `ap/ss-e18-saba-subtle-retreat-third-die-gap`, or explicit `:subtle-bonus-die-divergence? true`). Raised Keep Initiative accepts `:payment :keep-mixed` (`:table-divergence? true`) with atomic dual-leg validation across spare successes and pool spends (`ap/ss-e18-raised-keep-mixed-payment-divergence`, Threat 1 → 0).
 
-**Proposed change.** Subtle approach grants a labelled bonus die; initiative descriptors accept mixed payment (bonus successes plus pool) with each part ledgered.
+**Proposed change.** Landed in Cluster A.
 
-**Priority: High** — the shortlist's price-ladder purpose.
+**Priority: High (Closed).**
 
 ## 81. Allied-faction Momentum, interference, vehicle cargo
 
@@ -988,21 +988,21 @@ Glass Cannon: first full conflict taught from scratch (ep2), sandworm zone escap
 
 **Evidence.** E18 Determination spent for one automatic success with no statement check, after season-expiry pressure stated aloud (8:11, 25:56); Garblag b1-s4 "make it four by spending a determination" from 3 successes (2:32:44-2:33:59). Third table form beside Inherit +2 and Kanly automatic-1 die.
 
-**Current state.** App Determination is +2 automatic successes, statement-gated. Both moments assert the app total one higher under divergence names; the naive Determination +1 entries stay red by design. Extends gaps 54/58.
+**Current state.** **Closed (Batch C Cluster A, 2026-12-28).** Party `:pool-policy {:determination-form ...}` dispatches via `determination-strategies` (`:plus-two-aligned` default, `:plus-one-unaligned` opt-in marked `:table-divergence? true`, `:convert-die-auto-one` opt-in marked `:table-divergence? true`), and rejects non-PC actors with `:determination/non-pc-actor` (RAW). Verified by `ap/ss-e18-determination-plus-one-divergence` (total 6) and `ap/garblag-b1s4-determination-plus-one-divergence` (total 4).
 
-**Proposed change.** Party pool policy for Determination value and statement gating, like the difficulty-raise pricing policy, defaulting to current behaviour.
+**Proposed change.** Landed in Cluster A.
 
-**Priority: Medium-High.**
+**Priority: Medium-High (Closed).**
 
 ## 83. Driven regain, Determination convert-a-die, talent effect kinds
 
 **Evidence.** Kanly ep2 Caelan spends Determination three times: preload automatic 1 converting a rolled 20 so no complication (0:21:54-0:24:02), strike critical with Driven regain (0:51:06-0:55:35), Prana-Bindu critical on a stated 17 with no regain stated (1:05:37-1:07:07). Driven regain is 1d20 at or under Discipline, twice stated. Passive Scrutiny free question, Subtle Step enabler, Crysknife Master Momentum-on-success, Slow Blade, Prana-Bindu as free enabler rather than priced reroll.
 
-**Current state.** App Determination adds +2 and leaves a rolled 20's complication banked; Driven, Passive Scrutiny, Subtle Step, Crysknife Master, and Slow Blade are absent from the catalog; no Momentum-on-success effect kind. Extends gaps 49/54/60/72.
+**Current state.** **Closed (Batch C Cluster A, 2026-12-28).** Added `:convert-die-auto-one` + `:test/convert-die` (marked `:table-divergence? true`, clearing rolled-20 complications with total `0 <= die-idx < n` bounds check), `:test/driven-regain` (1d20 <= Discipline, capped at 3), and closed talent effects `:momentum-on-success`, `:free-question` (1/conflict), `:determination-regain`, `:free-bonus-die` plus catalog entries for `:driven`, `:passive-scrutiny`, `:subtle-step`, `:crysknife-master`, `:slow-blade`, and dual-effect `:pranabindu` (`:enabler` + `:reroll`). Verified by `ap/kanly-ep2-determination-converts-twenty-driven-gap`, `ap/kanly-ep2-crysknife-master-momentum-on-success-gap`, and `ap/kanly-ep2-pranabindu-enabler-determination-seventeen-gap`.
 
-**Proposed change.** Convert-a-die Determination form with complication removal, Driven regain command, catalog rows with closed effect kinds including Momentum-on-success and enabler.
+**Proposed change.** Landed in Cluster A.
 
-**Priority: High** — densest Determination episode in the corpus.
+**Priority: High (Closed).**
 
 ## 84. Espionage contest as plain tests; architect asset handoff
 

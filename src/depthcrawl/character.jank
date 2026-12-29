@@ -191,7 +191,8 @@
    :test/succeed-at-cost :test/spend-surplus :test/refund-obtain-info
    :test/clear :test/add-participant :test/remove-participant
    :test/apply-talent :test/apply-house-trait :test/apply-trait
-   :test/reroll :test/failure-consequence])
+   :test/reroll :test/convert-die :test/driven-regain
+   :test/failure-consequence])
 
 (def ^:private trait-step-events
   [:trait/create :trait/pin :trait/unpin :trait/expire :trait/next-round])

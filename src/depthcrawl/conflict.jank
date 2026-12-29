@@ -45,7 +45,8 @@
     :last-attack nil :last-attacking-quality 0
     :pending-opposing-shift? false :pending-enemy-shift? false
     :extra-action-granted? false}"
-  (:require [depthcrawl.kernel :as v]
+  (:require [clojure.string :as str]
+            [depthcrawl.kernel :as v]
             [depthcrawl.kernel :as kernel]
             [depthcrawl.descriptors :as descriptors]
             [depthcrawl.character.banked :as banked]
@@ -242,7 +243,7 @@
    attacks; assets default to quality 0 from :asset-zones keys.
    engine.jank seeds zones straight from crawl DepthNodes.
    [:valid state] / [:invalid {:code :msg}]."
-  [state {:keys [type zones asset-zones asset-placements assets combatants zone-traits round]}]
+  [state {:keys [type zones asset-zones asset-placements assets combatants zone-traits round asset-move-limit]}]
   (cond
     (not (contains? conflict-domains type))
     [:invalid {:code :conflict/unknown-domain
@@ -314,7 +315,10 @@
                     :last-attacking-quality 0
                     :pending-opposing-shift? false
                     :pending-enemy-shift? false
-                    :extra-action-granted? false}
+                    :extra-action-granted? false
+                    :asset-moves-this-turn 0
+                    :asset-move-limit (or asset-move-limit 1)
+                    :talent-uses {}}
           tracks (into {}
                        (keep (fn [[id combatant]]
                                (when (not= :minor (:tier combatant))
@@ -370,7 +374,9 @@
     [:invalid {:code :conflict/none :msg "No active Conflict."}]
     (let [round (inc (or (get-in state [:conflict :round]) 1))]
       [:valid (traits/advance-round
-               (assoc-in state [:conflict :round] round)
+               (-> state
+                   (assoc-in [:conflict :round] round)
+                   (assoc-in [:conflict :asset-moves-this-turn] 0))
                round)])))
 
 (defn shortest-path
@@ -740,8 +746,8 @@
       (not (:passed? result))
       [:valid (-> (cleanup-prepaid party)
                   (assoc-in [:conflict :can-keep-initiative?] false)
-                  (assoc-in [:conflict :pending-enemy-shift?]
-                            true))]
+                  (assoc-in [:conflict :pending-enemy-shift?] true)
+                  (update-in [:conflict :asset-moves-this-turn] (fn [n] (inc (or n 0)))))]
       :else
       (v/result-bind
        (v/move-token (:zones conflict) (:asset-zones conflict)
@@ -760,9 +766,6 @@
                               (assoc-in [:conflict :combatants
                                          carrier :zone]
                                         (last path))
-                              ;; a zone-placed asset's placement
-                              ;; follows the move; carried/attached
-                              ;; placements derive their zone
                               (= :zone (first (placement-of
                                                (:conflict p)
                                                asset-id)))
@@ -777,6 +780,8 @@
                           (assoc-in [:conflict
                                      :can-keep-initiative?]
                                     true)
+                          (update-in [:conflict :asset-moves-this-turn]
+                                     (fn [n] (inc (or n 0))))
                           (approach-fn)))])))))))
 
 (defn continue-attack
@@ -937,8 +942,10 @@
    plus conflict contributions plus legacy-modifier
    contributions, feasibility from :enable modifiers, prepaid
    bonus dice / auto-ones / allies carried in uncharged."
-  [dataset state {:keys [base contributions intent test-spec]}]
+  [dataset state {:keys [base contributions intent test-spec bonus-sources]}]
   (let [char-id (or (:char-id test-spec) (:active-id state))
+        all-bonus-sources (into (vec bonus-sources)
+                                (vec (:bonus-sources test-spec)))
         result (character/step-with-deps
                 (resolve-deps) dataset state
                 {:type :test/declare
@@ -956,6 +963,7 @@
                  :focus? (:focus? test-spec)
                  :focus-label (:focus-label test-spec)
                  :comp-level (:comp-level test-spec)
+                 :bonus-sources all-bonus-sources
                  :intent intent})]
     (if (= :valid (first result))
       [:valid (restore-last-result
@@ -983,21 +991,48 @@
      :dice (:dice test-spec)
      :ally-dice (:ally-dice test-spec)})))
 
+(defn- actor-has-talent? [state char-id talent-id]
+  (boolean (some #(= talent-id (:id %))
+                 (:talents (get-in state [:characters char-id])))))
+
 (defn declare-move
   "Declare a Difficulty 2 movement test (Phase 2 form of
    move-asset). spec as move-asset. Guards (conflict, approach,
-   path length, graph path, test gate) all run before the
+   move limit, path length, graph path, test gate) all run before the
    pending test opens; declaration itself moves no asset, pool,
    or ledger entry. Resolve via :test/resolve; cancel refunds
    any priced additions and leaves the conflict untouched.
+   RAW: base :subtly only zeroes Keep Initiative cost; the free 3rd d20
+   comes from the Subtle Step talent (or explicit table divergence).
    [:valid state] / [:invalid {:code :msg}]."
   [dataset state {:keys [asset-id path approach extra-zone?
+                         override-move-limit?
+                         subtle-bonus-die-divergence?
                          test-spec]
                   :as spec}]
   (let [conflict (:conflict state)
         approach-fn (get movement-approaches approach)
         steps (if extra-zone? 2 1)
-        char-id (or (:char-id test-spec) (:active-id state))]
+        char-id (or (:char-id test-spec) (:active-id state))
+        moves-used (or (:asset-moves-this-turn conflict) 0)
+        move-limit (or (:asset-move-limit conflict) 1)
+        subtle-bonus-sources
+        (when (= :subtly approach)
+          (cond
+            (actor-has-talent? state char-id :subtle-step)
+            [{:kind :talent
+              :talent-id :subtle-step
+              :effect-kind :free-bonus-die
+              :approach :subtly
+              :bonus-dice 1
+              :label "Subtle Step (+1 free d20)"}]
+            subtle-bonus-die-divergence?
+            [{:kind :approach
+              :approach :subtly
+              :bonus-dice 1
+              :table-divergence? true
+              :label "Subtle move (+1 die, table divergence)"}]
+            :else []))]
     (-> [:valid state]
         (v/result-bind
          (v/require-pred (fn [_] (some? conflict))
@@ -1007,6 +1042,11 @@
          (v/require-pred (fn [_] (some? approach-fn))
                          {:code :conflict/unknown-approach
                           :msg "Choose :subtly or :boldly."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (or override-move-limit?
+                                     (< moves-used move-limit)))
+                         {:code :conflict/asset-move-limit
+                          :msg "One Asset move per turn (spend Momentum/Threat for an extra move)."}))
         (v/result-bind
          (v/require-pred (fn [_] (= steps (count path)))
                          {:code :conflict/invalid-path
@@ -1024,6 +1064,7 @@
                   (declare-conflict-test
                    dataset s
                    {:base 2
+                    :bonus-sources subtle-bonus-sources
                     :contributions
                     (move-difficulty-contributions
                      (assoc spec :zone-traits
@@ -1465,6 +1506,7 @@
     [:invalid {:code :conflict/none :msg "No active Conflict."}]
     [:valid (-> state
                 (assoc-in [:conflict :active-actor] nil)
+                (assoc-in [:conflict :asset-moves-this-turn] 0)
                 (clear-opposing-initiative-lock side))]))
 
 (defn side-turn
@@ -1494,6 +1536,7 @@
              [:valid (-> s1
                          (assoc-in [:conflict :active-actor]
                                    actor-id)
+                         (assoc-in [:conflict :asset-moves-this-turn] 0)
                          (clear-opposing-initiative-lock
                           side))]))))))
 
@@ -1705,7 +1748,24 @@
     :to-cmd (fn [_ ctx]
               {:type :conflict/extra-move
                :spec (assoc ctx :payment
-                            :extra-move-spend-threat)})}])
+                            :extra-move-spend-threat)})}
+   {:id :keep-mixed :phase :conflict-initiative
+    :verb "Keep Initiative (mixed payment, table divergence)"
+    :table-divergence? true
+    :teach-key :teach/keep-mixed
+    :teach-copy "Table divergence: pay raised Keep Initiative cost using spare successes from the resolved test plus pool points."
+    :relevant? (fn [_ _ ctx] (boolean (seq (:payment-parts ctx))))
+    :price-fn (fn [party ctx]
+                (let [pool-part (first (filter :pool (:payment-parts ctx)))]
+                  (when pool-part
+                    {:pool (:pool pool-part)
+                     :direction (:direction pool-part)
+                     :amount (:amount pool-part)})))
+    :guard-fn (fn [dataset party ctx]
+                ((keep-guard (or (:side ctx) :pc)) dataset party ctx))
+    :to-cmd (fn [_ ctx]
+              {:type :conflict/keep-initiative
+               :spec (assoc ctx :payment :keep-mixed)})}])
 
 (defn initiative-descriptor [id]
   (descriptors/find-descriptor initiative-descriptors id))
@@ -1718,73 +1778,181 @@
                                :conflict-initiative
                                nil party ctx seen)))
 
+(defn- available-spare-successes
+  "Unspent spare successes from the most recently resolved test (Gap 80)."
+  [state]
+  (let [t (when (= :resolved (first (:pending-test state)))
+            (second (:pending-test state)))
+        surplus (or (get-in t [:result :surplus])
+                    (:surplus (:last-skill-test state))
+                    0)
+        spent (or (:bonus-successes-spent t) 0)]
+    (max 0 (- surplus spent))))
+
+(defn- validate-mixed-keep-parts
+  "Atomic dual-leg validator for `:keep-mixed` (Batch C, gap 80):
+   validates payment-parts shape, sum == effective cost, spare successes
+   availability, and pool affordability BEFORE mutating either state or ledger."
+  [state side ctx]
+  (let [parts (:payment-parts ctx)
+        base-cost (or (get-in state [:conflict :keep-initiative-cost]) 2)
+        needed (initiative-amount state ctx base-cost)
+        valid-part? (fn [part]
+                      (and (map? part)
+                           (integer? (:amount part))
+                           (pos? (:amount part))
+                           (or (= :bonus-successes (:source part))
+                               (and (contains? #{:momentum :threat} (:pool part))
+                                    (contains? #{:spend :gain} (:direction part))))))]
+    (cond
+      (not (and (sequential? parts) (seq parts) (every? valid-part? parts)))
+      {:code :conflict/invalid-mixed-payment
+       :msg "Mixed payment requires positive :bonus-successes and/or pool parts."}
+      (not= needed (reduce + 0 (map :amount parts)))
+      {:code :conflict/mixed-payment-mismatch
+       :msg (str "Mixed payment parts must sum to " needed ".")}
+      :else
+      (let [bonus-req (reduce + 0 (map :amount (filter #(= :bonus-successes (:source %)) parts)))
+            avail-bonus (available-spare-successes state)
+            pool-spends (filter #(and (:pool %) (= :spend (:direction %))) parts)
+            short-pool (first (keep (fn [{:keys [pool amount]}]
+                                      (afford pool amount state))
+                                    pool-spends))]
+        (cond
+          (> bonus-req avail-bonus)
+          {:code :conflict/insufficient-bonus-successes
+           :msg (str "Need " bonus-req " spare successes, only " avail-bonus " available.")}
+          short-pool
+          short-pool
+          :else nil)))))
+
+(defn- apply-mixed-keep-transition
+  [state spec side mode ctx]
+  (let [base-block ((keep-guard side) nil state ctx)
+        parts-block (when (nil? base-block)
+                      (validate-mixed-keep-parts state side ctx))]
+    (cond
+      base-block  [:invalid base-block]
+      parts-block [:invalid parts-block]
+      :else
+      (let [parts (vec (:payment-parts ctx))
+            bonus-req (reduce + 0 (map :amount (filter #(= :bonus-successes (:source %)) parts)))
+            pool-parts (vec (filter :pool parts))
+            mode-fn (get initiative-modes mode)
+            label (str "Keep Initiative (mixed: "
+                       (str/join " + "
+                                 (map (fn [p]
+                                        (if (= :bonus-successes (:source p))
+                                          (str (:amount p) " spare success"
+                                               (when (> (:amount p) 1) "es"))
+                                          (str (if (= :gain (:direction p)) "+" "spend ")
+                                               (:amount p) " "
+                                               (descriptors/pool-label (:pool p)))))
+                                      parts))
+                       ")")
+            apply-pools
+            (reduce
+             (fn [acc part]
+               (v/result-bind
+                acc
+                (fn [s]
+                  (character/ledger-apply
+                   s {:pool (:pool part)
+                      :delta (descriptors/price-delta part)
+                      :reason :keep-initiative
+                      :label label
+                      :source (cond-> {:kind :keep-initiative
+                                       :side side :mode mode
+                                       :payment :keep-mixed
+                                       :payment-parts parts
+                                       :table-divergence? true}
+                                (:cost-modifier spec)
+                                (assoc :cost-modifier (:cost-modifier spec)
+                                       :label (:cost-modifier-label spec)))
+                      :actor-id (:actor-id spec)}))))
+             [:valid state]
+             pool-parts)]
+        (v/result-bind
+         apply-pools
+         (fn [paid]
+           (let [p1 (if (and (pos? bonus-req)
+                             (= :resolved (first (:pending-test paid))))
+                      (update-in paid [:pending-test 1 :bonus-successes-spent]
+                                 (fn [n] (+ (or n 0) bonus-req)))
+                      paid)]
+             [:valid (-> p1
+                         (assoc-in [:conflict :keep-initiative-cost] 2)
+                         (assoc-in [:conflict :can-keep-initiative?] false)
+                         (assoc-in [:conflict :last-kept-side] side)
+                         (assoc-in [:conflict :initiative-holder] side)
+                         (assoc-in [:conflict :asset-moves-this-turn] 0)
+                         (assoc-in [:conflict :last-keep-payment]
+                                   {:payment :keep-mixed :parts parts
+                                    :table-divergence? true})
+                         (mode-fn spec))])))))))
+
 (defn- initiative-transition
   [state spec descriptor-id reason verb]
   (let [side (or (:side spec) :pc)
         mode (or (:mode spec) :extra-action)
-        ctx (assoc spec :side side :mode mode)
-        desc (initiative-descriptor descriptor-id)]
-    (cond
-      (nil? desc)
-      [:invalid {:code :conflict/unknown-payment
-                 :msg "Initiative payment must name a descriptor."}]
-      (not (descriptors/relevant? desc nil state ctx))
-      [:invalid {:code :conflict/wrong-side-payment
-                 :msg "That price form belongs to the other side."}]
-      :else
-      (let [block (descriptors/guard desc nil state ctx)]
-        (if block
-          [:invalid block]
-          (let [price (first (descriptors/prices-of desc state ctx))
-                mode-fn (get initiative-modes mode)]
-            (v/result-bind
-             (character/ledger-apply
-              state {:pool (:pool price)
-                     :delta (descriptors/price-delta price)
-                     :reason reason
-                     :label (descriptors/label-of desc state ctx)
-                     :source (cond-> {:kind reason
-                                      :side side :mode mode
-                                      :payment descriptor-id}
-                               (:cost-modifier spec)
-                               (assoc :cost-modifier
-                                      (:cost-modifier spec)
-                                      :label
-                                      (:cost-modifier-label spec)))
-                     :actor-id (:actor-id spec)})
-             (fn [paid]
-               [:valid (-> paid
-                           (assoc-in [:conflict
-                                      :keep-initiative-cost] 2)
-                           (assoc-in [:conflict
-                                      :can-keep-initiative?] false)
-                           ;; Seizing is not keeping: it does
-                           ;; not set the keep lock (Dresden
-                           ;; seizes, moves subtly, then keeps
-                           ;; free), and it clears a prior lock
-                           ;; because the seizing side acted.
-                           (assoc-in [:conflict :last-kept-side]
-                                     (when (= :keep-initiative
-                                              reason)
-                                       side))
-                           (assoc-in [:conflict :initiative-holder]
-                                     side)
-                           (mode-fn spec))]))))))))
+        ctx (assoc spec :side side :mode mode)]
+    (if (and (= :keep-initiative reason) (= :keep-mixed descriptor-id))
+      (apply-mixed-keep-transition state spec side mode ctx)
+      (let [desc (initiative-descriptor descriptor-id)]
+        (cond
+          (nil? desc)
+          [:invalid {:code :conflict/unknown-payment
+                     :msg "Initiative payment must name a descriptor."}]
+          (not (descriptors/relevant? desc nil state ctx))
+          [:invalid {:code :conflict/wrong-side-payment
+                     :msg "That price form belongs to the other side."}]
+          :else
+          (let [block (descriptors/guard desc nil state ctx)]
+            (if block
+              [:invalid block]
+              (let [price (first (descriptors/prices-of desc state ctx))
+                    mode-fn (get initiative-modes mode)]
+                (v/result-bind
+                 (character/ledger-apply
+                  state {:pool (:pool price)
+                         :delta (descriptors/price-delta price)
+                         :reason reason
+                         :label (descriptors/label-of desc state ctx)
+                         :source (cond-> {:kind reason
+                                          :side side :mode mode
+                                          :payment descriptor-id}
+                                   (:cost-modifier spec)
+                                   (assoc :cost-modifier
+                                          (:cost-modifier spec)
+                                          :label
+                                          (:cost-modifier-label spec)))
+                         :actor-id (:actor-id spec)})
+                 (fn [paid]
+                   [:valid (-> paid
+                               (assoc-in [:conflict
+                                          :keep-initiative-cost] 2)
+                               (assoc-in [:conflict
+                                          :can-keep-initiative?] false)
+                               (assoc-in [:conflict :last-kept-side]
+                                         (when (= :keep-initiative
+                                                  reason)
+                                           side))
+                               (assoc-in [:conflict :initiative-holder]
+                                         side)
+                               (assoc-in [:conflict :asset-moves-this-turn] 0)
+                               (mode-fn spec))]))))))))))
 
 (defn keep-initiative
   "Keep the Initiative after a successful action, paying a
    descriptor price form: PCs 2 Momentum (0 after subtly,
    :keep-momentum default) or +2 Threat (:keep-threat);
-   enemy NPCs spend 2 Threat (:keep-spend-threat default).
-   spec {:side :mode :extra-action|:pass-to-ally :ally-id
-         :payment descriptor-id :cost-modifier n
-         :cost-modifier-label s :actor-id}. The last-kept-side
-   lock and mode effects are unchanged; every form ledgers
-   :keep-initiative with the label stating direction."
+   enemy NPCs spend 2 Threat (:keep-spend-threat default);
+   or composite `:keep-mixed` with `:payment-parts`."
   ([state] (keep-initiative state {}))
   ([state spec]
    (let [side (or (:side spec) :pc)
          payment (or (:payment spec)
+                     (when (seq (:payment-parts spec)) :keep-mixed)
                      (if (= :enemy side)
                        :keep-spend-threat :keep-momentum))]
      (initiative-transition state spec payment
