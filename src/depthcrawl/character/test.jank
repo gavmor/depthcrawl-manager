@@ -53,6 +53,7 @@
                (keep :ledger-seq (:automatic-successes t))
                (keep :ledger-seq (when (:pending-conversion t) [(:pending-conversion t)]))
                (keep :ledger-seq (when (:conversion t) [(:conversion t)]))
+               (keep :ledger-seq (when (:extra-move-payment t) [(:extra-move-payment t)]))
                (get-in t [:dice :bonus-ledger-seqs])
                (keep :ledger-seq (:quality-raises t))
                (mapcat (fn [participant]
@@ -648,7 +649,15 @@
                                           participant)))
                                      (:participants t)))}}}
                  (= :reroll kind)
-                 {:type :test/reroll :talent-id talent-id}
+                 (let [src-id (if (has-talent? party (:actor-id t) talent-id)
+                                (:actor-id t)
+                                (first (keep (fn [[id _]]
+                                               (when (has-talent? party id talent-id)
+                                                 id))
+                                             (:characters party))))]
+                   (cond-> {:type :test/reroll :talent-id talent-id}
+                     src-id (assoc :source-actor-id src-id)
+                     (:single-die? effect) (assoc :die-idx 0)))
                  (= :determination-regain kind)
                  {:type :test/driven-regain :talent-id talent-id}
                  (= :surplus-spend kind)
@@ -707,9 +716,9 @@
                             (house-trait-applied? t trait-kind)
                             {:code :house-trait/already-applied
                              :msg "That house trait is already applied to this test."}
-                            (>= (get-in t [:dice :bonus-bought] 0) 3)
+                            (>= (total-extra-dice t) 3)
                             {:code :bonus-cap
-                             :msg "Max 3 bonus dice already bought."}
+                             :msg "Max 3 extra dice already added."}
                             (< (get-in party [:pools :momentum] 0) 1)
                             {:code :momentum/insufficient
                              :msg "Need 1 Momentum."}
@@ -798,10 +807,12 @@
 
 (defn rolled-descriptors
   "Post-roll (:rolled phase) descriptors: commit result + per-die
-   Determination conversion when :convert-die-auto-one policy is active."
+   Determination conversion when :convert-die-auto-one policy is active.
+   Indexes rolled dice (`:rolled-input :drawn`) only, excluding prepended auto-ones."
   [party]
   (let [t (when (= :rolled (tag party)) (test-data party))
-        dice (vec (get-in t [:result :dice]))
+        drawn (vec (or (get-in t [:rolled-input :drawn])
+                       (get-in t [:result :dice])))
         strat (determination-strategy party)
         conv-policy? (= :convert-die-auto-one (:form strat))]
     (into
@@ -815,7 +826,7 @@
        :price-fn (fn [_ _] nil)
        :guard-fn (fn [_ _ _] nil)
        :to-cmd (fn [_ _] {:type :test/commit})}]
-     (when (and t conv-policy? (seq dice))
+     (when (and t conv-policy? (seq drawn))
        (map-indexed
         (fn [idx face]
           {:id (keyword (str "convert-die-" idx))
@@ -826,19 +837,30 @@
            :relevant? (fn [_ _ _] true)
            :price-fn (fn [_ _] {:pool :determination :direction :spend :amount 1})
            :guard-fn (fn [_ p test-m]
-                       (cond
-                         (non-pc-actor? p test-m)
-                         {:code :determination/non-pc-actor
-                          :msg "Determination can only be spent for a PC."}
-                         (determination-spent? test-m)
-                         {:code :determination/already-spent
-                          :msg "Determination was already spent on this test."}
-                         (< (or (:determination (actor p test-m)) 0) 1)
-                         {:code :determination/insufficient
-                          :msg "No Determination remaining."}
-                         :else nil))
+                       (let [ch (actor p test-m)
+                             st (determination-strategy p)]
+                         (cond
+                           (not= :convert-die-auto-one (:form st))
+                           {:code :determination/policy-mismatch
+                            :msg "Convert-a-die requires the :convert-die-auto-one policy."}
+                           (non-pc-actor? p test-m)
+                           {:code :determination/non-pc-actor
+                            :msg "Determination can only be spent for a PC."}
+                           (nil? (get (:drives ch) (:drive test-m)))
+                           {:code :drive/unknown
+                            :msg "Choose a drive on the character."}
+                           (= :crossed-out (creation/drive-status ch (:drive test-m)))
+                           {:code :drive/locked
+                            :msg "Crossed-out drive cannot fuel Determination spends."}
+                           (determination-spent? test-m)
+                           {:code :determination/already-spent
+                            :msg "Determination was already spent on this test."}
+                           (< (or (:determination ch) 0) 1)
+                           {:code :determination/insufficient
+                            :msg "No Determination remaining."}
+                           :else nil)))
            :to-cmd (fn [_ _] {:type :test/convert-die :die-idx idx})})
-        dice)))))
+        drawn)))))
 
 (defn descriptor-registry
   "The one registry: declared price menu + rolled choices + core/dataset
@@ -852,17 +874,23 @@
                (map (fn [d]
                       (assoc d
                              :price-fn
-                             (fn [_ _]
-                               {:pool :momentum :direction :spend
-                                :amount (:amount d)})
+                             (fn [p t]
+                               (let [side (actor-side p t)]
+                                 {:pool (if (= :enemy side) :threat :momentum)
+                                  :direction :spend
+                                  :amount (:amount d)}))
                              :relevant? (fn [_ _ _] true)
                              :guard-fn
-                             (fn [_ party _]
-                               (when (< (pools/available-for-spend
-                                         party :momentum :pc)
-                                        (:amount d))
-                                 {:code :momentum/insufficient
-                                  :msg "Insufficient Momentum."}))
+                             (fn [_ p t]
+                               (let [side (actor-side p t)
+                                     pool (if (= :enemy side) :threat :momentum)]
+                                 (when (< (pools/available-for-spend p pool side)
+                                          (:amount d))
+                                   {:code (if (= :momentum pool)
+                                            :momentum/insufficient
+                                            :pool/insufficient)
+                                    :msg (str "Insufficient "
+                                              (descriptors/pool-label pool) ".")})))
                              :to-cmd
                              (fn [_ _]
                                {:type :test/spend-surplus
@@ -2157,7 +2185,9 @@
 
 (defn handle-reroll
   "Reroll in :rolled state via shared `evaluate-test` (zero post-commit undo).
-   Supports optional single-die `:die-idx` + `:die` (or full-pool `:dice`)."
+   Supports single-die `:die-idx` + `:die` (required when effect has `:single-die? true`)
+   or full-pool `:dice`. Preserves any Determination-converted die (`:conversion`),
+   `:skill-override`, `:reroll-meta`, and `:history`."
   [dataset party t cmd]
   (let [talent-id (:talent-id cmd)
         talent (rules/talent-def dataset talent-id)
@@ -2167,6 +2197,7 @@
         old (:result t)
         cur-drawn (vec (or (get-in t [:rolled-input :drawn]) (:dice old)))
         die-idx (:die-idx cmd)
+        conv-idx (get-in t [:conversion :idx])
         source-id (or (:source-actor-id cmd) (:actor-id t))
         source-talent (first (filter #(= talent-id (:id %))
                                      (:talents (get (:characters party) source-id))))]
@@ -2182,10 +2213,16 @@
       (invalid :test/skill-mismatch "That talent is bound to a different skill.")
       (and (:rerolled? old) (= talent-id (:reroll-talent old)))
       (invalid :talent/already-applied "That talent already rerolled this test.")
+      (and (:single-die? effect) (nil? die-idx))
+      (invalid :talent/single-die-only
+               (str (:label talent) " rerolls a single die (:die-idx required)."))
       (and (some? die-idx)
            (not (and (integer? die-idx) (<= 0 die-idx) (< die-idx (count cur-drawn)))))
       (invalid :test/invalid-die-idx
                (str "die-idx must satisfy 0 <= die-idx < " (count cur-drawn) "."))
+      (and (some? die-idx) (some? conv-idx) (= die-idx conv-idx))
+      (invalid :test/cannot-reroll-converted-die
+               "Cannot reroll a die already converted by Determination.")
       :else
       (let [block (descriptors/guard desc dataset party t)]
         (if block
@@ -2194,21 +2231,40 @@
                 substitution (case (:skill-substitution effect)
                                :param (:param source-talent)
                                (:skill-substitution effect))
-                skill (or substitution (:skill t))
-                [drawn rng] (cond
-                              (some? die-idx)
-                              (let [[new-face rng']
-                                    (if (some? (:die cmd))
-                                      [(:die cmd) (:rng party)]
-                                      (let [[ds s'] ((v/draw-n-d20 1) (:rng party))]
-                                        [(first ds) s']))]
-                                [(assoc cur-drawn die-idx new-face) rng'])
-                              (:dice cmd)
-                              [(vec (:dice cmd)) (:rng party)]
-                              :else
-                              ((v/draw-n-d20 (max 0 (- (count cur-drawn)
-                                                       (:auto-ones old 0))))
-                               (:rng party)))
+                skill (or substitution
+                          (get-in t [:rolled-input :skill-override])
+                          (:skill t))
+                [drawn rng]
+                (cond
+                  (some? die-idx)
+                  (let [[new-face rng']
+                        (if (some? (:die cmd))
+                          [(:die cmd) (:rng party)]
+                          (let [[ds s'] ((v/draw-n-d20 1) (:rng party))]
+                            [(first ds) s']))]
+                    [(assoc cur-drawn die-idx new-face) rng'])
+                  (:dice cmd)
+                  (let [d (vec (:dice cmd))]
+                    [(if (and (some? conv-idx) (< conv-idx (count d)))
+                       (assoc d conv-idx 1)
+                       d)
+                     (:rng party)])
+                  :else
+                  ;; `cur-drawn` already excludes prepended auto-ones; redraw
+                  ;; every non-converted rolled die while keeping any converted 1.
+                  (let [n-redraw (if (some? conv-idx)
+                                   (max 0 (dec (count cur-drawn)))
+                                   (count cur-drawn))
+                        [fresh-dice rng'] ((v/draw-n-d20 n-redraw) (:rng party))
+                        rebuilt (if (some? conv-idx)
+                                  (loop [idx 0, rem fresh-dice, acc []]
+                                    (if (>= idx (count cur-drawn))
+                                      acc
+                                      (if (= idx conv-idx)
+                                        (recur (inc idx) rem (conj acc 1))
+                                        (recur (inc idx) (rest rem) (conj acc (first rem))))))
+                                  (vec fresh-dice))]
+                    [rebuilt rng']))
                 movement (when price
                            (descriptors/movement
                             price :reroll
@@ -2236,7 +2292,7 @@
                   (fn [{:keys [result participants]}]
                     [:valid (put p :rolled
                                  (assoc t
-                                        :rolled-input (select-keys input [:drawn :ally-dice :participant-dice])
+                                        :rolled-input input
                                         :result result
                                         :participants participants))])))))))))))
 
@@ -2251,6 +2307,28 @@
     [:valid (assoc-in party [:conflict :pending-enemy-shift?] false)]
     (invalid :test/unknown-consequence
              "Choice must be :enemy-shift or :none.")))
+
+(defn- restore-fresh-amount
+  "Restore `amt` of fresh Momentum for `side`: back into `:fresh-momentum`
+   if `window-open?`, otherwise credit the side's pool via `ledger-apply`
+   without reopening a closed window."
+  [party side amt window-open? source actor-id reason label]
+  (if (not (pos? (or amt 0)))
+    [:valid party]
+    (if window-open?
+      [:valid (if (:fresh-momentum party)
+                (update-in party [:fresh-momentum :amount]
+                           (fn [n] (+ (or n 0) amt)))
+                (assoc party :fresh-momentum
+                       {:amount amt :side side
+                        :source source :actor-id actor-id :label label}))]
+      (pools/ledger-apply party {:pool (if (= :enemy side) :threat :momentum)
+                                 :delta amt
+                                 :reason reason
+                                 :label label
+                                 :source source
+                                 :actor-id actor-id
+                                 :clamp? true}))))
 
 (defn handle-cancel [_dataset party t cmd]
   (let [party (reduce (fn [p raise]
@@ -2269,8 +2347,20 @@
                       party (:quality-raises t))]
     (if (= false (:refund? cmd))
       [:valid (assoc party :pending-test nil)]
-      (v/result-bind (refund-all party t (or (:reason cmd) "Test cancelled"))
-                     (fn [p] [:valid (assoc p :pending-test nil)])))))
+      (v/result-bind
+       (refund-all party t (or (:reason cmd) "Test cancelled"))
+       (fn [p]
+         (let [em (:extra-move-payment t)
+               fresh-used (or (:fresh-used em) 0)]
+           (v/result-bind
+            (restore-fresh-amount
+             p (or (:side em) :pc) fresh-used
+             (some? (:fresh-window-test-id p))
+             {:kind :pending-test :test-id (:id t)}
+             (:actor-id t) :extra-move
+             (or (:reason cmd) "Test cancelled (extra move refunded)"))
+            (fn [p2]
+              [:valid (assoc p2 :pending-test nil)]))))))))
 
 (defn handle-succeed-at-cost [_dataset party t _cmd]
   (let [r (pools/succeed-at-cost party)]
@@ -2350,11 +2440,17 @@
       (invalid :conflict/none
                "Carrier placement needs an active conflict.")
       :else
-      (let [spend-pool (or (:pool item) :momentum)
+      (let [side (actor-side party t)
+            raw-pool (or (:pool item) :momentum)
             spend-dir (or (:direction item) :spend)
+            spend-pool (if (and (= :enemy side) (= :spend spend-dir) (= :momentum raw-pool))
+                         :threat
+                         raw-pool)
             spend-label (or (:label cmd) (:label item) (:verb item))
+            spend-id (keyword (str "sp-" (or (:id t) 0) "-" (count (:surplus-spends t))))
             spend-src {:kind :pending-test
                        :test-id (:id t)
+                       :spend-id spend-id
                        :menu-id (:id item)
                        :talent-id (:talent-id item)}
             pay-res (if (= :gain spend-dir)
@@ -2366,7 +2462,7 @@
                                                  :actor-id (:actor-id t)})
                       (pools/spend-with-fresh party {:pool spend-pool
                                                      :amount amount
-                                                     :side (actor-side party t)
+                                                     :side side
                                                      :reason (:reason item)
                                                      :label spend-label
                                                      :source spend-src
@@ -2377,17 +2473,16 @@
            (let [ledger-added? (> (count (:pool-ledger p))
                                   (count (:pool-ledger party)))
                  seq-n (when ledger-added? (:seq (peek (:pool-ledger p))))
-                 fresh-used (max 0 (- (pools/fresh-for-side party (actor-side party t))
-                                      (pools/fresh-for-side p (actor-side party t))))
-                 spend (cond-> {:on (:on cmd) :amount amount :label (:label cmd)
+                 fresh-used (max 0 (- (pools/fresh-for-side party side)
+                                      (pools/fresh-for-side p side)))
+                 spend (cond-> {:spend-id spend-id
+                                :on (:on cmd) :amount amount :label (:label cmd)
                                 :seq seq-n}
                          (pos? fresh-used) (assoc :fresh-used fresh-used))
                  asset-id (or (:conflict-asset-id cmd)
                               (:asset-id cmd)
                               (keyword (str "asset-"
-                                            (or seq-n
-                                                (str (or (:id t) 0) "-"
-                                                     (count (:surplus-spends t)))))))
+                                            (or seq-n (name spend-id)))))
                ;; Linked benefit trait first, so the asset can
                ;; name it; price already ledgered above.
                benefit (when benefit-spec
@@ -2414,9 +2509,10 @@
                 :benefit-trait-id (:id benefit-trait)
                 :provenance {:kind :surplus-spend
                              :test-id (:id t)
+                             :spend-id spend-id
                              :ledger-seq seq-n
-                             :price {:pool :momentum
-                                     :direction :spend
+                             :price {:pool spend-pool
+                                     :direction spend-dir
                                      :amount amount}}}
                p2 (cond
                     ;; Owed questions are banked items: the
@@ -2431,6 +2527,7 @@
                              :actor-id (:actor-id t)
                              :source {:kind :pending-test
                                       :test-id (:id t)
+                                      :spend-id spend-id
                                       :ledger-seq seq-n}}))
                     ;; Surplus create-trait, unified with every
                     ;; other route: one named record, scope /
@@ -2491,49 +2588,63 @@
                                 (fn [ss] (conj (vec ss) spend))))])))))))
 
 (defn handle-refund-obtain-info [_dataset party t cmd]
-  (let [spend (first (filter #(and (= :obtain-information (:on %))
-                                   (= (:ledger-seq cmd) (:seq %))
-                                   (not (:refunded? %)))
+  (let [spend-id (:spend-id cmd)
+        req-seq (:ledger-seq cmd)
+        spend (first (filter (fn [s]
+                               (and (= :obtain-information (:on s))
+                                    (not (:refunded? s))
+                                    (if (some? spend-id)
+                                      (= spend-id (:spend-id s))
+                                      (and (some? req-seq) (= req-seq (:seq s))))))
                              (:surplus-spends t)))]
     (if (nil? spend)
-      (invalid :test/no-obtain-info "No un-refunded obtain-information spend with that seq.")
+      (invalid :test/no-obtain-info "No un-refunded obtain-information spend matching that identifier.")
       (refund-priced-op party (:seq spend) :obtain-information
                         "Obtain information refunded (GM cannot answer)"
-                        {:kind :pending-test :test-id (:id t)}
+                        {:kind :pending-test :test-id (:id t)
+                         :spend-id (:spend-id spend)}
                         (fn [p]
                           (let [fresh-used (or (:fresh-used spend) 0)
                                 side (actor-side p t)
-                                p (if (pos? fresh-used)
-                                    (if (:fresh-momentum p)
-                                      (update-in p [:fresh-momentum :amount]
-                                                 (fn [n] (+ (or n 0) fresh-used)))
-                                      (assoc p :fresh-momentum
-                                             {:amount fresh-used
-                                              :side side
-                                              :source {:kind :pending-test :test-id (:id t)}
-                                              :actor-id (:actor-id t)
-                                              :label "Refunded Fresh Momentum"}))
-                                    p)
-                                p (assoc p :banked-items
-                                         (mapv (fn [[tag item]]
-                                                 (if (and (= :question
-                                                             (:kind item))
+                                window-open? (pools/fresh-window-open? p (:id t))
+                                match-item? (fn [item]
+                                              (and (= :question (:kind item))
+                                                   (if (some? (:spend-id spend))
+                                                     (= (:spend-id spend)
+                                                        (get-in item [:source :spend-id]))
+                                                     (and (some? (:seq spend))
                                                           (= (:seq spend)
-                                                             (get-in item
-                                                                     [:source
-                                                                      :ledger-seq])))
-                                                   [:resolved
-                                                    (assoc item
-                                                           :resolution
-                                                           :refunded)]
-                                                   [tag item]))
-                                               (banked/items p)))]
-                            [:valid (put p :resolved
-                                       (update t :surplus-spends
-                                               (fn [ss] (mapv (fn [s]
-                                                                (if (= (:seq s) (:seq spend))
-                                                                  (assoc s :refunded? true) s))
-                                                              ss))))]))))))
+                                                             (get-in item [:source :ledger-seq]))))))
+                                match-spend? (fn [s]
+                                               (if (some? (:spend-id spend))
+                                                 (= (:spend-id spend) (:spend-id s))
+                                                 (and (some? (:seq spend))
+                                                      (= (:seq spend) (:seq s)))))]
+                            (v/result-bind
+                             (restore-fresh-amount
+                              p side fresh-used window-open?
+                              {:kind :pending-test :test-id (:id t)
+                               :spend-id (:spend-id spend)}
+                              (:actor-id t) :obtain-information
+                              "Obtain information refunded (GM cannot answer)")
+                             (fn [p1]
+                               (let [p2 (assoc p1 :banked-items
+                                               (mapv (fn [[tag item]]
+                                                       (if (match-item? item)
+                                                         [:resolved
+                                                          (assoc item
+                                                                 :resolution
+                                                                 :refunded)]
+                                                         [tag item]))
+                                                     (banked/items p1)))]
+                                 [:valid (put p2 :resolved
+                                              (update t :surplus-spends
+                                                      (fn [ss]
+                                                        (mapv (fn [s]
+                                                                (if (match-spend? s)
+                                                                  (assoc s :refunded? true)
+                                                                  s))
+                                                              ss))))])))))))))
 
 (defn handle-clear [_dataset party _t _cmd]
   (v/result-bind
@@ -2542,21 +2653,33 @@
 
 (defn handle-convert-die
   "Post-roll Determination convert-a-die in :rolled state (Batch C, gap 83):
-   total boundary check `0 <= die-idx < (count dice)`, spends 1 Determination,
-   converts the chosen rolled die to face 1, stores single-source-of-truth
-   `:conversion` on `t`, and re-evaluates via shared `evaluate-test` BEFORE
-   `:test/commit` lands complications, Momentum, or conflict continuations."
+   enforces :convert-die-auto-one policy, active drive, PC actor, and
+   total boundary check `0 <= die-idx < (count drawn)`, spends 1 Determination,
+   converts the chosen rolled die to face 1, preserves `:skill-override`,
+   `:reroll-meta`, and `:history`, and re-evaluates via shared `evaluate-test`."
   [dataset party t cmd]
   (let [ch (actor party t)
-        drawn (vec (or (get-in t [:rolled-input :drawn])
-                       (get-in t [:result :dice])))
+        strat (determination-strategy party)
+        prev-input (or (:rolled-input t) {:ally-dice [] :participant-dice []})
+        drawn (vec (or (:drawn prev-input) (get-in t [:result :dice])))
         n (count drawn)
-        die-idx (:die-idx cmd)]
+        die-idx (:die-idx cmd)
+        old (:result t)]
     (cond
       (nil? ch)
       (invalid :party/no-active-character "No actor.")
+      (not= :convert-die-auto-one (:form strat))
+      (invalid :determination/policy-mismatch
+               "Convert-a-die requires the :convert-die-auto-one Determination policy.")
       (non-pc-actor? party t)
       (invalid :determination/non-pc-actor "Determination can only be spent for a PC.")
+      (nil? (get (:drives ch) (:drive t)))
+      (invalid :drive/unknown "Choose a drive on the character.")
+      (= :crossed-out (creation/drive-status ch (:drive t)))
+      (invalid :drive/locked "Crossed-out drive cannot fuel Determination spends.")
+      (and (:requires-statement? strat) (not= :applies (:statement-ruling t)))
+      (invalid :test/statement-not-applies
+               "Determination requires an aligned drive statement ruling.")
       (not (and (integer? die-idx) (<= 0 die-idx) (< die-idx n)))
       (invalid :test/invalid-die-idx
                (str "die-idx must satisfy 0 <= die-idx < " n "."))
@@ -2580,10 +2703,88 @@
            (let [conv (cond-> {:idx die-idx :from orig-face :to 1
                                :table-divergence? true}
                         seq-n (assoc :ledger-seq seq-n))
-                 input (assoc (or (:rolled-input t)
-                                  {:ally-dice [] :participant-dice []})
-                              :drawn new-drawn)
+                 input (assoc prev-input
+                              :drawn new-drawn
+                              :history (if old
+                                         (conj (vec (:history old)) old)
+                                         (vec (:history prev-input))))
                  t1 (assoc t :conversion conv :rolled-input input)]
+             (v/result-bind
+              (evaluate-test dataset p1 t1 input)
+              (fn [{:keys [result participants]}]
+                [:valid (put p1 :rolled
+                             (assoc t1
+                                    :result result
+                                    :participants participants))])))))))))
+
+(defn handle-determination-reroll
+  "Determination :reroll routed through the :rolled pipeline via shared
+   `evaluate-test`, keeping difficulty raises, automatic successes,
+   assistants, widening, `:conversion`, and `:history` intact."
+  [dataset party t cmd]
+  (let [ch (actor party t)
+        drive (or (:drive cmd) (:drive t))
+        prev-input (or (:rolled-input t) {:ally-dice [] :participant-dice []})
+        cur-drawn (vec (or (:drawn prev-input) (get-in t [:result :dice])))
+        indices (vec (:reroll-indices cmd))
+        conv-idx (get-in t [:conversion :idx])
+        old (:result t)]
+    (cond
+      (nil? ch)
+      (invalid :party/no-active-character "No actor.")
+      (non-pc-actor? party t)
+      (invalid :determination/non-pc-actor "Determination can only be spent for a PC.")
+      (< (or (:determination ch) 0) 1)
+      (invalid :determination/insufficient "Determination spend needs at least 1 Determination.")
+      (nil? (get (:drives ch) drive))
+      (invalid :drive/unknown "Choose a drive for the spend.")
+      (= :crossed-out (creation/drive-status ch drive))
+      (invalid :drive/locked "Crossed-out drive cannot fuel Determination spends.")
+      (or (not (:aligned? cmd))
+          (creation/blank? (get-in ch [:drives drive :statement])))
+      (invalid :determination/statement-required
+               "Determination requires an aligned drive statement.")
+      (or (empty? indices)
+          (not= (count indices) (count (set indices)))
+          (not (every? (fn [i] (and (integer? i) (<= 0 i) (< i (count cur-drawn))))
+                       indices)))
+      (invalid :reroll/invalid-indices
+               "Re-roll indices must pick distinct rolled dice.")
+      (and (some? conv-idx) (some #(= conv-idx %) indices))
+      (invalid :test/cannot-reroll-converted-die
+               "Cannot reroll a die already converted by Determination.")
+      (and (:dice cmd)
+           (not (and (= (count indices) (count (:dice cmd)))
+                     (every? (fn [d] (and (integer? d) (<= 1 d 20)))
+                             (:dice cmd)))))
+      (invalid :reroll/invalid-dice
+               "Replacement dice must be d20 per index.")
+      :else
+      (let [[replacements rng'] (if (:dice cmd)
+                                  [(vec (:dice cmd)) (:rng party)]
+                                  ((v/draw-n-d20 (count indices)) (:rng party)))
+            new-drawn (reduce (fn [ds [i d]] (assoc ds i d))
+                              cur-drawn (map vector indices replacements))]
+        (apply-priced-op
+         (assoc party :rng rng')
+         {:pool :determination :delta -1
+          :actor-id (:actor-id t)
+          :reason :determination-spend
+          :label "Determination (reroll)"
+          :source {:kind :determination :effect :reroll
+                   :drive drive :test-id (:id t)
+                   :reroll-indices indices}}
+         (fn [p1 _seq-n]
+           (let [input (assoc prev-input
+                              :drawn new-drawn
+                              :reroll-meta (merge (:reroll-meta prev-input)
+                                                  {:rerolled? true
+                                                   :reroll-indices indices
+                                                   :reroll-source :determination})
+                              :history (if old
+                                         (conj (vec (:history old)) old)
+                                         (vec (:history prev-input))))
+                 t1 (assoc t :rolled-input input)]
              (v/result-bind
               (evaluate-test dataset p1 t1 input)
               (fn [{:keys [result participants]}]
@@ -2674,7 +2875,7 @@
    :test/rule-statement (wrap #{:declared} (simple handle-rule-statement))
    :test/resolve-contradiction (wrap #{:contradicted}
                                      (simple handle-resolve-contradiction))
-   :test/cancel (wrap #{:declared :contradicted :rolled} (simple handle-cancel))
+   :test/cancel (wrap #{:declared :contradicted} (simple handle-cancel))
    :test/succeed-at-cost (wrap #{:resolved} (simple handle-succeed-at-cost))
    :test/spend-surplus (wrap #{:resolved} (simple handle-spend-surplus))
    :test/refund-obtain-info (wrap #{:resolved} (simple handle-refund-obtain-info))
@@ -2690,9 +2891,17 @@
 
 ;; ---------- legacy shim ----------
 (defn legacy-skill-test
-  "Declare->configure->resolve composition; atomic failure restores party."
+  "Declare->configure->resolve composition; shares the #{nil :resolved}
+   pending-test state guard with :test/declare so it never overwrites a
+   :declared, :contradicted, or :rolled test without refund."
   [deps dataset party cmd]
-  (let [setup (or (:skill-test-setup party) {})
+  (let [tg (tag party)]
+    (if-not (contains? #{nil :resolved} tg)
+      [:invalid {:code :test/invalid-state
+                 :expected #{nil :resolved}
+                 :actual tg
+                 :msg "Finish or cancel the pending test before rolling."}]
+      (let [setup (or (:skill-test-setup party) {})
         ch (creation/active-character party)
         skill (or (:skill cmd) (:skill setup))
         drive (or (:drive cmd) (:drive setup))
@@ -2776,4 +2985,4 @@
                                         :must-change-drive? false
                                         :contradicted-drive nil
                                         :challenge-override-drive nil)))]
-              resolved)))))))
+              resolved)))))))))

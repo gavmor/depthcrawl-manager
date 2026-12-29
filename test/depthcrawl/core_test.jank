@@ -880,7 +880,7 @@
                (get-in tied [:conflict :can-keep-initiative?])]))
      (check "3.3 resist once via threat, then lasting defeat"
             [:active 2 :conflict/already-resisted
-             :defeated ["Captured"] 4]
+             :defeated ["Captured"] 6]
             (let [party (-> (character/new-party)
                             (assoc :characters
                                    {:hero {:id :hero
@@ -2307,7 +2307,7 @@
                                :dice [20 12]})
         rerolled (-> declared
                      (ev {:type :test/roll :dice [20 12]})
-                     (ev {:type :test/reroll :talent-id :pranabindu :dice [3 4]})
+                     (ev {:type :test/reroll :talent-id :pranabindu :die-idx 0 :die 1})
                      (ev {:type :test/commit}))
         manifested (ev resolved
                        {:type :banked/apply
@@ -2940,14 +2940,14 @@
         committed-conv-move (camp-ev rolled-fail-move
                                      [{:type :test/convert-die :die-idx 1}
                                       {:type :test/commit}])
-        ;; Bug 2: Pre-roll :convert-die-auto-one + :test/reroll does NOT grant +2 phantom automatic successes!
+        ;; Bug 2: Pre-roll :convert-die-auto-one + single-die :test/reroll keeps converted 1 & adds ZERO phantom +2!
         p-conv (assoc base :pool-policy {:determination-form :convert-die-auto-one})
         preroll-reroll (-> p-conv
                            (c-ev {:type :test/declare :actor-id :hero
                                   :skill :discipline :drive :duty :base-difficulty 3 :focus? true})
                            (c-ev {:type :test/add-automatic-successes :kind :determination})
                            (c-ev {:type :test/roll :dice [18 20]})
-                           (c-ev {:type :test/reroll :talent-id :pranabindu :dice [18 19]})
+                           (c-ev {:type :test/reroll :talent-id :pranabindu :die-idx 0 :die 19})
                            (c-ev {:type :test/commit}))
         ;; AC2: Driven regain caps at 3, single source of truth on t (not duplicated on :result), blocks double roll
         p-det3 (-> base
@@ -3089,8 +3089,8 @@
              (:complications (:last-skill-test committed-conv-move))
              (get-in committed-conv-move [:conflict :asset-zones :blade])
              (count (filter #(= :pending (first %)) (:banked-items committed-conv-move)))])
-     (check "batch-c Bug2 pre-roll convert-die + reroll adds ZERO phantom auto successes"
-            [0 false]
+     (check "batch-c Bug2 pre-roll convert-die + single-die reroll keeps converted 1 & adds ZERO phantom +2"
+            [2 false]
             [(:successes (:last-skill-test preroll-reroll))
              (:passed? (:last-skill-test preroll-reroll))])
      (check "batch-c AC2 Driven regain caps at 3, stored once on t (not :result), blocks double roll"
@@ -3141,10 +3141,304 @@
              (get-in catalog [:slow-blade :effects 0 :kind])
              (:valid? (schema/validate-dataset dataset))])]))
 
+(defn round2-review-checks [dataset]
+  ;; PR #2 Round 2 regression checks (items 1–12 + Also):
+  ;; explicit pool assertions on 1, 2, 3, 7, 8 plus full coverage of 4, 5, 6, 9, 10, 11, 12.
+  (let [c-res (fn [p e] (character/step dataset p e))
+        c-ev  (fn [p e] (second (c-res p e)))
+        c-code (fn [p e]
+                 (let [[st v] (c-res p e)]
+                   [st (when (= :invalid st)
+                         (or (:code v) (get-in v [:errors 0 :code])))]))
+        k-res (fn [p e] (conflict/step dataset p e))
+        k-ev  (fn [p e] (second (k-res p e)))
+        k-code (fn [p e]
+                 (let [[st v] (k-res p e)]
+                   [st (when (= :invalid st) (:code v))]))
+        camp-ev (fn [p cmds]
+                  (:party
+                   (reduce (fn [c cmd] (second (router/campaign-step dataset c cmd)))
+                           {:party p :session nil}
+                           cmds)))
+        hero {:id :hero :status :complete :determination 2
+              :skills {:battle 6 :communicate 6 :discipline 6
+                       :move 6 :understand 6}
+              :drives {:duty {:rating 8 :status :active
+                              :statement "Duty above self"}
+                       :power {:rating 6 :status :crossed-out
+                               :statement "Control"}}
+              :focuses [{:skill :move :label "Stealthy"}
+                        {:skill :discipline :label "Observation"}]
+              :talents [{:id :pranabindu} {:id :subtle-step} {:id :driven}]
+              :assets []}
+        advisor-ally {:id :advisor-ally :status :complete :determination 1
+                      :skills {:battle 5 :communicate 8 :discipline 6
+                               :move 5 :understand 6}
+                      :drives {:duty {:rating 6 :status :active
+                                      :statement "Advise"}}
+                      :focuses []
+                      :talents [{:id :advisor :param :communicate}
+                                {:id :bolster :param :communicate}]
+                      :assets []}
+        foe-char {:id :foe :status :complete :determination 0 :npc? true
+                  :skills {:battle 6 :communicate 6 :discipline 6
+                           :move 6 :understand 6}
+                  :drives {:duty {:rating 8 :status :active :statement "Serve"}}
+                  :focuses [] :talents [] :assets []}
+        base (-> (character/new-party)
+                 (assoc :characters {:hero hero :advisor-ally advisor-ally :foe foe-char}
+                        :order [:hero :advisor-ally :foe] :active-id :hero
+                        :pools {:momentum 6 :threat 4}
+                        :house {:traits {:domain "Industrial" :reputation "Steadfast"}}))
+        ;; R2 #1: :test/cancel rejected in :rolled (no free reroll; pools untouched)
+        rolled-bought (-> base
+                          (c-ev {:type :test/declare :actor-id :hero
+                                 :skill :discipline :drive :duty :base-difficulty 2})
+                          (c-ev {:type :test/buy-die :payment :momentum})
+                          (c-ev {:type :test/roll :dice [18 19 20]}))
+        r1-cancel-code (c-code rolled-bought {:type :test/cancel})
+        ;; R2 #2: Save/load preserves :rolled test and pool values
+        r2-loaded-res (router/save->campaign
+                       dataset
+                       (router/campaign->save
+                        {:campaign/active? true
+                         :session (engine/initial-state dataset)
+                         :party rolled-bought}))
+        r2-loaded-party (:party (second r2-loaded-res))
+        ;; R2 #3: :test/convert-die enforces Determination policy + drive active (pools/det untouched)
+        r3-default-policy (c-code rolled-bought {:type :test/convert-die :die-idx 0})
+        rolled-crossed-drive (-> (assoc base :pool-policy {:determination-form :convert-die-auto-one})
+                                 (c-ev {:type :test/declare :actor-id :hero
+                                        :skill :discipline :drive :duty :base-difficulty 2})
+                                 (c-ev {:type :test/roll :dice [18 20]})
+                                 (assoc-in [:characters :hero :drives :duty :status] :crossed-out))
+        r3-crossed-drive (c-code rolled-crossed-drive {:type :test/convert-die :die-idx 1})
+        ;; R2 #4: Legacy roller rejects while :declared or :rolled (does not overwrite)
+        r4-legacy-on-rolled (c-code rolled-bought
+                                    {:type :char/skill-test :skill :discipline :drive :duty
+                                     :difficulty 1 :dice [2 3]})
+        ;; R2 #5: Reroll + convert-die preserve each other (:skill-override, :reroll-meta, :history, converted 1)
+        p-conv (assoc base :pool-policy {:determination-form :convert-die-auto-one})
+        r5-adv-then-conv (-> p-conv
+                             (c-ev {:type :test/declare :actor-id :hero
+                                    :skill :discipline :drive :duty :base-difficulty 2})
+                             (c-ev {:type :test/roll :dice [18 20]})
+                             (c-ev {:type :test/reroll :talent-id :bolster
+                                    :source-actor-id :advisor-ally :dice [17 20]})
+                             (c-ev {:type :test/convert-die :die-idx 1}))
+        r5-conv-then-full-reroll (-> p-conv
+                                     (c-ev {:type :test/declare :actor-id :hero
+                                            :skill :discipline :drive :duty :base-difficulty 2})
+                                     (c-ev {:type :test/roll :dice [18 20]})
+                                     (c-ev {:type :test/convert-die :die-idx 1})
+                                     (c-ev {:type :test/reroll :talent-id :bolster
+                                            :source-actor-id :advisor-ally}))
+        ;; R2 #6: :char/spend-determination :reroll during :rolled rerolls current :rolled test via evaluate-test
+        r6-det-reroll (-> base
+                          (c-ev {:type :test/declare :actor-id :hero
+                                 :skill :discipline :drive :duty :base-difficulty 1})
+                          (c-ev {:type :test/add-difficulty :delta 2 :kind :threat :label "GM raise"})
+                          (c-ev {:type :test/roll :dice [18 19]})
+                          (c-ev {:type :char/spend-determination
+                                 :char-id :hero :drive :duty :aligned? true
+                                 :effect :reroll :reroll-indices [0 1] :dice [2 3]})
+                          (c-ev {:type :test/commit}))
+        ;; R2 #7: Pool 6, surplus 3, extra zone costing 2 -> ends at pool 6 (fresh 1 left)!
+        ;;        And Pool 6, surplus 2, Keep Initiative costing 2 -> ends at pool 6!
+        zones3 (conflict/zone-graph :skirmish {:z0 #{:z1} :z1 #{:z0 :z2} :z2 #{:z1}})
+        conf6 (k-ev (assoc base :pools {:momentum 6 :threat 4})
+                    {:type :conflict/start
+                     :spec {:type :skirmish :zones zones3
+                            :asset-zones {:blade :z0 :shield :z2}
+                            :assets {:blade {:owner :hero :quality 1 :wielded? true :label "Blade"}
+                                     :shield {:owner :foe :quality 1 :defensive? true :wielded? true :label "Shield"}}
+                            :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :z0}
+                                         :foe {:side :enemy :tier :notable :skill 6 :zone :z2}}}})
+        ;; Hero (move 6, duty 8, focus true) + ally advisor-ally: [1 2] = 4 succ + ally [8] = 5 succ vs Diff 2 = surplus 3!
+        r7-extra-zone (camp-ev conf6
+                               [{:type :conflict/declare-move
+                                 :spec {:asset-id :blade :path [:z1 :z2]
+                                        :approach :boldly :extra-zone? true
+                                        :test-spec {:char-id :hero :skill :move
+                                                    :drive :duty :focus? true}}}
+                                {:type :test/add-ally :ally-id :advisor-ally}
+                                {:type :test/resolve :dice [1 2] :ally-dice {:advisor-ally 8}}])
+        ;; Pool 6, bold move 1 zone, [1 2] = 4 succ vs Diff 2 = surplus 2 (fresh 2), Keep Initiative costs 2 -> pool stays 6!
+        r7-keep-overflow (camp-ev conf6
+                                  [{:type :conflict/declare-move
+                                    :spec {:asset-id :blade :path [:z1]
+                                           :approach :boldly
+                                           :test-spec {:char-id :hero :skill :move
+                                                       :drive :duty :focus? true}}}
+                                   {:type :test/resolve :dice [1 2]}
+                                   {:type :conflict/keep-initiative
+                                    :spec {:side :pc :mode :extra-action :payment :keep-momentum}}])
+        ;; R2 #8: Enemy actions NEVER spend PC Momentum (2nd move, extra zone, attack bonus, surplus menu)
+        enemy-m1 (camp-ev conf6
+                          [{:type :conflict/declare-move
+                            :spec {:asset-id :shield :path [:z1]
+                                   :approach :subtly :side :enemy
+                                   :test-spec {:char-id :foe :skill :move :drive :duty}}}
+                           {:type :test/resolve :dice [2 3]}])
+        r8-enemy-2nd-mom (k-code enemy-m1
+                                 {:type :conflict/declare-move
+                                  :spec {:asset-id :shield :path [:z0]
+                                         :approach :subtly :side :enemy
+                                         :extra-move-payment :momentum
+                                         :test-spec {:char-id :foe :skill :move :drive :duty}}})
+        r8-enemy-extra-zone (camp-ev conf6
+                                     [{:type :conflict/declare-move
+                                       :spec {:asset-id :shield :path [:z1 :z0]
+                                              :approach :boldly :extra-zone? true :side :enemy
+                                              :test-spec {:char-id :foe :skill :move :drive :duty}}}
+                                      {:type :test/resolve :dice [2 3]}])
+        r8-enemy-surplus (camp-ev conf6
+                                  [{:type :conflict/declare-move
+                                    :spec {:asset-id :shield :path [:z1]
+                                           :approach :subtly :side :enemy
+                                           :test-spec {:char-id :foe :skill :move :drive :duty}}}
+                                   {:type :test/resolve :dice [1 2]}
+                                   {:type :test/spend-surplus :on :obtain-information
+                                    :amount 1 :label "Enemy intel"}])
+        ;; R2 #9: :keep-mixed rejects :gain on Momentum
+        r9-gain-momentum (k-code r7-extra-zone
+                                 {:type :conflict/keep-initiative
+                                  :spec {:side :pc :mode :extra-action
+                                         :payment :keep-mixed
+                                         :prices [{:pool :momentum :direction :gain :amount 2}]}})
+        ;; R2 #10: Cancelling a paid 2nd move refunds the 2 Momentum (3 -> 1 -> 3)
+        pc-m1 (camp-ev (assoc conf6 :pools {:momentum 3 :threat 2})
+                       [{:type :conflict/declare-move
+                         :spec {:asset-id :blade :path [:z1]
+                                :approach :subtly
+                                :test-spec {:char-id :hero :skill :move :drive :duty}}}
+                        {:type :test/resolve :dice [2 3]}])
+        pc-m2-decl (k-ev pc-m1
+                         {:type :conflict/declare-move
+                          :spec {:asset-id :blade :path [:z2]
+                                 :approach :subtly :extra-move-payment :momentum
+                                 :test-spec {:char-id :hero :skill :move :drive :duty}}})
+        pc-m2-cancelled (c-ev pc-m2-decl {:type :test/cancel})
+        ;; R2 #11: Two fresh-only obtain-info spends have distinct :spend-ids; refunding one marks only one;
+        ;;         refunding after close-fresh-momentum does NOT reopen :fresh-momentum!
+        pc-fresh2 (-> (assoc base :pools {:momentum 6 :threat 0})
+                      (c-ev {:type :test/declare :actor-id :hero
+                             :skill :move :drive :duty :base-difficulty 1 :focus? true})
+                      (c-ev {:type :test/resolve :dice [2 3]})
+                      (c-ev {:type :test/spend-surplus :on :obtain-information :amount 1 :label "Q1"})
+                      (c-ev {:type :test/spend-surplus :on :obtain-information :amount 1 :label "Q2"}))
+        sp0-id (get-in pc-fresh2 [:pending-test 1 :surplus-spends 0 :spend-id])
+        sp1-id (get-in pc-fresh2 [:pending-test 1 :surplus-spends 1 :spend-id])
+        r11-refund-one (c-ev pc-fresh2 {:type :test/refund-obtain-info :spend-id sp0-id})
+        r11-closed-then-refund (-> r11-refund-one
+                                   (as-> p (second (character/close-fresh-momentum p)))
+                                   (c-ev {:type :test/refund-obtain-info :spend-id sp1-id}))
+        ;; R2 #12: :conflict/end and :pool/new-adventure close :fresh-momentum (enemy remainder never leaks)
+        enemy-with-fresh (camp-ev conf6
+                                  [{:type :conflict/declare-move
+                                    :spec {:asset-id :shield :path [:z1]
+                                           :approach :subtly :side :enemy
+                                           :test-spec {:char-id :foe :skill :move :drive :duty}}}
+                                   {:type :test/resolve :dice [1 2]}])
+        r12-after-end (k-ev enemy-with-fresh {:type :conflict/end})
+        r12-after-new-adv (c-ev enemy-with-fresh {:type :pool/new-adventure :player-count 2})
+        ;; R2 Also: Prana-Bindu rejects full-pool reroll & single-die reroll is free (Momentum stays 6);
+        ;;          house-trait die respects 3-extra-dice cap after Subtle Step + 2 bought;
+        ;;          ally reroll descriptor carries :source-actor-id
+        pb-rolled (-> base
+                      (c-ev {:type :test/declare :actor-id :hero
+                             :skill :discipline :drive :duty :base-difficulty 2})
+                      (c-ev {:type :test/roll :dice [18 20]}))
+        pb-full-rej (c-code pb-rolled {:type :test/reroll :talent-id :pranabindu :dice [2 3]})
+        pb-one-free (c-ev pb-rolled {:type :test/reroll :talent-id :pranabindu :die-idx 1 :die 2})
+        adv-row (first (filter #(= :advisor-reroll (:id %))
+                               (:rolled-menu (projections/pending-test dataset pb-rolled {}))))
+        subtle-plus-2 (-> (camp-ev conf6
+                                   [{:type :conflict/declare-move
+                                     :spec {:asset-id :blade :path [:z1]
+                                            :approach :subtly
+                                            :test-spec {:char-id :hero :skill :move
+                                                        :drive :duty :focus? true}}}])
+                          (c-ev {:type :test/apply-talent :talent-id :subtle-step
+                                 :effect-kind :free-bonus-die})
+                          (c-ev {:type :test/buy-die :payment :momentum})
+                          (c-ev {:type :test/buy-die :payment :momentum}))
+        house-cap-rej (c-code subtle-plus-2 {:type :test/apply-house-trait
+                                             :trait-kind :domain :form :die})]
+    [(check "R2 #1 :test/cancel rejected in :rolled (no free reroll; pools untouched)"
+            [[:invalid :test/invalid-state] 5]
+            [r1-cancel-code (get-in rolled-bought [:pools :momentum])])
+     (check "R2 #2 save/load preserves :rolled test, result, and pool values"
+            [:valid :rolled [18 19 20] 5]
+            [(first r2-loaded-res)
+             (first (:pending-test r2-loaded-party))
+             (get-in r2-loaded-party [:pending-test 1 :result :dice])
+             (get-in r2-loaded-party [:pools :momentum])])
+     (check "R2 #3 :test/convert-die enforces policy & active drive (Determination untouched)"
+            [[:invalid :determination/policy-mismatch] 2 [:invalid :drive/locked]]
+            [r3-default-policy
+             (get-in rolled-bought [:characters :hero :determination])
+             r3-crossed-drive])
+     (check "R2 #4 legacy roller rejects while :rolled test is open"
+            [[:invalid :test/invalid-state] :rolled]
+            [r4-legacy-on-rolled (first (:pending-test rolled-bought))])
+     (check "R2 #5 reroll and convert-die preserve each other (skill-override, reroll-meta, history, converted 1)"
+            [:communicate true 2 1]
+            [(get-in r5-adv-then-conv [:pending-test 1 :result :skill])
+             (true? (get-in r5-adv-then-conv [:pending-test 1 :result :rerolled?]))
+             (count (get-in r5-adv-then-conv [:pending-test 1 :result :history]))
+             (nth (get-in r5-conv-then-full-reroll [:pending-test 1 :rolled-input :drawn]) 1)])
+     (check "R2 #6 Determination :reroll in :rolled uses evaluate-test (keeps GM diff raise + passes)"
+            [3 2 false 1]
+            [(:difficulty (:last-skill-test r6-det-reroll))
+             (:successes (:last-skill-test r6-det-reroll))
+             (:passed? (:last-skill-test r6-det-reroll))
+             (get-in r6-det-reroll [:characters :hero :determination])])
+     (check "R2 #7 pool 6 + surplus 3 + extra-zone 2 -> pool 6 (fresh 1); pool 6 + surplus 2 + keep 2 -> pool 6"
+            [6 1 6 nil]
+            [(get-in r7-extra-zone [:pools :momentum])
+             (get-in r7-extra-zone [:fresh-momentum :amount])
+             (get-in r7-keep-overflow [:pools :momentum])
+             (:fresh-momentum r7-keep-overflow)])
+     (check "R2 #8 enemy actions never spend PC Momentum (2nd move, extra zone, surplus menu)"
+            [[:invalid :conflict/enemy-cannot-spend-momentum] 6 2 6 4 6]
+            [r8-enemy-2nd-mom
+             (get-in r8-enemy-extra-zone [:pools :momentum])
+             (get-in r8-enemy-extra-zone [:pools :threat])
+             (get-in r8-enemy-surplus [:pools :momentum])
+             (get-in r8-enemy-surplus [:pools :threat])
+             (get-in enemy-m1 [:pools :momentum])])
+     (check "R2 #9 :keep-mixed rejects :gain legs on Momentum"
+            [[:invalid :conflict/invalid-mixed-payment]]
+            [r9-gain-momentum])
+     (check "R2 #10 cancelling a paid 2nd move refunds the 2 Momentum"
+            [1 3]
+            [(get-in pc-m2-decl [:pools :momentum])
+             (get-in pc-m2-cancelled [:pools :momentum])])
+     (check "R2 #11 distinct fresh-only :spend-id refunds; closed window never reopens"
+            [true true false nil]
+            [(not= sp0-id sp1-id)
+             (true? (get-in r11-refund-one [:pending-test 1 :surplus-spends 0 :refunded?]))
+             (boolean (get-in r11-refund-one [:pending-test 1 :surplus-spends 1 :refunded?]))
+             (:fresh-momentum r11-closed-then-refund)])
+     (check "R2 #12 :conflict/end banks enemy fresh to Threat; :pool/new-adventure closes fresh before reset"
+            [nil 5 nil 4]
+            [(:fresh-momentum r12-after-end)
+             (get-in r12-after-end [:pools :threat])
+             (:fresh-momentum r12-after-new-adv)
+             (get-in r12-after-new-adv [:pools :threat])])
+     (check "R2 Also Prana-Bindu free single-die reroll, house-trait cap, ally reroll :source-actor-id"
+            [[:invalid :talent/single-die-only] 6 [:invalid :bonus-cap] :advisor-ally]
+            [pb-full-rej
+             (get-in pb-one-free [:pools :momentum])
+             house-cap-rej
+             (get-in adv-row [:cmd :source-actor-id])])]))
+
     (let [all (into (into (into (into (into (into results
                                             (character-checks dataset))
-                                      (into (into (label-projection-checks dataset)
-                                                  (batch-c-cluster-a-checks dataset))
+                                      (into (into (into (label-projection-checks dataset)
+                                                        (batch-c-cluster-a-checks dataset))
+                                                  (round2-review-checks dataset))
                                             (into (into (observation-law-checks dataset)
                                                   (into (gaps-65-66-checks dataset)
                                                         (into (remaining-affordances-checks dataset)

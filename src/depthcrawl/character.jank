@@ -126,11 +126,10 @@
   "Carry prepaid dice state into a declared pending test without
    charging the ledger again: legacy bonus dice / auto-ones were
    already paid for before declaration, allies are precomputed
-   resolution opts. No-op unless a test is [:declared ...].
-   opts {:bonus-bought n :auto-ones n :allies [...]
-         :allow-crossed-drive? bool} (nil values leave fields)."
+   resolution opts, and :extra-move-payment records a paid second-move
+   override so :test/cancel refunds it. No-op unless [:declared ...]."
   [party {:keys [bonus-bought auto-ones allies
-                 allow-crossed-drive?]}]
+                 allow-crossed-drive? extra-move-payment]}]
   (if (not= :declared (first (:pending-test party)))
     party
     (cond-> party
@@ -142,7 +141,10 @@
       (assoc-in [:pending-test 1 :dice :allies] (vec allies))
       (some? allow-crossed-drive?)
       (assoc-in [:pending-test 1 :allow-crossed-drive?]
-                (boolean allow-crossed-drive?)))))
+                (boolean allow-crossed-drive?))
+      (some? extra-move-payment)
+      (assoc-in [:pending-test 1 :extra-move-payment]
+                extra-move-payment))))
 (def succeed-at-cost pools/succeed-at-cost)
 (def momentum-cap pools/momentum-cap)
 (def bonus-die-costs pools/bonus-die-costs)
@@ -447,30 +449,34 @@
           (assoc party :last-result
                  [:invalid {:code :pool/bad-player-count
                             :msg "New Adventure needs a positive :player-count."}])
-          (let [target (* 2 pc)
-                cur (get-in party [:pools :threat] 0)
-                r1 (pools/ledger-apply party {:pool :threat
-                                              :delta (- target cur)
-                                              :reason :adventure-start
-                                              :label "New adventure: Threat reset"
-                                              :source {:kind :adventure}
-                                              :clamp? true})]
-            (if (not= :valid (first r1))
-              (assoc party :last-result r1)
-              (let [r2 (reduce (fn [acc [id ch]]
-                                 (v/result-bind
-                                  acc
-                                  (fn [pp]
-                                    (pools/ledger-apply
-                                     pp {:pool :determination
-                                         :delta (- 1 (or (:determination ch) 0))
-                                         :actor-id id
-                                         :reason :adventure-start
-                                         :label "New adventure: Determination refresh"
-                                         :source {:kind :adventure}
-                                         :clamp? true}))))
-                               r1 (:characters party))]
-                (apply-party-result party r2 :new-adventure)))))))
+          (let [r0 (pools/close-fresh-momentum party)]
+            (if (not= :valid (first r0))
+              (assoc party :last-result r0)
+              (let [p0 (second r0)
+                    target (* 2 pc)
+                    cur (get-in p0 [:pools :threat] 0)
+                    r1 (pools/ledger-apply p0 {:pool :threat
+                                               :delta (- target cur)
+                                               :reason :adventure-start
+                                               :label "New adventure: Threat reset"
+                                               :source {:kind :adventure}
+                                               :clamp? true})]
+                (if (not= :valid (first r1))
+                  (assoc party :last-result r1)
+                  (let [r2 (reduce (fn [acc [id ch]]
+                                     (v/result-bind
+                                      acc
+                                      (fn [pp]
+                                        (pools/ledger-apply
+                                         pp {:pool :determination
+                                             :delta (- 1 (or (:determination ch) 0))
+                                             :actor-id id
+                                             :reason :adventure-start
+                                             :label "New adventure: Determination refresh"
+                                             :source {:kind :adventure}
+                                             :clamp? true}))))
+                                   r1 (:characters p0))]
+                    (apply-party-result party r2 :new-adventure)))))))))
 
     :pool/succeed-at-cost
     (fn [_ _ party _]
@@ -488,9 +494,14 @@
 
     :char/spend-determination
     (fn [_ dataset party event]
-      (apply-party-result party
-                          (drives/spend-determination dataset party event)
-                          :determination-spent))
+      (let [r (if (= :reroll (:effect event))
+                (if (= :rolled (test/tag party))
+                  (test/handle-determination-reroll dataset party (test/test-data party) event)
+                  (v/result-bind
+                   (pools/close-fresh-momentum party)
+                   (fn [p0] (drives/spend-determination dataset p0 event))))
+                (drives/spend-determination dataset party event))]
+        (apply-party-result party r :determination-spent)))
 
     :char/drive-contradiction
     (fn [_ dataset party event]

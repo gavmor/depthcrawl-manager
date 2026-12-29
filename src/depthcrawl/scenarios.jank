@@ -461,9 +461,9 @@
                 (and (= :active (:status foe))
                      (true? (:resisted-defeat? foe))
                      (= 1 (:complications foe))
-                     ;; 6 cap-blocked bank, -2 bonus point,
-                     ;; +1 banked surplus, -2 resist (1+Quality 1)
-                     (= 3 (get-in s [:pools :momentum])))))}
+                     ;; 6 + 1 fresh surplus -> -2 attack bonus (1 fresh + 1 pool = 5),
+                     ;; +1 banked surplus (6), -2 resist (1+Quality 1) = 4
+                     (= 4 (get-in s [:pools :momentum])))))}
 
    {:name "epic5/earn-ap-triggers"
     :context :character
@@ -3107,7 +3107,8 @@
               (let [p (:party c)]
                 (and (= :z3 (get-in p [:conflict :asset-zones
                                        :thopter]))
-                     (= 4 (get-in p [:pools :momentum]))
+                     ;; Move 2: pool 6 + 1 fresh surplus - 2 extra-zone (1 fresh + 1 pool) = 5
+                     (= 5 (get-in p [:pools :momentum]))
                      (boolean (some #(= :extra-zone (:reason %))
                                     (:pool-ledger p)))
                      (projections/invariants-hold? p))))}
@@ -3652,13 +3653,13 @@
             :skill :discipline :drive :duty :difficulty 2}
            {:type :test/roll :dice [20 12]}
            {:type :test/reroll :talent-id :pranabindu
-            :dice [3 4]}
+            :die-idx 0 :die 3}
            {:type :test/commit}]
     :expect (fn [p]
               (and (get-in p [:pending-test 1 :result :passed?])
                    (= 1 (count (get-in p [:pending-test 1
                                           :result :history])))
-                   (= 1 (get-in p [:pools :momentum]))))}
+                   (= 2 (get-in p [:pools :momentum]))))}
    {:name "ap/naive-garblag-m6-mask-of-power-exposure"
     :context :character
     :provenance {:source :naive-garblag-b1-s4-m6

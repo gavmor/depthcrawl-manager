@@ -353,18 +353,21 @@
                        (or zone-traits {})))])))
 
 (defn end-conflict
-  "Clear the scene-scoped conflict. Zone/combatant traits
-   expire with it (their scope is gone); scene/character
+  "Clear the scene-scoped conflict, closing any pending :fresh-momentum
+   window first. Zone/combatant traits expire with the conflict; scene/character
    traits live until End Scene or their own expiry."
   [state]
-  (let [state (reduce (fn [st trait]
+  (v/result-bind
+   (character/close-fresh-momentum state)
+   (fn [s0]
+     (let [s1 (reduce (fn [st trait]
                         (if (contains? #{:zone :combatant}
                                        (:scope trait))
                           (traits/expire-trait
                            st (:id trait) :conflict-ended)
                           st))
-                      state (traits/active-traits state))]
-    [:valid (assoc state :conflict nil)]))
+                      s0 (traits/active-traits s0))]
+       [:valid (assoc s1 :conflict nil)]))))
 
 (defn next-round
   "Advance the conflict round: close pending fresh Momentum, reset
@@ -556,19 +559,21 @@
      :clamped? (neg? raw)}))
 
 (defn- apply-extra-zone-momentum
-  "Spend 2 Momentum for an extra zone step through the ledger,
-   only when requested. Called after a successful test, so
-   failure never charges it (ADR-004); affordability is the
-   ledger's job (:momentum/insufficient, nothing moves)."
-  [state extra-zone? asset-id actor-id test-id]
+  "Spend 2 Momentum (PC) or 2 Threat (enemy) for an extra zone step,
+   drawing matching-side :fresh-momentum first then the side's pool.
+   Called after a successful test, so failure never charges it (ADR-004)."
+  [state extra-zone? side asset-id actor-id test-id]
   (if-not extra-zone?
     [:valid state]
-    (character/ledger-apply
-     state {:pool :momentum :delta -2 :reason :extra-zone
-            :label "Move an additional zone"
-            :source {:kind :conflict-move :asset-id asset-id
-                     :test-id test-id}
-            :actor-id actor-id})))
+    (let [side (or side :pc)
+          pool (if (= :enemy side) :threat :momentum)]
+      (character/spend-with-fresh
+       state {:pool pool :amount 2 :side side
+              :reason :extra-zone
+              :label "Move an additional zone"
+              :source {:kind :conflict-move :asset-id asset-id
+                       :side side :test-id test-id}
+              :actor-id actor-id}))))
 
 ;; ---------- declared conflict tests (RFC section 7.2) ----------
 ;; Declare runs every atomic guard, rolls defence dice (attack /
@@ -691,9 +696,10 @@
                        :defeated)])
    :track
    (fn [state {:keys [target-id bonus-momentum? asset-id
-                      actor-id]}
+                      actor-id side]}
         points quality test-id]
-     (let [target (get-in state [:conflict :combatants target-id])
+     (let [side (or side :pc)
+           target (get-in state [:conflict :combatants target-id])
            track (get-in state [:conflict :defeat-tracks target-id]
                          {:progress 0 :requirement 0})
            requirement (defeat-requirement (:conflict state) target)
@@ -717,12 +723,15 @@
                              :pending-defeat-quality]
                             quality))]
        (if bonus-momentum?
-         (character/ledger-apply
-          s1 {:pool :momentum :delta -2 :reason :attack-bonus
+         (character/spend-with-fresh
+          s1 {:pool (if (= :enemy side) :threat :momentum)
+              :amount 2
+              :side side
+              :reason :attack-bonus
               :label "+1 defeat point (attack bonus)"
               :source {:kind :conflict-attack
                        :target-id target-id :asset-id asset-id
-                       :test-id test-id}
+                       :side side :test-id test-id}
               :actor-id actor-id})
          [:valid s1])))})
 
@@ -731,13 +740,13 @@
    [dataset party resolved-test] -> [:valid party] |
    [:invalid err]. Surplus already banked by :test/resolve.
    Success revalidates the path against current asset zones,
-   charges the extra-zone ledger spend, moves the asset, and
-   applies the approach effect; failure cannot Keep the
+   charges the extra-zone spend (drawing fresh Momentum first), moves
+   the asset, and applies the approach effect; failure cannot Keep the
    Initiative and leaves an enemy shift pending."
   [_dataset party resolved-test]
   (let [intent (:intent resolved-test)
         result (:result resolved-test)
-        {:keys [asset-id path approach extra-zone?]} intent
+        {:keys [asset-id path approach extra-zone? side]} intent
         approach-fn (get movement-approaches approach)
         conflict (:conflict party)]
     (cond
@@ -758,7 +767,7 @@
        (fn [next-asset-zones]
          (v/result-bind
           (apply-extra-zone-momentum (cleanup-prepaid party)
-                                     extra-zone? asset-id
+                                     extra-zone? (or side :pc) asset-id
                                      (:actor-id resolved-test)
                                      (:id resolved-test))
           (fn [p]
@@ -997,9 +1006,12 @@
 (defn- extra-move-price-for [side payment remote-command?]
   (let [amt (if remote-command? 1 2)]
     (cond
-      (= :momentum payment) {:pool :momentum :direction :spend :amount amt}
-      (and (= :threat payment) (= :enemy side)) {:pool :threat :direction :spend :amount amt}
-      (= :threat payment) {:pool :threat :direction :gain :amount amt}
+      (and (= :momentum payment) (= :pc side))
+      {:pool :momentum :direction :spend :amount amt}
+      (and (= :threat payment) (= :enemy side))
+      {:pool :threat :direction :spend :amount amt}
+      (and (= :threat payment) (= :pc side))
+      {:pool :threat :direction :gain :amount amt}
       :else nil)))
 
 (defn declare-move
@@ -1010,7 +1022,8 @@
    RAW: base :subtly only zeroes Keep Initiative cost; Subtle Step's
    free first extra d20 is applied explicitly via :test/apply-talent.
    A second asset move in the same turn requires :extra-move-payment
-   (:momentum or :threat; 2 Momentum, or 1 if :remote-command? true).
+   (:momentum for PC, or :threat; 2 Momentum, or 1 if :remote-command? true).
+   Payment metadata is attached to the declared test so :test/cancel refunds it.
    [:valid state] / [:invalid {:code :msg}]."
   [dataset state {:keys [asset-id path approach extra-zone?
                          extra-move-payment remote-command?
@@ -1037,6 +1050,11 @@
          (v/require-pred (fn [_] (some? approach-fn))
                          {:code :conflict/unknown-approach
                           :msg "Choose :subtly or :boldly."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (not (and over-limit? (= :enemy side)
+                                           (= :momentum extra-move-payment))))
+                         {:code :conflict/enemy-cannot-spend-momentum
+                          :msg "Enemy actors cannot spend PC Momentum for an extra move."}))
         (v/result-bind
          (v/require-pred (fn [_] (or (not over-limit?) (some? extra-price)))
                          {:code :conflict/asset-move-limit
@@ -1081,28 +1099,47 @@
                     (v/result-bind
                      pay-res
                      (fn [s-paid]
-                       (declare-conflict-test
-                        dataset s-paid
-                        {:base 2
-                         :contributions
-                         (move-difficulty-contributions
-                          (assoc spec :zone-traits
-                                 (zone-trait-contributions
-                                  conflict (last path))
-                                 :destination-assets
-                                 (destination-asset-contributions
-                                  conflict asset-id (last path))))
-                         :intent {:kind :conflict-move
-                                  :label (str "Move asset "
-                                              (id-label asset-id))
-                                  :asset-id asset-id
-                                  :path (vec path)
-                                  :approach approach
-                                  :extra-zone? (boolean extra-zone?)
-                                  :side side
-                                  :destination-zone (last path)
-                                  :actor-id char-id}
-                         :test-spec test-spec})))))))))))))
+                       (let [ledger-added? (and extra-price
+                                                (> (count (:pool-ledger s-paid))
+                                                   (count (:pool-ledger s))))
+                             extra-seq (when ledger-added?
+                                         (:seq (peek (:pool-ledger s-paid))))
+                             extra-fresh (if (and extra-price (= :spend (:direction extra-price)))
+                                           (max 0 (- (character/fresh-for-side s side)
+                                                     (character/fresh-for-side s-paid side)))
+                                           0)
+                             extra-rec (when extra-price
+                                         (cond-> {:side side :pool (:pool extra-price)}
+                                           extra-seq (assoc :ledger-seq extra-seq)
+                                           (pos? extra-fresh) (assoc :fresh-used extra-fresh)))]
+                         (v/result-bind
+                          (declare-conflict-test
+                           dataset s-paid
+                           {:base 2
+                            :contributions
+                            (move-difficulty-contributions
+                             (assoc spec :zone-traits
+                                    (zone-trait-contributions
+                                     conflict (last path))
+                                    :destination-assets
+                                    (destination-asset-contributions
+                                     conflict asset-id (last path))))
+                            :intent {:kind :conflict-move
+                                     :label (str "Move asset "
+                                                 (id-label asset-id))
+                                     :asset-id asset-id
+                                     :path (vec path)
+                                     :approach approach
+                                     :extra-zone? (boolean extra-zone?)
+                                     :side side
+                                     :destination-zone (last path)
+                                     :actor-id char-id}
+                            :test-spec test-spec})
+                          (fn [s-decl]
+                            [:valid (if extra-rec
+                                      (character/configure-pending-test
+                                       s-decl {:extra-move-payment extra-rec})
+                                      s-decl)])))))))))))))))
 
 (defn move-asset
   "Resolve a Difficulty 2 skill test to move asset-id across
@@ -1200,6 +1237,7 @@
         attacker (get (:combatants conflict) attacker-id)
         asset (get (:assets conflict) asset-id)
         side (or (:side attacker) (:side spec) :pc)
+        bonus-pool (if (= :enemy side) :threat :momentum)
         char-id (or (:char-id test-spec) (:active-id state))]
     (-> [:valid state]
         (v/result-bind
@@ -1221,9 +1259,12 @@
         (v/result-bind
          (v/require-pred
           (fn [_] (or (not bonus-momentum?)
-                      (>= (get-in state [:pools :momentum] 0) 2)))
-          {:code :momentum/insufficient
-           :msg "Need 2 Momentum for +1 attack point."}))
+                      (>= (character/available-for-spend state bonus-pool side) 2)))
+          {:code (if (= :momentum bonus-pool)
+                   :momentum/insufficient
+                   :pool/insufficient)
+           :msg (str "Need 2 " (if (= :enemy side) "Threat" "Momentum")
+                     " for +1 attack point.")}))
         (v/result-bind
          (v/require-pred (fn [_] (nil? (test-guard state
                                                    test-spec)))
@@ -1363,12 +1404,12 @@
                                            (:test-spec spec)))))
 
 (def ^:private resist-payments
-  "Closed dispatch: Resist Defeat payment by type, ledgered
-   :resist-defeat (Threat branch is a gain, not a negative
-   spend). Total transitions [:valid state] | [:invalid err]."
+  "Closed dispatch: Resist Defeat payment by type, drawing matching-side
+   :fresh-momentum first on :momentum spends (Threat branch is a gain, not
+   a negative spend). Total transitions [:valid state] | [:invalid err]."
   {:momentum (fn [state cost target-id]
-               (character/ledger-apply
-                state {:pool :momentum :delta (- cost)
+               (character/spend-with-fresh
+                state {:pool :momentum :amount cost :side :pc
                        :reason :resist-defeat
                        :label "Resist Defeat"
                        :source {:kind :conflict
@@ -1386,9 +1427,9 @@
 (defn resist-defeat
   "Section 3.3 Resist Defeat, once per scene: PC/Notable/Major
    at :pending-defeat pays 1 + attacking Asset Quality, either
-   spending Momentum (:payment-type :momentum, default) or
-   adding Threat (:threat), ledgered :resist-defeat, and
-   suffers a Complication."
+   spending Momentum (:payment-type :momentum, default, drawing
+   PC :fresh-momentum first) or adding Threat (:threat), ledgered
+   :resist-defeat, and suffers a Complication."
   [state {:keys [target-id payment-type]
           :or {payment-type :momentum}}]
   (let [conflict (:conflict state)
@@ -1425,7 +1466,7 @@
         (v/result-bind
          (v/require-pred
           (fn [_] (or (= payment-type :threat)
-                      (>= (get-in state [:pools :momentum] 0)
+                      (>= (character/available-for-spend state :momentum :pc)
                           cost)))
           {:code :momentum/insufficient
            :msg "Not enough Momentum to Resist Defeat."}))
@@ -1456,14 +1497,16 @@
                      s1)])))))))))
 
 (defn inflict-lasting-defeat
-  "Section 3.3 Lasting Defeat: victor spends 2 Momentum
-   (ledgered :lasting-defeat); the defeated combatant gains a
-   lasting Trait (injury, disgrace, capture).
+  "Section 3.3 Lasting Defeat: victor spends 2 Momentum (PC) or
+   2 Threat (enemy), drawing matching-side :fresh-momentum first;
+   the defeated combatant gains a lasting Trait (injury, disgrace, capture).
    spec {:victor-id :target-id :trait}."
   [state {:keys [victor-id target-id trait]
           :or {trait "Lasting defeat"}}]
   (let [conflict (:conflict state)
-        target (get (:combatants conflict) target-id)]
+        target (get (:combatants conflict) target-id)
+        victor-side (or (get-in conflict [:combatants victor-id :side]) :pc)
+        spend-pool (if (= :enemy victor-side) :threat :momentum)]
     (-> [:valid state]
         (v/result-bind
          (v/require-pred (fn [_] (some? conflict))
@@ -1479,18 +1522,21 @@
                           :msg "Lasting Defeat needs a defeated target."}))
         (v/result-bind
          (v/require-pred
-          (fn [_] (>= (get-in state [:pools :momentum] 0) 2))
-          {:code :momentum/insufficient
-           :msg "Need 2 Momentum for Lasting Defeat."}))
+          (fn [_] (>= (character/available-for-spend state spend-pool victor-side) 2))
+          {:code (if (= :momentum spend-pool)
+                   :momentum/insufficient
+                   :pool/insufficient)
+           :msg (str "Need 2 " (if (= :enemy victor-side) "Threat" "Momentum")
+                     " for Lasting Defeat.")}))
         (v/result-bind
          (fn [s]
            (v/result-bind
-            (character/ledger-apply
-             s {:pool :momentum :delta -2
+            (character/spend-with-fresh
+             s {:pool spend-pool :amount 2 :side victor-side
                 :reason :lasting-defeat
                 :label (str "Lasting defeat: " trait)
                 :source {:kind :conflict :target-id target-id
-                         :victor-id victor-id}
+                         :victor-id victor-id :side victor-side}
                 :actor-id victor-id})
             (fn [paid]
               (let [s1 (update-in paid [:conflict :combatants
@@ -1651,11 +1697,14 @@
   [party side expected-total prices]
   (let [valid-entry? (fn [p]
                        (and (descriptors/valid-price? p)
-                            (contains? #{:momentum :fresh-momentum :threat} (:pool p))
                             (pos? (:amount p))
-                            ;; Enforce side ownership of pools: enemy cannot spend PC Momentum
-                            (not (and (= :enemy side) (= :momentum (:pool p))))
-                            (not (and (= :pc side) (= :threat (:pool p)) (= :spend (:direction p))))))]
+                            (if (= :pc side)
+                              (or (and (= :spend (:direction p))
+                                       (contains? #{:momentum :fresh-momentum} (:pool p)))
+                                  (and (= :gain (:direction p))
+                                       (= :threat (:pool p))))
+                              (and (= :spend (:direction p))
+                                   (contains? #{:threat :fresh-momentum} (:pool p))))))]
     (cond
       (not (and (sequential? prices) (seq prices) (every? valid-entry? prices)))
       {:code :conflict/invalid-mixed-payment

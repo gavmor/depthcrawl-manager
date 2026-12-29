@@ -786,9 +786,7 @@
                   " -> " (get-in pt [:result :successes]) " successes vs Difficulty "
                   (get-in pt [:result :difficulty])
                   (if (get-in pt [:result :passed?]) " [PASS]" " [fail]"))]
-      (view-descriptor-rows (:rolled-menu pt) :char)
-      (act :test-cancel-rolled "Cancel test (refund prices)"
-           (char-cmd {:type :test/cancel}))])
+      (view-descriptor-rows (:rolled-menu pt) :char)])
 
    :resolved
    (fn [pt _ctx]
@@ -809,10 +807,11 @@
       (keep (fn [spend]
               (when (and (= :obtain-information (:on spend))
                          (not (:refunded? spend)))
-                (act (kw-id "refund-obtain-info-" (:seq spend))
+                (act (kw-id "refund-obtain-info-" (or (:spend-id spend) (:seq spend)))
                      "Refund obtain information (GM cannot answer)"
-                     (char-cmd {:type :test/refund-obtain-info
-                                :ledger-seq (:seq spend)}))))
+                     (char-cmd (cond-> {:type :test/refund-obtain-info}
+                                 (:spend-id spend) (assoc :spend-id (:spend-id spend))
+                                 (:seq spend) (assoc :ledger-seq (:seq spend)))))))
             (:surplus-spends pt))
       (act :test-clear "Clear resolved test" (char-cmd {:type :test/clear}))])})
 

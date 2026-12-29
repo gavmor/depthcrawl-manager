@@ -741,10 +741,11 @@
                :next-trait-id (or (:next-trait-id party) 1)
                :pending-test (let [pt (:pending-test party)]
                                (if (and (vector? pt) (= 2 (count pt))
-                                        (contains? #{:declared :contradicted :resolved} (first pt))
+                                        (contains? #{:declared :contradicted :rolled :resolved} (first pt))
                                         (map? (second pt))
                                         (contains? (:characters party) (:actor-id (second pt)))
-                                        (= (= :resolved (first pt)) (contains? (second pt) :result)))
+                                        (= (contains? #{:rolled :resolved} (first pt))
+                                           (contains? (second pt) :result)))
                                  pt nil))
                :pool-ledger (vec (:pool-ledger party))
                :next-ledger-seq (or (:next-ledger-seq party) 1)

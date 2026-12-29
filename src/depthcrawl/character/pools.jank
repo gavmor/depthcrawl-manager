@@ -165,6 +165,11 @@
       fresh
       (+ fresh (pool-value party pool nil)))))
 
+(defn fresh-window-open?
+  "True when the pending outcome window for `test-id` has not yet closed."
+  [party test-id]
+  (and (some? test-id) (= test-id (:fresh-window-test-id party))))
+
 (defn record-test-surplus
   "Record freshly generated Momentum from a committed test for `side`.
    - For :pc: banks up to the 6-Momentum pool cap immediately (keeping
@@ -174,12 +179,15 @@
      `:fresh-momentum` for immediate enemy spends, banking any
      remainder into Threat when the window closes."
   [party surplus side source actor-id label]
-  (let [party (ensure-ledger party)]
+  (let [party (ensure-ledger party)
+        test-id (:test-id source)]
     (cond
       (or (nil? surplus) (not (pos? surplus)))
-      [:valid (dissoc party :fresh-momentum)]
+      [:valid (dissoc party :fresh-momentum :fresh-window-test-id)]
       (= :enemy side)
-      [:valid (assoc party :fresh-momentum
+      [:valid (assoc party
+                     :fresh-window-test-id test-id
+                     :fresh-momentum
                      {:amount surplus :side :enemy
                       :source (or source {:kind :skill-test})
                       :actor-id actor-id
@@ -198,12 +206,16 @@
            [:valid party])
          (fn [p]
            [:valid (if (pos? overflow)
-                     (assoc p :fresh-momentum
+                     (assoc p
+                            :fresh-window-test-id test-id
+                            :fresh-momentum
                             {:amount overflow :side :pc
                              :source (or source {:kind :skill-test})
                              :actor-id actor-id
                              :label (or label "Fresh Momentum overflow")})
-                     (dissoc p :fresh-momentum))]))))))
+                     (-> p
+                         (dissoc :fresh-momentum)
+                         (assoc :fresh-window-test-id test-id)))]))))))
 
 (defn spend-with-fresh
   "Spend `amount` for `side` on `pool`, drawing matching-side
@@ -247,21 +259,21 @@
    - :enemy remainder banks into Threat via `ledger-apply`.
    - :pc unspent overflow logs `:surplus-overflow` (applied 0) and expires."
   [party]
-  (let [fm (:fresh-momentum party)]
+  (let [fm (:fresh-momentum party)
+        p0 (dissoc party :fresh-momentum :fresh-window-test-id)]
     (if (or (nil? fm) (not (pos? (or (:amount fm) 0))))
-      [:valid (dissoc party :fresh-momentum)]
-      (let [p0 (dissoc party :fresh-momentum)]
-        (if (= :enemy (:side fm))
-          (ledger-apply p0 {:pool :threat :delta (:amount fm)
-                            :reason :surplus-banked
-                            :label "Enemy surplus banked to Threat"
-                            :source (or (:source fm) {:kind :skill-test})
-                            :actor-id (:actor-id fm)})
-          (ledger-apply p0 {:pool :momentum :delta (:amount fm)
-                            :reason :surplus-overflow
-                            :label "Surplus overflowed Momentum cap"
-                            :source (or (:source fm) {:kind :skill-test})
-                            :actor-id (:actor-id fm)}))))))
+      [:valid p0]
+      (if (= :enemy (:side fm))
+        (ledger-apply p0 {:pool :threat :delta (:amount fm)
+                          :reason :surplus-banked
+                          :label "Enemy surplus banked to Threat"
+                          :source (or (:source fm) {:kind :skill-test})
+                          :actor-id (:actor-id fm)})
+        (ledger-apply p0 {:pool :momentum :delta (:amount fm)
+                          :reason :surplus-overflow
+                          :label "Surplus overflowed Momentum cap"
+                          :source (or (:source fm) {:kind :skill-test})
+                          :actor-id (:actor-id fm)})))))
 
 (defn ledger-invariants-hold? [party]
   (let [party (ensure-ledger party)

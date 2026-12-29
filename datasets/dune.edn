@@ -1423,11 +1423,11 @@
                   :skill-substitution :param
                   :price {:pool :momentum :direction :spend :amount 2}}]}
       {:id :pranabindu :label "Prana-Bindu" :param-type nil
-       :summary "Body control: free enabler for physical discipline feats, or reroll Discipline/Move for 1 Momentum."
+       :summary "Body control: free enabler for physical discipline feats, or free reroll of a single d20 on Discipline/Move."
        :effects [{:kind :enabler :phase :declared}
-                 {:kind :reroll :phase :resolved
-                  :skills [:discipline :move]
-                  :price {:pool :momentum :direction :spend :amount 1}}]}
+                 {:kind :reroll :phase :rolled
+                  :single-die? true
+                  :skills [:discipline :move]}]}
       {:id :other-memory :label "Other Memory" :param-type nil
        :requirement "undergo agony"
        :summary "Ancestral memory answers past-knowledge questions with automatic successes."
