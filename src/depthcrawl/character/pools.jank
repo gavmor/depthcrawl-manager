@@ -8,8 +8,9 @@
 (def ledger-reasons
   #{:opening-balance :bonus-die :difficulty-raise :automatic-successes
     :surplus-banked :surplus-overflow :obtain-information :create-asset
-    :create-trait :narrative-purchase :award :complication-buyoff
-    :complication-manifest
+    :create-trait :remove-trait :narrative-purchase :award :complication-buyoff
+    :complication-manifest :env-effect :extended-task-progress
+    :distributed-successes
     :keep-initiative :seize-initiative :resist-defeat :lasting-defeat
     :extra-zone :extra-move :attack-bonus :talent-effect
     :determination-spend :determination-gain

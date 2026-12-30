@@ -510,6 +510,12 @@
    {:id :create-trait :phase :resolved :verb "Create a Trait"
     :label "Create a Trait" :amount 2
     :reason :create-trait :teach-copy "2 Momentum. With a zone target in a conflict, the trait lands on that zone."}
+   {:id :remove-trait :phase :resolved :verb "Remove a Trait"
+    :label "Remove a Trait" :amount 2
+    :reason :remove-trait :teach-copy "2 Momentum to remove an active trait (Core 161; distinct from complication buy-off)."}
+   {:id :extended-task-progress :phase :resolved :verb "Advance Extended Task"
+    :label "Advance Extended Task" :amount 1
+    :reason :extended-task-progress :teach-copy "1 Momentum per +1 point toward an active extended task (Core 168)."}
    {:id :create-asset :phase :resolved :verb "Create an Asset"
     :label "Create an Asset" :amount 2
     :reason :create-asset :teach-copy "2 Momentum, +2 more to make permanent (captives carried by a character: 2+2)."}
@@ -529,9 +535,10 @@
     ;; gap 72 catalog rows: Mind Palace recall, Hidden
     ;; Motives opponent-failure trait, Face Dance form state
     :recall-enabler :opponent-failure-trait :form
-    ;; Batch C (gap 83) closed effect kinds
+    ;; Batch C (gap 83 / #16) closed effect kinds
     :momentum-on-success :free-question :scene-free-question
-    :determination-regain :free-bonus-die :ignore-enemy-asset})
+    :determination-regain :free-bonus-die :ignore-enemy-asset
+    :complication-buyoff-price :trait-removal-price})
 
 (defn talent-effects
   "Valid (closed-vocabulary) effect entries for a talent.
@@ -1381,7 +1388,14 @@
   (let [actor-id (or (:actor-id cmd) (:active-id party))
         ch (get (:characters party) actor-id)
         skill (or (:skill cmd) :communicate)
-        drive (or (:drive cmd) :duty)]
+        drive (or (:drive cmd) :duty)
+        intent (or (:intent cmd) {:label "Skill test" :kind :skill-test})
+        remove-trait-id (when (= :remove-trait (:kind intent)) (:trait-id intent))
+        remove-trait-rec (when remove-trait-id (traits/find-trait party remove-trait-id))
+        ext-id (:extended-task-id cmd)
+        ext-task (when ext-id (get-in party [:extended-tests ext-id]))
+        asset-quality (:asset-quality cmd)
+        default-diff (if (= :remove-trait (:kind intent)) 2 1)]
     (cond
       (contains? cmd :auto-ones)
       (invalid :test/unpaid-auto-ones
@@ -1390,38 +1404,53 @@
       (not (and (integer? (get (:skills ch) skill))
                 (integer? (get-in ch [:drives drive :rating]))))
       (invalid :skill-test-invalid "Need rated skill and drive.")
+      (and (= :remove-trait (:kind intent))
+           (or (nil? remove-trait-rec)
+               (not= :active (:status remove-trait-rec))))
+      (invalid :trait/no-trait "Trait removal test requires an active :trait-id.")
+      (and (some? ext-id) (nil? ext-task))
+      (invalid :extended/not-found "Extended task not found.")
+      (and (some? ext-id) (not= :active (:status ext-task)))
+      (invalid :extended/already-complete "Extended task is already complete.")
+      (and (some? asset-quality)
+           (or (not (integer? asset-quality)) (neg? asset-quality)))
+      (invalid :extended/bad-quality "Extended task asset quality must be a non-negative integer.")
       :else
       (v/result-bind
        (pools/close-fresh-momentum party)
        (fn [p0]
          (let [id (keyword (str "test-" (or (:next-test-id p0) 1)))
-               t {:id id :actor-id actor-id :skill skill :drive drive
-                  :statement (statement-snapshot p0 actor-id drive)
-                  :focus? (boolean (:focus? cmd)) :focus-label (:focus-label cmd)
-                  :comp-level (or (:comp-level cmd) 1)
-                  :difficulty {:base (max 0 (or (:base-difficulty cmd)
-                                                (:difficulty cmd) 1))
-                               :contributions (vec (:contributions cmd))
-                               :feasibility {:impossible? (boolean (:impossible? cmd))
-                                             :enablers (vec (:enablers cmd))}}
-                  :dice {:bonus-bought 0 :free-bonus-dice 0 :momentum-dice-bought 0
-                         :bonus-ledger-seqs []
-                         :auto-ones 0
-                         :auto-one-credit-ids []
-                         :bonus-sources (vec (:bonus-sources cmd))
-                         :allies []}
-                  :automatic-successes []
-                  :pending-conversion nil
-                  :conversion nil
-                  :conversions []
-                  :determination-rerolls []
-                  :driven-regains []
-                  :debits []
-                  :participants (vec (keep #(participant-entry p0 %)
-                                           (:participants cmd)))
-                  :quality-raises []
-                  :intent (or (:intent cmd) {:label "Skill test" :kind :skill-test})
-                  :declared-at {:scene (:scene p0) :session (:session p0)}}]
+               t (cond-> {:id id :actor-id actor-id :skill skill :drive drive
+                          :statement (statement-snapshot p0 actor-id drive)
+                          :focus? (boolean (:focus? cmd)) :focus-label (:focus-label cmd)
+                          :comp-level (or (:comp-level cmd) 1)
+                          :difficulty {:base (max 0 (or (:base-difficulty cmd)
+                                                        (:difficulty cmd)
+                                                        default-diff))
+                                       :contributions (vec (:contributions cmd))
+                                       :feasibility {:impossible? (boolean (:impossible? cmd))
+                                                     :enablers (vec (:enablers cmd))}}
+                          :dice {:bonus-bought 0 :free-bonus-dice 0 :momentum-dice-bought 0
+                                 :bonus-ledger-seqs []
+                                 :auto-ones 0
+                                 :auto-one-credit-ids []
+                                 :bonus-sources (vec (:bonus-sources cmd))
+                                 :allies []}
+                          :automatic-successes []
+                          :pending-conversion nil
+                          :conversion nil
+                          :conversions []
+                          :determination-rerolls []
+                          :driven-regains []
+                          :debits []
+                          :participants (vec (keep #(participant-entry p0 %)
+                                                   (:participants cmd)))
+                          :quality-raises []
+                          :intent intent
+                          :declared-at {:scene (:scene p0) :session (:session p0)}}
+                   (some? ext-id)
+                   (assoc :extended-task-id ext-id
+                          :asset-quality (or asset-quality 0)))]
            [:valid (-> p0 (pools/ensure-ledger) (put :declared t)
                        (update :next-test-id (fn [n] (inc (or n 1)))))]))))))
 
@@ -2194,7 +2223,21 @@
                             (assoc (:compelled-action t) :item-id (:id item))))
                    p)
                p (pools/consume-auto-one-credits p (get-in t [:dice :auto-one-credit-ids]))
-               resolved-t (assoc t :surplus-spends [])
+               ext-id (:extended-task-id t)
+               ext-task (when ext-id (get-in p [:extended-tests ext-id]))
+               ext-pts (when (and ext-task (= :active (:status ext-task)) passed?)
+                         (max 0 (- (+ 2 (or (:asset-quality t) 0))
+                                   (or (:complications result) 0))))
+               ext-res (when (some? ext-pts)
+                         (resolution/advance-extended-test p ext-id ext-pts))
+               p (if (and ext-res (= :valid (first ext-res)))
+                   (second ext-res)
+                   p)
+               result (cond-> result
+                        (some? ext-pts) (assoc :extended-task-id ext-id
+                                               :extended-task-points ext-pts))
+               resolved-t (cond-> (assoc t :surplus-spends [] :result result)
+                            (some? ext-pts) (assoc :extended-task-points ext-pts))
                p2 (assoc (put p :resolved resolved-t)
                          :last-skill-test result)]
            (cont dataset p2 resolved-t)))))))
@@ -2486,9 +2529,20 @@
                           p1)]
                  [:valid (put p2 cur-tag t3)])))))))))
 
+(defn handle-scene-enter
+  "Explicit scene-entry transition (Issue #16): advances :scene-entry-id and
+   resets :scene-talent-uses so scene-entry talents like Passive Scrutiny can
+   trigger once per scene entry without duplicate triggers from ordinary actions."
+  [_dataset party _t cmd]
+  (let [next-entry (inc (or (:scene-entry-id party) 0))]
+    [:valid (cond-> (assoc party
+                           :scene-entry-id next-entry
+                           :scene-talent-uses {})
+              (:scene-label cmd) (assoc :scene-label (:scene-label cmd)))]))
+
 (defn handle-scene-free-question
-  "Scene-entry free question (Passive Scrutiny, RAW): once per scene,
-   no test required, resets on :pool/end-scene."
+  "Scene-entry free question (Passive Scrutiny, RAW): once per scene entry,
+   no test required, resets on :scene/enter or :pool/end-scene."
   [dataset party _t cmd]
   (let [talent-id (or (:talent-id cmd) :passive-scrutiny)
         actor-id (or (:actor-id cmd) (:active-id party))
@@ -2496,7 +2550,8 @@
         effect (first (filter #(= :scene-free-question (:kind %))
                               (talent-effects dataset talent-id)))
         cap (or (:uses-per-scene effect) 1)
-        used (get-in party [:scene-talent-uses talent-id] 0)]
+        used (get-in party [:scene-talent-uses talent-id] 0)
+        entry-id (or (:scene-entry-id party) 1)]
     (cond
       (nil? effect)
       (invalid :talent/unknown-effect
@@ -2505,7 +2560,7 @@
       (invalid :talent/not-held "The actor does not have that talent.")
       (>= used cap)
       (invalid :talent/scene-budget-exhausted
-               (str (:label talent) " is limited to " cap " use(s) per scene."))
+               (str (:label talent) " is limited to " cap " use(s) per scene entry."))
       :else
       (let [q-label (or (:label cmd) (str (:label talent) " scene question"))
             [p1 _] (banked/add-item
@@ -2515,9 +2570,12 @@
                      :actor-id actor-id
                      :source {:kind :talent :talent-id talent-id
                               :effect-kind :scene-free-question
+                              :scene-entry-id entry-id
                               :free? true}})]
-        [:valid (update-in p1 [:scene-talent-uses talent-id]
-                           (fn [n] (inc (or n 0))))]))))
+        [:valid (-> p1
+                    (assoc :scene-entry-id entry-id)
+                    (update-in [:scene-talent-uses talent-id]
+                               (fn [n] (inc (or n 0)))))]))))
 
 (defn handle-apply-trait [_dataset party t cmd]
   (let [trait (traits/find-trait party (:trait-id cmd))]
@@ -2875,23 +2933,40 @@
                         :expiry (or (:expiry cmd) :next-round)
                         :route :person-asset :kind :trait
                         :actor-id (:actor-id t)
-                        :test-id (:id t)})]
+                        :test-id (:id t)})
+        remove-trait-id (when (= :remove-trait (:on cmd)) (:trait-id cmd))
+        remove-trait-rec (when remove-trait-id (traits/find-trait party remove-trait-id))
+        ext-id (when (= :extended-task-progress (:on cmd))
+                 (or (:extended-task-id cmd) (:extended-task-id t)))
+        ext-task (when ext-id (get-in party [:extended-tests ext-id]))]
     (cond
       (nil? item) (invalid :test/unknown-spend "Unknown surplus spend.")
       (not (and (integer? amount) (pos? amount)))
       (invalid :test/bad-amount "Spend amount must be a positive integer.")
+      (and (some? (:rationale cmd)) (not (string? (:rationale cmd))))
+      (invalid :test/bad-rationale "Spend rationale must be a string.")
       (and asset? (not (contains? #{2 4} amount)))
       (invalid :test/bad-amount "Create asset costs 2, or 4 permanent.")
-      (and (not (:dataset? item)) (not= :obtain-information (:on cmd))
+      (and (not (:dataset? item))
+           (not (contains? #{:obtain-information :extended-task-progress} (:on cmd)))
            (not asset?) (not= amount (:amount item)))
       (invalid :test/bad-amount "Spend amount does not match the menu price.")
-      ;; Validate trait/benefit shape before charging: an
-      ;; invalid spend writes zero ledger entries.
+      ;; Validate trait/benefit/removal/extended-task shape before charging:
+      ;; an invalid spend writes zero ledger entries.
       (and trait-spec (traits/validate-spec party trait-spec))
       [:invalid (traits/validate-spec party trait-spec)]
       (and benefit-spec
            (traits/validate-spec party benefit-spec))
       [:invalid (traits/validate-spec party benefit-spec)]
+      (and (= :remove-trait (:on cmd))
+           (or (nil? remove-trait-rec)
+               (not= :active (:status remove-trait-rec))))
+      (invalid :trait/no-trait "Remove a Trait requires an active :trait-id.")
+      (and (= :extended-task-progress (:on cmd)) (nil? ext-task))
+      (invalid :extended/not-found "Extended task not found.")
+      (and (= :extended-task-progress (:on cmd))
+           (not= :active (:status ext-task)))
+      (invalid :extended/already-complete "Extended task is already complete.")
       (and asset? (:carrier-id cmd) (nil? (:conflict party)))
       (invalid :conflict/none
                "Carrier placement needs an active conflict.")
@@ -2907,11 +2982,12 @@
                          raw-pool)
             spend-label (or (:label cmd) (:label item) (:verb item))
             spend-id (keyword (str "sp-" (or (:id t) 0) "-" (count (:surplus-spends t))))
-            spend-src {:kind :pending-test
-                       :test-id (:id t)
-                       :spend-id spend-id
-                       :menu-id (:id item)
-                       :talent-id (:talent-id item)}]
+            spend-src (cond-> {:kind :pending-test
+                               :test-id (:id t)
+                               :spend-id spend-id
+                               :menu-id (:id item)
+                               :talent-id (:talent-id item)}
+                        (:rationale cmd) (assoc :rationale (:rationale cmd)))]
         (if (pools/pool-access-none? payer)
           (invalid :pool/no-pool-access
                    "Allied NPC has no pool access without player agreement.")
@@ -2940,7 +3016,10 @@
                      spend (cond-> {:spend-id spend-id
                                     :on (:on cmd) :amount amount :label (:label cmd)
                                     :seq seq-n}
-                             (pos? fresh-used) (assoc :fresh-used fresh-used))
+                             (pos? fresh-used) (assoc :fresh-used fresh-used)
+                             (:rationale cmd) (assoc :rationale (:rationale cmd))
+                             ext-id (assoc :extended-task-id ext-id)
+                             remove-trait-id (assoc :trait-id remove-trait-id))
                      asset-id (or (:conflict-asset-id cmd)
                                   (:asset-id cmd)
                                   (keyword (str "asset-"
@@ -3001,6 +3080,19 @@
                                    p (assoc trait-spec
                                             :price-override? true
                                             :ledger-seq seq-n)))
+                          ;; RAW 2-Momentum trait removal (Core 161),
+                          ;; distinct from rolled complication buy-off.
+                          (= :remove-trait (:on cmd))
+                          (second (traits/remove-trait
+                                   p {:trait-id remove-trait-id
+                                      :route :momentum-spend
+                                      :actor-id (:actor-id t)
+                                      :test-id (:id t)
+                                      :price-override? true
+                                      :ledger-seq seq-n}))
+                          ;; RAW Momentum spend to advance an extended task (Core 168).
+                          (= :extended-task-progress (:on cmd))
+                          (second (resolution/advance-extended-test p ext-id amount))
                           ;; Captives becoming assets for 2+2 Momentum:
                           ;; create-asset with a carrier placement.
                           (and asset? (:carrier-id cmd))
@@ -3347,6 +3439,215 @@
            (fn [p1] [:valid (put p1 :resolved t2)]))
           [:valid (put p0 :resolved t2)])))))
 
+(defn handle-buy-postroll-die
+  "Opt-in table variant (Issue #20 / Gap 86): buy an extra d20 after rolling.
+   Requires :pool-policy {:allow-postroll-die? true}; never presented as RAW.
+   Uses the standard [1 2 3] extra-die ladder and enforces the 3-extra-die cap
+   across all prior bought/free dice.
+   Critically, re-evaluates via pure `evaluate-test` so focus/criticals, newly
+   rolled complications, and any new surplus Momentum are ALL properly scored
+   and banked (existing banked complications are preserved AND any new
+   complications from the added die are banked)."
+  [_deps dataset party t cmd]
+  (let [cur-tag (tag party)
+        policy (pool-policy party)
+        payment (or (:payment cmd) :threat)
+        extra-slot (total-extra-dice t)
+        payer (actor-payer party t)
+        pside (pools/pool-side payer)
+        enemy? (= :enemy (:side payer))
+        no-access? (pools/pool-access-none? payer)
+        amount (when (< extra-slot 3) (nth pools/bonus-die-costs extra-slot))
+        explicit-die (:die cmd)
+        old-result (:result t)
+        block (cond
+                (not (true? (:allow-postroll-die? policy)))
+                {:code :test/postroll-die-disabled
+                 :msg "Post-roll die purchase is a table variant (opt in via :pool-policy {:allow-postroll-die? true})."}
+                (and (= :resolved cur-tag) (:passed? old-result))
+                {:code :test/already-passed
+                 :msg "Post-roll die purchase is only offered on failed rolls after commit."}
+                (not (contains? #{:momentum :threat} payment))
+                {:code :bonus-payment :msg "Pay Momentum or add Threat."}
+                (>= extra-slot 3)
+                {:code :bonus-cap :msg "Max 3 extra dice already added."}
+                no-access?
+                {:code :pool/no-pool-access
+                 :msg "Allied NPC has no pool access without player agreement."}
+                (and enemy? (= :momentum payment))
+                {:code :pool/enemy-cannot-spend-momentum
+                 :msg "Opposing NPCs spend Threat instead of party Momentum."}
+                (and enemy? (= :threat payment)
+                     (< (pools/available-for-spend party :threat :enemy) amount))
+                {:code :pool/insufficient :msg (str "Need " amount " Threat.")}
+                (and (not enemy?) (= :momentum payment)
+                     (< (pools/available-for-spend party :momentum :pc) amount))
+                {:code :bonus-momentum :msg "Insufficient Momentum."}
+                (and (some? explicit-die)
+                     (not (and (integer? explicit-die) (<= 1 explicit-die 20))))
+                {:code :test/bad-die :msg "Explicit :die must be an integer 1..20."}
+                :else nil)]
+    (if block
+      [:invalid block]
+      (let [[die rng'] (if (some? explicit-die)
+                         [explicit-die (:rng party)]
+                         (let [[ds s] ((v/draw-n-d20 1) (:rng party))]
+                           [(first ds) s]))
+            src {:kind :pending-test :test-id (:id t)
+                 :provenance :gm-discretion
+                 :table-divergence? true
+                 :postroll-die? true}
+            pay-res (if (or enemy? (= :momentum payment))
+                      (pools/spend-with-fresh
+                       (assoc party :rng rng')
+                       {:pool (if enemy? :threat :momentum)
+                        :amount amount :side pside
+                        :reason :bonus-die
+                        :label "GM Discretion: Post-roll extra die (table variant)"
+                        :source src :actor-id (:actor-id t)})
+                      (pools/ledger-apply
+                       (assoc party :rng rng')
+                       {:pool :threat :delta amount
+                        :reason :bonus-die
+                        :label "GM Discretion: Post-roll extra die (table variant)"
+                        :source src :actor-id (:actor-id t)}))]
+        (v/result-bind
+         pay-res
+         (fn [p1]
+           (let [ledger-added? (> (count (:pool-ledger p1))
+                                  (count (:pool-ledger party)))
+                 seq-n (when ledger-added? (:seq (peek (:pool-ledger p1))))
+                 old-drawn (vec (or (get-in t [:rolled-input :drawn])
+                                    (vec (drop (get-in t [:dice :auto-ones] 0)
+                                               (get-in t [:result :dice])))))
+                 new-drawn (conj old-drawn die)
+                 rolled-in (assoc (or (:rolled-input t)
+                                      {:ally-dice [] :participant-dice []})
+                                  :drawn new-drawn)
+                 t1 (-> t
+                        (update-in [:dice :bonus-bought] inc)
+                        (assoc :rolled-input rolled-in)
+                        (update :postroll-dice
+                                (fn [xs]
+                                  (conj (vec xs)
+                                        (cond-> {:die die :payment payment
+                                                 :amount amount
+                                                 :provenance :gm-discretion
+                                                 :table-divergence? true}
+                                          seq-n (assoc :ledger-seq seq-n))))))]
+             (v/result-bind
+              (evaluate-test dataset p1 t1 rolled-in)
+              (fn [{:keys [result participants]}]
+                (let [t2 (assoc t1 :result result :participants participants)]
+                  (if (= :rolled cur-tag)
+                    [:valid (put p1 :rolled t2)]
+                    (let [old-comps (or (:complications old-result) 0)
+                          new-comps (or (:complications result) 0)
+                          delta-comps (max 0 (- new-comps old-comps))
+                          old-surplus (or (:surplus old-result) 0)
+                          new-surplus (or (:surplus result) 0)
+                          delta-surplus (max 0 (- new-surplus old-surplus))
+                          p2 (if (pos? delta-comps)
+                               (banked/create-complications
+                                p1 delta-comps (:actor-id t)
+                                {:kind :pending-test :test-id (:id t)
+                                 :postroll-die? true}
+                                (str "Complication (post-roll die, "
+                                     (get-in t [:intent :label] "skill test") ")"))
+                               p1)]
+                      (v/result-bind
+                       (if (pos? delta-surplus)
+                         (pools/record-test-surplus
+                          p2 delta-surplus payer
+                          {:kind :pending-test :test-id (:id t)
+                           :postroll-die? true}
+                          (:actor-id t)
+                          (get-in t [:intent :label]))
+                         [:valid p2])
+                       (fn [p3]
+                         (let [ext-id (:extended-task-id t2)
+                               ext-task (when ext-id (get-in p3 [:extended-tests ext-id]))
+                               newly-passed? (and (:passed? result)
+                                                  (not (:passed? old-result)))
+                               ext-pts (when (and ext-task
+                                                  (= :active (:status ext-task))
+                                                  newly-passed?)
+                                         (max 0 (- (+ 2 (or (:asset-quality t2) 0))
+                                                   new-comps)))
+                               ext-res (when (some? ext-pts)
+                                         (resolution/advance-extended-test p3 ext-id ext-pts))
+                               p4 (if (and ext-res (= :valid (first ext-res)))
+                                    (second ext-res)
+                                    p3)
+                               result2 (cond-> result
+                                         (some? ext-pts) (assoc :extended-task-id ext-id
+                                                                :extended-task-points ext-pts))]
+                           [:valid (assoc (put p4 :resolved (assoc t2 :result result2))
+                                          :last-skill-test result2)])))))))))))))))
+
+(defn handle-allocate-surplus
+  "Opt-in table variant (Issue #21 / Gap 87): allocate surplus Momentum to
+   other actors as a single Momentum spend with recipient lines.
+   Requires :pool-policy {:allow-distributed-successes? true}; never presented
+   as RAW. Consumes the test's surplus Momentum 1-for-1, logs ONE Momentum
+   spend with recipient lines (no per-recipient ledger events), and recipients
+   gain no successes or pool. For extended tasks, use RAW :extended-task-progress."
+  [_dataset party t cmd]
+  (let [policy (pool-policy party)
+        allocs (vec (:allocations cmd))
+        total (reduce + 0 (map #(or (:amount %) 0) allocs))
+        surplus (or (get-in t [:result :surplus]) 0)
+        already (reduce + 0 (map :total (:success-allocations t)))
+        remaining (max 0 (- surplus already))
+        payer (actor-payer party t)
+        pside (pools/pool-side payer)
+        bad-entry (first (filter (fn [a]
+                                   (or (not (map? a))
+                                       (not (contains? (:characters party) (:to a)))
+                                       (not (integer? (:amount a)))
+                                       (not (pos? (:amount a)))))
+                                 allocs))]
+    (cond
+      (not (true? (:allow-distributed-successes? policy)))
+      (invalid :test/distributed-successes-disabled
+               "Distributed successes is a table variant (opt in via :pool-policy {:allow-distributed-successes? true}). Use Momentum spends or :extended-task-progress for RAW.")
+      (empty? allocs)
+      (invalid :test/empty-allocations "Provide at least one recipient allocation.")
+      bad-entry
+      (invalid :test/bad-allocation
+               "Each allocation needs a known roster :to actor and positive integer :amount (for clocks, use RAW :extended-task-progress).")
+      (> total remaining)
+      (invalid :test/exceeds-surplus
+               (str "Allocation total (" total ") exceeds remaining test surplus (" remaining ")."))
+      (pools/pool-access-none? payer)
+      (invalid :pool/no-pool-access
+               "Allied NPC has no pool access without player agreement.")
+      (= :enemy (:side payer))
+      (invalid :pool/enemy-cannot-spend-momentum
+               "Opposing NPCs cannot spend party Momentum.")
+      (< (pools/available-for-spend party :momentum pside) total)
+      (invalid :momentum/insufficient "Insufficient Momentum for allocation.")
+      :else
+      (v/result-bind
+       (pools/spend-with-fresh
+        party {:pool :momentum :amount total :side pside
+               :reason :distributed-successes
+               :label (or (:label cmd) "Distributed successes (table variant)")
+               :source {:kind :pending-test :test-id (:id t)
+                        :table-divergence? true
+                        :allocations allocs}
+               :actor-id (:actor-id t)})
+       (fn [p]
+         (let [ledger-added? (> (count (:pool-ledger p))
+                                (count (:pool-ledger party)))
+               seq-n (when ledger-added? (:seq (peek (:pool-ledger p))))
+               rec (cond-> {:allocations allocs :total total
+                            :table-divergence? true}
+                     seq-n (assoc :ledger-seq seq-n))]
+           [:valid (put p :resolved
+                        (update t :success-allocations
+                                (fn [xs] (conj (vec xs) rec))))]))))))
+
 (defn- wrap [allowed handler]
   (fn [deps dataset party cmd]
     (let [tg (tag party)]
@@ -3366,6 +3667,7 @@
    :test/remove-difficulty (wrap #{:declared} (simple handle-remove-difficulty))
    :test/set-feasibility (wrap #{:declared} (simple handle-set-feasibility))
    :test/buy-die (wrap #{:declared} (simple handle-buy-die))
+   :test/buy-postroll-die (wrap #{:rolled :resolved} handle-buy-postroll-die)
    :test/add-ally (wrap #{:declared} (simple handle-add-ally))
    :test/remove-ally (wrap #{:declared} (simple handle-remove-ally))
    :test/add-participant (wrap #{:declared} (simple handle-add-participant))
@@ -3389,8 +3691,11 @@
    :test/cancel (wrap #{:declared :contradicted} (simple handle-cancel))
    :test/succeed-at-cost (wrap #{:resolved} (simple handle-succeed-at-cost))
    :test/spend-surplus (wrap #{:resolved} (simple handle-spend-surplus))
+   :test/allocate-surplus (wrap #{:resolved} (simple handle-allocate-surplus))
    :test/refund-obtain-info (wrap #{:resolved} (simple handle-refund-obtain-info))
    :test/clear (wrap #{:resolved} (simple handle-clear))
+   :scene/enter (wrap #{nil :declared :contradicted :rolled :resolved}
+                      (simple handle-scene-enter))
    :scene/free-question (wrap #{nil :declared :contradicted :rolled :resolved}
                               (simple handle-scene-free-question))})
 

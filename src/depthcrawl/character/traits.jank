@@ -135,15 +135,18 @@
 
 (defn expire-trait
   "Mark one trait expired (resolution :expired|:replaced|
-   :dropped), clearing a form mirror it owned."
-  [party trait-id resolution]
-  (let [trait (find-trait party trait-id)]
-    (if (and trait (= :active (:status trait)))
-      (-> party
-          (put-trait (assoc trait :status :expired
-                            :resolution resolution))
-          (clear-form-if trait))
-      party)))
+   :dropped|:removed), clearing a form mirror it owned."
+  ([party trait-id resolution]
+   (expire-trait party trait-id resolution nil))
+  ([party trait-id resolution extra]
+   (let [trait (find-trait party trait-id)]
+     (if (and trait (= :active (:status trait)))
+       (-> party
+           (put-trait (merge (assoc trait :status :expired
+                                    :resolution resolution)
+                             extra))
+           (clear-form-if trait))
+       party))))
 
 (defn expire-scene-end
   "End Scene: every active unpinned trait expires, whatever
@@ -242,6 +245,12 @@
       (and (= :form kind) (not= :character scope))
       {:code :trait/bad-scope
        :msg "Form state lives on a character."}
+      (and (some? (:severity spec)) (not (string? (:severity spec))))
+      {:code :trait/bad-severity
+       :msg "Trait severity must be a free-text string (no price ladder)."}
+      (and (some? (:rationale spec)) (not (string? (:rationale spec))))
+      {:code :trait/bad-rationale
+       :msg "Trait rationale must be a string."}
       :else nil)))
 
 (defn add-trait
@@ -280,7 +289,9 @@
                        (when round (+ round 2)))
                 (:asset-id spec) (assoc :asset-id (:asset-id spec))
                 (:form-label spec)
-                (assoc :form-label (:form-label spec)))
+                (assoc :form-label (:form-label spec))
+                (:severity spec) (assoc :severity (:severity spec))
+                (:rationale spec) (assoc :rationale (:rationale spec)))
         party (if (= :form (:kind trait))
                 (let [old-id (get-in party
                                      [:characters
@@ -519,8 +530,195 @@
   (descriptors/rows-for-phase creation-descriptors :banked-item
                               nil party ctx (or seen #{})))
 
-;; Per-trait lifecycle rows: pin/unpin/expire on the strip.
-;; Expire is state-changing, not destructive: the record and
+(def removal-routes #{:momentum-spend :gm-threat-spend :test-removal})
+
+(defn remove-route-price
+  "Price for removing an active trait (RAW: 2 Momentum Core 161,
+   GM 2 Threat Core 165, or free after a passed D2 test Core 179)."
+  [route]
+  (case route
+    :momentum-spend {:pool :momentum :direction :spend :amount 2}
+    :gm-threat-spend {:pool :threat :direction :spend :amount 2}
+    nil))
+
+(defn- resolve-removal-price
+  "Separate trait-removal effect from payment (Issue #16): if `:talent-id` is
+   provided, validate the actor holds the talent and look up its data-directed
+   `:trait-removal-price` effect in `dataset` (e.g. Rapid Recovery) rather than
+   hard-coding 2 Momentum over talent rules. Returns [:valid price-or-nil] or [:invalid err]."
+  [dataset party actor-id route spec]
+  (let [talent-id (:talent-id spec)]
+    (if (nil? talent-id)
+      [:valid (remove-route-price route)]
+      (let [tdef (rules/talent-def dataset talent-id)
+            eff (first (filter #(= :trait-removal-price (:kind %))
+                               (:effects tdef)))]
+        (cond
+          (not (has-talent? party actor-id talent-id))
+          (invalid :talent/not-held "The actor does not have that talent.")
+          (nil? eff)
+          (invalid :talent/unknown-effect
+                   "That talent has no trait-removal pricing effect.")
+          :else
+          [:valid (:price eff)])))))
+
+(defn remove-trait
+  "Remove an active trait via an official RAW route:
+   :momentum-spend (2 Momentum, Core 161), :gm-threat-spend (GM 2 Threat, Core 165),
+   or :test-removal (passed Difficulty 2 test, Core 179), with optional data-directed
+   `:talent-id` pricing exception (e.g. Rapid Recovery).
+   Distinct from complication buy-off (Core 162, 164)."
+  ([party spec] (remove-trait nil party spec))
+  ([dataset party spec]
+   (let [party (ensure-traits party)
+         trait-id (:trait-id spec)
+         trait (find-trait party trait-id)
+         route (or (:route spec) :momentum-spend)
+         actor-id (or (:actor-id spec) (:active-id party))
+         payer (if (= :gm-threat-spend route)
+                 {:side :enemy :pool-access [:pool/party :threat] :pool :threat}
+                 (pools/payer-for party actor-id))
+         pside (pools/pool-side payer)]
+     (cond
+       (or (nil? trait) (not= :active (:status trait)))
+       (invalid :trait/no-trait "No active trait to remove.")
+       (not (contains? removal-routes route))
+       (invalid :trait/bad-removal-route
+                "Trait removal route is :momentum-spend, :gm-threat-spend, or :test-removal.")
+       :else
+       (v/result-bind
+        (resolve-removal-price dataset party actor-id route spec)
+        (fn [base-price]
+          (let [price-pool (:pool base-price)
+                price-dir (or (:direction base-price) :spend)
+                price-amt (:amount base-price)]
+            (cond
+              (and base-price (= :momentum price-pool) (= :spend price-dir)
+                   (not (:price-override? spec))
+                   (= :enemy (:side payer)))
+              (invalid :pool/enemy-cannot-spend-momentum
+                       "Opposing NPCs spend Threat instead of party Momentum.")
+              (and base-price (= :spend price-dir) (not (:price-override? spec))
+                   (pools/pool-access-none? payer))
+              (invalid :pool/no-pool-access
+                       "Allied NPC has no pool access without player agreement.")
+              (and base-price (= :spend price-dir) (not (:price-override? spec))
+                   (< (pools/available-for-spend party price-pool pside)
+                      price-amt))
+              (invalid :pool/insufficient
+                       (str "Need " price-amt " "
+                            (descriptors/pool-label price-pool) "."))
+              :else
+              (let [prov (cond-> {:kind route :actor-id actor-id}
+                           (:talent-id spec) (assoc :talent-id (:talent-id spec))
+                           (:test-id spec) (assoc :test-id (:test-id spec))
+                           (:ledger-seq spec) (assoc :ledger-seq (:ledger-seq spec)))]
+                (if (or (nil? base-price) (:price-override? spec))
+                  [:valid (expire-trait party trait-id :removed
+                                        {:removal-provenance prov})]
+                  (let [pay-res (if (= :gain price-dir)
+                                  (pools/ledger-apply
+                                   party {:pool price-pool :delta price-amt
+                                          :reason :remove-trait
+                                          :label (str "Remove trait: " (:label trait))
+                                          :source (cond-> {:kind :named-trait :route route
+                                                           :trait-id trait-id}
+                                                    (:talent-id spec) (assoc :talent-id (:talent-id spec)))
+                                          :actor-id actor-id})
+                                  (pools/spend-with-fresh
+                                   party {:pool price-pool :amount price-amt
+                                          :side pside :reason :remove-trait
+                                          :label (str "Remove trait: " (:label trait))
+                                          :source (cond-> {:kind :named-trait :route route
+                                                           :trait-id trait-id}
+                                                    (:talent-id spec) (assoc :talent-id (:talent-id spec)))
+                                          :actor-id actor-id}))]
+                    (v/result-bind
+                     pay-res
+                     (fn [p]
+                       (let [ledger-added? (> (count (:pool-ledger p))
+                                              (count (:pool-ledger party)))
+                             seq-n (when ledger-added? (:seq (peek (:pool-ledger p))))
+                             prov2 (cond-> prov seq-n (assoc :ledger-seq seq-n))]
+                         [:valid (expire-trait p trait-id :removed
+                                               {:removal-provenance prov2})]))))))))))))))
+
+(defn change-trait
+  "Atomically change an active trait's label/delta/metadata via GM 2 Threat
+   (Core 165) or PC 2 Momentum (Core 161), or free :declared. Validates all
+   fields and pool affordability before any debit so failed spends leave both
+   pool and trait untouched (Issue #22)."
+  [party spec]
+  (let [party (ensure-traits party)
+        trait-id (:trait-id spec)
+        trait (find-trait party trait-id)
+        route (or (:route spec) :gm-threat-spend)
+        actor-id (or (:actor-id spec) (:active-id party))
+        new-label (if (contains? spec :label) (:label spec) (:label trait))
+        new-delta (if (contains? spec :delta) (:delta spec) (:delta trait))
+        base-price (case route
+                     :gm-threat-spend {:pool :threat :direction :spend :amount 2}
+                     :momentum-spend {:pool :momentum :direction :spend :amount 2}
+                     :declared nil
+                     :bad-route)
+        payer (if (= :gm-threat-spend route)
+                {:side :enemy :pool-access [:pool/party :threat] :pool :threat}
+                (pools/payer-for party actor-id))
+        pside (pools/pool-side payer)]
+    (cond
+      (or (nil? trait) (not= :active (:status trait)))
+      (invalid :trait/no-trait "No active trait to change.")
+      (= :bad-route base-price)
+      (invalid :trait/bad-route "Trait change route is :gm-threat-spend, :momentum-spend, or :declared.")
+      (rules/blank? new-label)
+      (invalid :trait/no-label "A trait needs a label.")
+      (not (integer? new-delta))
+      (invalid :trait/bad-delta "Trait Difficulty contribution must be an integer.")
+      (and (some? (:severity spec)) (not (string? (:severity spec))))
+      (invalid :trait/bad-severity "Trait severity must be a free-text string.")
+      (and (some? (:rationale spec)) (not (string? (:rationale spec))))
+      (invalid :trait/bad-rationale "Trait rationale must be a string.")
+      (and (= :momentum-spend route) (= :enemy (:side payer)))
+      (invalid :pool/enemy-cannot-spend-momentum "Opposing NPCs spend Threat instead of party Momentum.")
+      (and base-price (pools/pool-access-none? payer))
+      (invalid :pool/no-pool-access "Allied NPC has no pool access without player agreement.")
+      (and base-price (< (pools/available-for-spend party (:pool base-price) pside)
+                         (:amount base-price)))
+      (invalid :pool/insufficient
+               (str "Need " (:amount base-price) " "
+                    (descriptors/pool-label (:pool base-price)) "."))
+      :else
+      (let [apply-change
+            (fn [p seq-n]
+              (let [updated (cond-> (assoc trait :label new-label :delta new-delta)
+                              (some? (:severity spec)) (assoc :severity (:severity spec))
+                              (some? (:rationale spec)) (assoc :rationale (:rationale spec))
+                              true (assoc :last-change
+                                          (cond-> {:route route :actor-id actor-id
+                                                   :from-label (:label trait)
+                                                   :to-label new-label}
+                                            seq-n (assoc :ledger-seq seq-n)
+                                            (:rationale spec) (assoc :rationale (:rationale spec)))))]
+                [:valid (assoc (put-trait p updated) :last-trait updated)]))]
+        (if (nil? base-price)
+          (apply-change party nil)
+          (v/result-bind
+           (pools/spend-with-fresh
+            party {:pool (:pool base-price) :amount (:amount base-price)
+                   :side pside :reason :create-trait
+                   :label (str "Change trait: " (:label trait) " -> " new-label)
+                   :source (cond-> {:kind :named-trait :route route
+                                    :trait-id trait-id :action :change}
+                             (:rationale spec) (assoc :rationale (:rationale spec)))
+                   :actor-id actor-id})
+           (fn [p]
+             (let [ledger-added? (> (count (:pool-ledger p))
+                                    (count (:pool-ledger party)))
+                   seq-n (when ledger-added? (:seq (peek (:pool-ledger p))))]
+               (apply-change p seq-n)))))))))
+
+;; Per-trait lifecycle rows: pin/unpin/remove/expire on the strip.
+;; Expire/remove is state-changing, not destructive: the record and
 ;; its provenance stay visible as :expired.
 (def lifecycle-descriptors
   [{:id :trait-pin :phase :banked-item :label "Pin trait"
@@ -538,6 +736,43 @@
     :guard-fn (fn [_ _ _] nil)
     :to-cmd (fn [_ ctx] {:type :trait/unpin
                          :trait-id (:id (:trait ctx))})}
+   {:id :trait-remove-momentum :phase :banked-item
+    :verb "Remove trait"
+    :teach-key :teach/trait-remove-momentum
+    :teach-copy "Spend 2 Momentum to remove an active trait (Core 161; distinct from complication buy-off)."
+    :relevant? (fn [_ _ ctx]
+                 (= :active (:status (:trait ctx))))
+    :price-fn (fn [_ _] (remove-route-price :momentum-spend))
+    :guard-fn (fn [_ party ctx]
+                (let [payer (pools/payer-for party (or (:actor-id ctx) (:active-id party)))
+                      pside (pools/pool-side payer)]
+                  (cond
+                    (= :enemy (:side payer))
+                    {:code :pool/enemy-cannot-spend-momentum
+                     :msg "Opposing NPCs spend Threat instead of party Momentum."}
+                    (pools/pool-access-none? payer)
+                    {:code :pool/no-pool-access
+                     :msg "Allied NPC has no pool access without player agreement."}
+                    (< (pools/available-for-spend party :momentum pside) 2)
+                    {:code :pool/insufficient :msg "Need 2 Momentum."}
+                    :else nil)))
+    :to-cmd (fn [party ctx] {:type :trait/remove
+                             :trait-id (:id (:trait ctx))
+                             :route :momentum-spend
+                             :actor-id (or (:actor-id ctx) (:active-id party))})}
+   {:id :trait-remove-gm-threat :phase :banked-item
+    :verb "Remove trait (GM)"
+    :teach-key :teach/trait-remove-gm-threat
+    :teach-copy "GM spends 2 Threat to remove an active trait (Core 165)."
+    :relevant? (fn [_ _ ctx]
+                 (= :active (:status (:trait ctx))))
+    :price-fn (fn [_ _] (remove-route-price :gm-threat-spend))
+    :guard-fn (fn [_ party _]
+                (when (< (pools/available-for-spend party :threat :enemy) 2)
+                  {:code :pool/insufficient :msg "Need 2 Threat."}))
+    :to-cmd (fn [_ ctx] {:type :trait/remove
+                         :trait-id (:id (:trait ctx))
+                         :route :gm-threat-spend})}
    {:id :trait-expire :phase :banked-item :label "Expire trait"
     :relevant? (fn [_ _ ctx]
                  (= :active (:status (:trait ctx))))
@@ -600,11 +835,15 @@
 
 ;; ---------- command step ----------
 
-(defn step [_dataset party cmd]
+(defn step [dataset party cmd]
   (let [party (ensure-traits party)]
     (case (:type cmd)
       :trait/create
       (create-trait party (or (:spec cmd) cmd))
+      :trait/change
+      (change-trait party (or (:spec cmd) cmd))
+      :trait/remove
+      (remove-trait dataset party (or (:spec cmd) cmd))
       :trait/pin
       (let [trait (find-trait party (:trait-id cmd))]
         (if (and trait (= :active (:status trait)))
