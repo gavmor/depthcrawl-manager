@@ -1395,7 +1395,9 @@
         ext-id (:extended-task-id cmd)
         ext-task (when ext-id (get-in party [:extended-tests ext-id]))
         asset-quality (:asset-quality cmd)
-        default-diff (if (= :remove-trait (:kind intent)) 2 1)]
+        default-diff (if (= :remove-trait (:kind intent)) 2 1)
+        req-base (or (:base-difficulty cmd) (:difficulty cmd))
+        gm-override? (boolean (:gm-override? cmd))]
     (cond
       (contains? cmd :auto-ones)
       (invalid :test/unpaid-auto-ones
@@ -1408,6 +1410,17 @@
            (or (nil? remove-trait-rec)
                (not= :active (:status remove-trait-rec))))
       (invalid :trait/no-trait "Trait removal test requires an active :trait-id.")
+      (and (= :remove-trait (:kind intent))
+           (:permanent? remove-trait-rec)
+           (not gm-override?))
+      (invalid :trait/permanent-not-d2-curable
+               "Permanent lasting consequences cannot be automatically removed by an ordinary D2 test (requires explicit :gm-override? true).")
+      (and (= :remove-trait (:kind intent))
+           (some? req-base)
+           (< req-base 2)
+           (not gm-override?))
+      (invalid :trait/removal-base-difficulty
+               "Trait removal has prescribed base Difficulty 2 (Core 179); apply legitimate modifiers separately or record :gm-override? true.")
       (and (some? ext-id) (nil? ext-task))
       (invalid :extended/not-found "Extended task not found.")
       (and (some? ext-id) (not= :active (:status ext-task)))
@@ -1424,12 +1437,11 @@
                           :statement (statement-snapshot p0 actor-id drive)
                           :focus? (boolean (:focus? cmd)) :focus-label (:focus-label cmd)
                           :comp-level (or (:comp-level cmd) 1)
-                          :difficulty {:base (max 0 (or (:base-difficulty cmd)
-                                                        (:difficulty cmd)
-                                                        default-diff))
-                                       :contributions (vec (:contributions cmd))
-                                       :feasibility {:impossible? (boolean (:impossible? cmd))
-                                                     :enablers (vec (:enablers cmd))}}
+                          :difficulty (cond-> {:base (max 0 (or req-base default-diff))
+                                               :contributions (vec (:contributions cmd))
+                                               :feasibility {:impossible? (boolean (:impossible? cmd))
+                                                             :enablers (vec (:enablers cmd))}}
+                                        gm-override? (assoc :gm-override? true))
                           :dice {:bonus-bought 0 :free-bonus-dice 0 :momentum-dice-bought 0
                                  :bonus-ledger-seqs []
                                  :auto-ones 0
@@ -2172,9 +2184,12 @@
 (defn handle-commit
   "Apply the final :rolled evaluation once: record access-scoped surplus
    (:fresh-momentum + PC banking up to 6; unagreed allied NPC surplus is lost),
-   bank complications, record compelled action if failed, remove ONLY the
-   consumed paid automatic-1 credits, and invoke the intent continuation."
-  [deps dataset party t _cmd]
+   bank complications (tagged with :skill for talent condition guards), record
+   compelled action if failed, remove ONLY the consumed paid automatic-1
+   credits, advance any linked extended task (2 + asset quality, with optional
+   GM-decided :extended-complication-penalty, never an invented fixed penalty),
+   and invoke the intent continuation."
+  [deps dataset party t cmd]
   (let [intent-kind (get-in t [:intent :kind] :skill-test)
         cont (get (:continuations deps) intent-kind)
         result (:result t)
@@ -2182,10 +2197,17 @@
         participant-results (vec (:participants result))
         surplus (or (:surplus result) 0)
         passed? (boolean (:passed? result))
-        payer (actor-payer party t)]
-    (if (nil? cont)
+        payer (actor-payer party t)
+        ext-penalty (:extended-complication-penalty cmd)]
+    (cond
+      (nil? cont)
       (invalid :test/unknown-intent
                (str "No continuation for intent " intent-kind))
+      (and (some? ext-penalty)
+           (or (not (integer? ext-penalty)) (neg? ext-penalty)))
+      (invalid :extended/bad-penalty
+               "GM :extended-complication-penalty must be a non-negative integer.")
+      :else
       (v/result-bind
        (pools/record-test-surplus party surplus payer
                                   {:kind :pending-test :test-id (:id t)}
@@ -2194,7 +2216,7 @@
        (fn [p]
          (let [p (banked/create-complications
                   p (:complications result) (:actor-id t)
-                  {:kind :pending-test :test-id (:id t)}
+                  {:kind :pending-test :test-id (:id t) :skill (:skill t)}
                   (str "Complication ("
                        (get-in t [:intent :label] "skill test") ")"))
                p (reduce (fn [acc pres]
@@ -2203,6 +2225,7 @@
                             (:actor-id pres)
                             {:kind :pending-test
                              :test-id (:id t)
+                             :skill (:skill pres)
                              :participant (:actor-id pres)}
                             "Complication (participant)"))
                          p participant-results)
@@ -2227,7 +2250,7 @@
                ext-task (when ext-id (get-in p [:extended-tests ext-id]))
                ext-pts (when (and ext-task (= :active (:status ext-task)) passed?)
                          (max 0 (- (+ 2 (or (:asset-quality t) 0))
-                                   (or (:complications result) 0))))
+                                   (or ext-penalty 0))))
                ext-res (when (some? ext-pts)
                          (resolution/advance-extended-test p ext-id ext-pts))
                p (if (and ext-res (= :valid (first ext-res)))
@@ -2235,8 +2258,12 @@
                    p)
                result (cond-> result
                         (some? ext-pts) (assoc :extended-task-id ext-id
-                                               :extended-task-points ext-pts))
-               resolved-t (cond-> (assoc t :surplus-spends [] :result result)
+                                               :extended-task-points ext-pts)
+                        (some? ext-penalty) (assoc :extended-complication-penalty ext-penalty))
+               resolved-t (cond-> (assoc t
+                                         :surplus-spends []
+                                         :result result
+                                         :intent-applied? passed?)
                             (some? ext-pts) (assoc :extended-task-points ext-pts))
                p2 (assoc (put p :resolved resolved-t)
                          :last-skill-test result)]
@@ -3083,13 +3110,14 @@
                           ;; RAW 2-Momentum trait removal (Core 161),
                           ;; distinct from rolled complication buy-off.
                           (= :remove-trait (:on cmd))
-                          (second (traits/remove-trait
-                                   p {:trait-id remove-trait-id
-                                      :route :momentum-spend
-                                      :actor-id (:actor-id t)
-                                      :test-id (:id t)
-                                      :price-override? true
-                                      :ledger-seq seq-n}))
+                          (second (traits/remove-trait-internal
+                                   dataset p
+                                   {:trait-id remove-trait-id
+                                    :route :momentum-spend
+                                    :actor-id (:actor-id t)
+                                    :test-id (:id t)
+                                    :price-override? true
+                                    :ledger-seq seq-n}))
                           ;; RAW Momentum spend to advance an extended task (Core 168).
                           (= :extended-task-progress (:on cmd))
                           (second (resolution/advance-extended-test p ext-id amount))
@@ -3442,13 +3470,16 @@
 (defn handle-buy-postroll-die
   "Opt-in table variant (Issue #20 / Gap 86): buy an extra d20 after rolling.
    Requires :pool-policy {:allow-postroll-die? true}; never presented as RAW.
-   Uses the standard [1 2 3] extra-die ladder and enforces the 3-extra-die cap
-   across all prior bought/free dice.
-   Critically, re-evaluates via pure `evaluate-test` so focus/criticals, newly
-   rolled complications, and any new surplus Momentum are ALL properly scored
-   and banked (existing banked complications are preserved AND any new
-   complications from the added die are banked)."
-  [_deps dataset party t cmd]
+   Table-variant pricing currently defaults to the [1 2 3] ladder + 3-extra-die
+   cap pending the open pricing ruling on Issue #20 (:standard-ladder-pending-ruling).
+   Re-evaluates via pure `evaluate-test` so focus/criticals, newly rolled
+   complications, and new surplus Momentum are properly scored and banked.
+   Prefer using this in `:rolled` (pre-commit). When used in `:resolved` on a
+   failed roll and the new die flips failure -> pass, applies a still-valid,
+   previously unapplied intent (`:intent-applied?` false) ONCE (respecting
+   conflict `:generation` via `continue-*`), without replaying commit or
+   duplicating prior complications, payments, or failure consequences."
+  [deps dataset party t cmd]
   (let [cur-tag (tag party)
         policy (pool-policy party)
         payment (or (:payment cmd) :threat)
@@ -3459,7 +3490,10 @@
         no-access? (pools/pool-access-none? payer)
         amount (when (< extra-slot 3) (nth pools/bonus-die-costs extra-slot))
         explicit-die (:die cmd)
+        ext-penalty (:extended-complication-penalty cmd)
         old-result (:result t)
+        intent-kind (get-in t [:intent :kind] :skill-test)
+        cont (get (:continuations deps) intent-kind)
         block (cond
                 (not (true? (:allow-postroll-die? policy)))
                 {:code :test/postroll-die-disabled
@@ -3467,6 +3501,9 @@
                 (and (= :resolved cur-tag) (:passed? old-result))
                 {:code :test/already-passed
                  :msg "Post-roll die purchase is only offered on failed rolls after commit."}
+                (and (= :resolved cur-tag) (nil? cont))
+                {:code :test/unknown-intent
+                 :msg (str "No continuation for intent " intent-kind)}
                 (not (contains? #{:momentum :threat} payment))
                 {:code :bonus-payment :msg "Pay Momentum or add Threat."}
                 (>= extra-slot 3)
@@ -3486,6 +3523,10 @@
                 (and (some? explicit-die)
                      (not (and (integer? explicit-die) (<= 1 explicit-die 20))))
                 {:code :test/bad-die :msg "Explicit :die must be an integer 1..20."}
+                (and (some? ext-penalty)
+                     (or (not (integer? ext-penalty)) (neg? ext-penalty)))
+                {:code :extended/bad-penalty
+                 :msg "GM :extended-complication-penalty must be a non-negative integer."}
                 :else nil)]
     (if block
       [:invalid block]
@@ -3496,6 +3537,7 @@
             src {:kind :pending-test :test-id (:id t)
                  :provenance :gm-discretion
                  :table-divergence? true
+                 :pricing-policy :standard-ladder-pending-ruling
                  :postroll-die? true}
             pay-res (if (or enemy? (= :momentum payment))
                       (pools/spend-with-fresh
@@ -3533,7 +3575,8 @@
                                         (cond-> {:die die :payment payment
                                                  :amount amount
                                                  :provenance :gm-discretion
-                                                 :table-divergence? true}
+                                                 :table-divergence? true
+                                                 :pricing-policy :standard-ladder-pending-ruling}
                                           seq-n (assoc :ledger-seq seq-n))))))]
              (v/result-bind
               (evaluate-test dataset p1 t1 rolled-in)
@@ -3551,6 +3594,7 @@
                                (banked/create-complications
                                 p1 delta-comps (:actor-id t)
                                 {:kind :pending-test :test-id (:id t)
+                                 :skill (:skill t)
                                  :postroll-die? true}
                                 (str "Complication (post-roll die, "
                                      (get-in t [:intent :label] "skill test") ")"))
@@ -3573,7 +3617,7 @@
                                                   (= :active (:status ext-task))
                                                   newly-passed?)
                                          (max 0 (- (+ 2 (or (:asset-quality t2) 0))
-                                                   new-comps)))
+                                                   (or ext-penalty 0))))
                                ext-res (when (some? ext-pts)
                                          (resolution/advance-extended-test p3 ext-id ext-pts))
                                p4 (if (and ext-res (= :valid (first ext-res)))
@@ -3581,26 +3625,30 @@
                                     p3)
                                result2 (cond-> result
                                          (some? ext-pts) (assoc :extended-task-id ext-id
-                                                                :extended-task-points ext-pts))]
-                           [:valid (assoc (put p4 :resolved (assoc t2 :result result2))
-                                          :last-skill-test result2)])))))))))))))))
+                                                                :extended-task-points ext-pts)
+                                         (some? ext-penalty) (assoc :extended-complication-penalty ext-penalty))
+                               apply-intent? (and newly-passed? (not (:intent-applied? t2)))
+                               resolved-t (cond-> (assoc t2 :result result2)
+                                            (some? ext-pts) (assoc :extended-task-points ext-pts)
+                                            apply-intent? (assoc :intent-applied? true))
+                               p5 (assoc (put p4 :resolved resolved-t)
+                                         :last-skill-test result2)]
+                           (if apply-intent?
+                             (cont dataset p5 resolved-t)
+                             [:valid p5]))))))))))))))))
 
 (defn handle-allocate-surplus
-  "Opt-in table variant (Issue #21 / Gap 87): allocate surplus Momentum to
-   other actors as a single Momentum spend with recipient lines.
-   Requires :pool-policy {:allow-distributed-successes? true}; never presented
-   as RAW. Consumes the test's surplus Momentum 1-for-1, logs ONE Momentum
-   spend with recipient lines (no per-recipient ledger events), and recipients
-   gain no successes or pool. For extended tasks, use RAW :extended-task-progress."
+  "Opt-in table variant (Issue #21 / Gap 87): allocate remaining test surplus
+   Momentum to other roster actors as a single Momentum spend with recipient
+   lines. Requires :pool-policy {:allow-distributed-successes? true}; never
+   presented as RAW. Validates all entry types before summing, subtracts BOTH
+   prior surplus spends (non-refunded) AND prior allocations so historical
+   surplus cannot be double-spent, draws from :fresh-momentum first then banked
+   Momentum, and always records ONE :distributed-successes audit ledger entry
+   carrying recipient lines (even when funded wholly from :fresh-momentum)."
   [_dataset party t cmd]
   (let [policy (pool-policy party)
         allocs (vec (:allocations cmd))
-        total (reduce + 0 (map #(or (:amount %) 0) allocs))
-        surplus (or (get-in t [:result :surplus]) 0)
-        already (reduce + 0 (map :total (:success-allocations t)))
-        remaining (max 0 (- surplus already))
-        payer (actor-payer party t)
-        pside (pools/pool-side payer)
         bad-entry (first (filter (fn [a]
                                    (or (not (map? a))
                                        (not (contains? (:characters party) (:to a)))
@@ -3616,37 +3664,67 @@
       bad-entry
       (invalid :test/bad-allocation
                "Each allocation needs a known roster :to actor and positive integer :amount (for clocks, use RAW :extended-task-progress).")
-      (> total remaining)
-      (invalid :test/exceeds-surplus
-               (str "Allocation total (" total ") exceeds remaining test surplus (" remaining ")."))
-      (pools/pool-access-none? payer)
-      (invalid :pool/no-pool-access
-               "Allied NPC has no pool access without player agreement.")
-      (= :enemy (:side payer))
-      (invalid :pool/enemy-cannot-spend-momentum
-               "Opposing NPCs cannot spend party Momentum.")
-      (< (pools/available-for-spend party :momentum pside) total)
-      (invalid :momentum/insufficient "Insufficient Momentum for allocation.")
       :else
-      (v/result-bind
-       (pools/spend-with-fresh
-        party {:pool :momentum :amount total :side pside
-               :reason :distributed-successes
-               :label (or (:label cmd) "Distributed successes (table variant)")
-               :source {:kind :pending-test :test-id (:id t)
-                        :table-divergence? true
-                        :allocations allocs}
-               :actor-id (:actor-id t)})
-       (fn [p]
-         (let [ledger-added? (> (count (:pool-ledger p))
-                                (count (:pool-ledger party)))
-               seq-n (when ledger-added? (:seq (peek (:pool-ledger p))))
-               rec (cond-> {:allocations allocs :total total
-                            :table-divergence? true}
-                     seq-n (assoc :ledger-seq seq-n))]
-           [:valid (put p :resolved
-                        (update t :success-allocations
-                                (fn [xs] (conj (vec xs) rec))))]))))))
+      (let [total (reduce + 0 (map :amount allocs))
+            surplus (or (get-in t [:result :surplus]) 0)
+            prior-spends (reduce + 0
+                                 (map (fn [s]
+                                        (if (:refunded? s) 0 (or (:amount s) 0)))
+                                      (:surplus-spends t)))
+            prior-allocs (reduce + 0 (map :total (:success-allocations t)))
+            remaining (max 0 (- surplus prior-spends prior-allocs))
+            payer (actor-payer party t)
+            pside (pools/pool-side payer)]
+        (cond
+          (> total remaining)
+          (invalid :test/exceeds-surplus
+                   (str "Allocation total (" total ") exceeds remaining test surplus (" remaining ")."))
+          (pools/pool-access-none? payer)
+          (invalid :pool/no-pool-access
+                   "Allied NPC has no pool access without player agreement.")
+          (= :enemy (:side payer))
+          (invalid :pool/enemy-cannot-spend-momentum
+                   "Opposing NPCs cannot spend party Momentum.")
+          (< (pools/available-for-spend party :momentum pside) total)
+          (invalid :momentum/insufficient "Insufficient Momentum for allocation.")
+          :else
+          (let [pre-count (count (:pool-ledger (pools/ensure-ledger party)))
+                fresh-before (pools/fresh-for-side party pside)
+                alloc-src {:kind :pending-test :test-id (:id t)
+                           :table-divergence? true
+                           :allocations allocs}
+                alloc-label (or (:label cmd) "Distributed successes (table variant)")]
+            (v/result-bind
+             (pools/spend-with-fresh
+              party {:pool :momentum :amount total :side pside
+                     :reason :distributed-successes
+                     :label alloc-label
+                     :source alloc-src
+                     :actor-id (:actor-id t)})
+             (fn [p0]
+               (let [fresh-used (max 0 (- fresh-before (pools/fresh-for-side p0 pside)))
+                     ledger-added? (> (count (:pool-ledger p0)) pre-count)]
+                 ;; When funded wholly from :fresh-momentum, spend-with-fresh wrote no
+                 ;; pool-ledger entry; emit a delta-0 audit entry so every allocation
+                 ;; produces exactly one :distributed-successes ledger record with recipient lines.
+                 (v/result-bind
+                  (if ledger-added?
+                    [:valid p0]
+                    (pools/ledger-apply
+                     p0 {:pool :momentum :delta 0
+                         :reason :distributed-successes
+                         :label alloc-label
+                         :source (assoc alloc-src :fresh-momentum-used fresh-used)
+                         :actor-id (:actor-id t)}))
+                  (fn [p]
+                    (let [seq-n (:seq (peek (:pool-ledger p)))
+                          rec (cond-> {:allocations allocs :total total
+                                       :table-divergence? true
+                                       :ledger-seq seq-n}
+                                (pos? fresh-used) (assoc :fresh-used fresh-used))]
+                      [:valid (put p :resolved
+                                   (update t :success-allocations
+                                           (fn [xs] (conj (vec xs) rec))))]))))))))))))
 
 (defn- wrap [allowed handler]
   (fn [deps dataset party cmd]

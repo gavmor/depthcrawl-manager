@@ -133,7 +133,23 @@
     (:npc? combatant) (assoc :npc? true)
     (:non-pc? combatant) (assoc :non-pc? true)
     (:party-momentum-agreed? combatant) (assoc :party-momentum-agreed? true)
-    (:use-party-momentum? combatant) (assoc :use-party-momentum? true)))
+    (:use-party-momentum? combatant) (assoc :use-party-momentum? true)
+    (some? (:pending-defeat-quality combatant))
+    (assoc :pending-defeat-quality (:pending-defeat-quality combatant))))
+
+(defn- attachment-cycle?
+  "Returns true if any :attached chain in `placements` forms a cycle
+   (e.g. A -> A or A -> B -> A)."
+  [placements]
+  (boolean
+   (some (fn [start-id]
+           (loop [cur start-id seen #{}]
+             (let [[tag target] (get placements cur)]
+               (when (= :attached tag)
+                 (if (or (= target cur) (contains? seen target))
+                   true
+                   (recur target (conj seen cur)))))))
+         (keys placements))))
 
 ;; ---------- carrier placement (RFC section 6) ----------
 ;; Asset placement is a tagged union; the effective zone is
@@ -1683,10 +1699,15 @@
 (defn inflict-lasting-defeat
   "Section 3.3 Lasting Defeat (Core 177): victor spends 2 Momentum (PC/agreed
    ally) or 2 Threat (enemy), drawing matching-side :fresh-momentum first;
-   the defeated combatant gains a lasting :pinned Trait (injury, disgrace,
-   capture). A lasting wound must never be :scene-end (Issue #22).
-   spec {:victor-id :target-id :trait :delta :severity :rationale}."
-  [state {:keys [victor-id target-id trait delta expiry severity rationale]
+   the defeated combatant gains a lasting :pinned canonical Trait (injury,
+   disgrace, capture). A lasting wound must never be :scene-end (Issue #22).
+   Single source of truth: stored once in canonical `:traits` (synced to
+   `:active-character-traits` and `:lasting-traits` by `traits/sync-mirrors`,
+   never duplicated into `:declared-traits`, Finding #5).
+   Defaults `:permanent? true` so permanent lasting consequences are not
+   automatically curable by an ordinary D2 test unless marked `:permanent? false`.
+   spec {:victor-id :target-id :trait :delta :permanent? :injury? :severity :rationale}."
+  [state {:keys [victor-id target-id trait delta expiry permanent? injury? severity rationale]
           :or {trait "Lasting defeat" delta 1}}]
   (let [conflict (:conflict state)
         target (get (:combatants conflict) target-id)
@@ -1694,7 +1715,8 @@
                                    (get-in conflict [:combatants victor-id :side]))
         victor-side (:side payer)
         pside (character/pool-side payer)
-        spend-pool (:pool payer)]
+        spend-pool (:pool payer)
+        perm? (if (some? permanent?) (boolean permanent?) true)]
     (-> [:valid state]
         (v/result-bind
          (v/require-pred (fn [_] (some? conflict))
@@ -1756,23 +1778,17 @@
                                    :delta (if (integer? delta) delta 1)
                                    :expiry :pinned
                                    :pinned? true
+                                   :permanent? perm?
                                    :route :declared
                                    :price {:pool spend-pool :direction :spend :amount 2}
                                    :provenance (cond-> {:kind :lasting-defeat
                                                         :victor-id victor-id
                                                         :target-id target-id}
                                                  seq-n (assoc :ledger-seq seq-n))}
+                            injury? (assoc :injury? true)
                             severity (assoc :severity severity)
-                            rationale (assoc :rationale rationale)))
-                    s1 (-> paid2
-                           (assoc :last-trait added-trait)
-                           (update-in [:conflict :combatants target-id :lasting-traits]
-                                      conj trait))]
-                [:valid
-                 (if in-roster?
-                   (update-in s1 [:characters target-id :declared-traits]
-                              (fn [ts] (conj (vec ts) trait)))
-                   s1)]))))))))
+                            rationale (assoc :rationale rationale)))]
+                [:valid (assoc paid2 :last-trait added-trait)]))))))))
 
 (defn- clear-opposing-initiative-lock
   "ADR-009: acting side clears the lock only when the other
@@ -2628,18 +2644,26 @@
           [:invalid {:code :conflict/invalid-placement
                      :asset-id (first bad-placement)
                      :msg "Every asset placement in the transitioned conflict must target a known zone, combatant, or asset."}]
+          (attachment-cycle? merged-placements)
+          [:invalid {:code :conflict/cyclic-attachment
+                     :msg "Cyclic asset attachment is invalid."}]
           :else
           (v/result-bind
            (character/close-fresh-momentum state)
            (fn [s0]
              (let [gen (inc (or (:next-conflict-gen s0) (:generation old) 0))
                    s1 (reduce (fn [st trait]
-                                (if (and (= :zone (:scope trait))
-                                         (not (:pinned? trait))
-                                         (or (not keep-zone-traits?)
-                                             (not (contains? zones (:zone trait)))))
+                                (cond
+                                  (and (= :zone (:scope trait))
+                                       (not (:pinned? trait))
+                                       (or (not keep-zone-traits?)
+                                           (not (contains? zones (:zone trait)))))
                                   (traits/expire-trait st (:id trait) :conflict-transition)
-                                  st))
+                                  (and (= :combatant (:scope trait))
+                                       (not (:pinned? trait))
+                                       (not (contains? merged-combatants (:target-id trait))))
+                                  (traits/expire-trait st (:id trait) :conflict-transition)
+                                  :else st))
                               s0 (traits/active-traits s0))
                    new-zones (into {} (map (fn [[id z]] [id (assoc z :domain to-type)]) zones))
                    next-sec (disj (or sec-types (:secondary-types old) #{}) to-type)
@@ -2652,11 +2676,14 @@
                                             :assets merged-assets
                                             :asset-placements merged-placements
                                             :asset-zones {}
+                                            :keep-initiative-cost 2
                                             :initiative-holder nil
                                             :last-kept-side nil
                                             :can-keep-initiative? true
                                             :next-action-diff-mod 0
                                             :active-actor nil
+                                            :last-attack nil
+                                            :last-attacking-quality 0
                                             :pending-opposing-shift? false
                                             :pending-enemy-shift? false
                                             :extra-action-granted? false

@@ -86,16 +86,27 @@
   (first (filter #(= trait-id (:id %)) (traits party))))
 
 (defn- sync-mirrors
-  "Re-derive :scene-traits and conflict :zone-traits from the
-   canonical active traits. Zone mirror entries carry the
-   full record so zone difficulty provenance names scope,
-   expiry, and price; legacy zone traits seeded directly on
-   the conflict (no :id) are preserved."
+  "Re-derive :scene-traits, character :active-character-traits, conflict
+   :zone-traits, and conflict combatant :lasting-traits from the canonical
+   active traits so there is one source of truth and removing/expiring a
+   trait immediately removes it from effective-traits without touching
+   unrelated :declared-traits."
   [party]
   (let [party (ensure-shape party)
         active (active-traits party)
-        party (assoc party :scene-traits
-                     (vec (filter #(= :scene (:scope %)) active)))]
+        by-char (group-by :target-id (filter #(= :character (:scope %)) active))
+        party (-> party
+                  (assoc :scene-traits
+                         (vec (filter #(= :scene (:scope %)) active)))
+                  (update :characters
+                          (fn [chars]
+                            (into {}
+                                  (map (fn [[cid ch]]
+                                         (let [labels (mapv :label (get by-char cid))]
+                                           [cid (if (seq labels)
+                                                  (assoc ch :active-character-traits labels)
+                                                  (dissoc ch :active-character-traits))]))
+                                       chars)))))]
     (if (:conflict party)
       (let [legacy (into {}
                          (map (fn [[zone ts]]
@@ -108,8 +119,19 @@
                                                    trait))))
                           legacy
                           (filter #(= :zone (:scope %))
-                                  active))]
-        (assoc-in party [:conflict :zone-traits] zoned))
+                                  active))
+            lasting-by-target (group-by :target-id
+                                        (filter #(= :lasting-defeat
+                                                    (get-in % [:provenance :kind]))
+                                                active))
+            combatants (into {}
+                             (map (fn [[cid c]]
+                                    [cid (assoc c :lasting-traits
+                                                (mapv :label (get lasting-by-target cid)))])
+                                  (get-in party [:conflict :combatants])))]
+        (-> party
+            (assoc-in [:conflict :zone-traits] zoned)
+            (assoc-in [:conflict :combatants] combatants)))
       party)))
 
 (defn ensure-traits
@@ -291,7 +313,9 @@
                 (:form-label spec)
                 (assoc :form-label (:form-label spec))
                 (:severity spec) (assoc :severity (:severity spec))
-                (:rationale spec) (assoc :rationale (:rationale spec)))
+                (:rationale spec) (assoc :rationale (:rationale spec))
+                (:permanent? spec) (assoc :permanent? true)
+                (:injury? spec) (assoc :injury? true))
         party (if (= :form (:kind trait))
                 (let [old-id (get-in party
                                      [:characters
@@ -542,33 +566,45 @@
     nil))
 
 (defn- resolve-removal-price
-  "Separate trait-removal effect from payment (Issue #16): if `:talent-id` is
-   provided, validate the actor holds the talent and look up its data-directed
-   `:trait-removal-price` effect in `dataset` (e.g. Rapid Recovery) rather than
-   hard-coding 2 Momentum over talent rules. Returns [:valid price-or-nil] or [:invalid err]."
-  [dataset party actor-id route spec]
+  "Separate trait-removal effect from payment (Issue #16, Finding #7): if
+   `:talent-id` is provided, validate the actor holds the talent, check its
+   data-directed `:trait-removal-price` effect conditions (`:requires-injury?`,
+   `:timing`, `:uses-per-scene`), and return [:valid {:price p :uses-per-scene cap}]
+   or [:invalid err]."
+  [dataset party actor-id trait route spec]
   (let [talent-id (:talent-id spec)]
     (if (nil? talent-id)
-      [:valid (remove-route-price route)]
+      [:valid {:price (remove-route-price route) :uses-per-scene nil}]
       (let [tdef (rules/talent-def dataset talent-id)
             eff (first (filter #(= :trait-removal-price (:kind %))
-                               (:effects tdef)))]
+                               (:effects tdef)))
+            cap (:uses-per-scene eff)
+            used (get-in party [:scene-talent-uses talent-id] 0)]
         (cond
           (not (has-talent? party actor-id talent-id))
           (invalid :talent/not-held "The actor does not have that talent.")
           (nil? eff)
           (invalid :talent/unknown-effect
                    "That talent has no trait-removal pricing effect.")
+          (and (:requires-injury? eff)
+               (not (or (:injury? trait) (= :injury (:category trait)))))
+          (invalid :talent/condition-not-met
+                   "That talent only applies to injury complications/traits.")
+          (and (:timing eff) (not= (:timing eff) (:timing spec)))
+          (invalid :talent/condition-not-met
+                   (str "That talent only applies at " (name (:timing eff)) "."))
+          (and cap (>= used cap))
+          (invalid :talent/scene-budget-exhausted
+                   (str (:label tdef) " is limited to " cap " use(s) per scene."))
           :else
-          [:valid (:price eff)])))))
+          [:valid {:price (:price eff) :uses-per-scene cap}])))))
 
-(defn remove-trait
-  "Remove an active trait via an official RAW route:
-   :momentum-spend (2 Momentum, Core 161), :gm-threat-spend (GM 2 Threat, Core 165),
-   or :test-removal (passed Difficulty 2 test, Core 179), with optional data-directed
-   `:talent-id` pricing exception (e.g. Rapid Recovery).
-   Distinct from complication buy-off (Core 162, 164)."
-  ([party spec] (remove-trait nil party spec))
+(defn remove-trait-internal
+  "Trusted internal trait removal used by the passed :remove-trait test
+   continuation and already-paid :test/spend-surplus :remove-trait.
+   Public commands must go through `remove-trait`, which rejects forged
+   :test-removal routes and caller :price-override?."
+  ([party spec] (remove-trait-internal nil party spec))
   ([dataset party spec]
    (let [party (ensure-traits party)
          trait-id (:trait-id spec)
@@ -585,13 +621,22 @@
        (not (contains? removal-routes route))
        (invalid :trait/bad-removal-route
                 "Trait removal route is :momentum-spend, :gm-threat-spend, or :test-removal.")
+       (and (= :test-removal route) (:permanent? trait) (not (:gm-override? spec)))
+       (invalid :trait/permanent-not-d2-curable
+                "Permanent lasting consequences cannot be automatically removed by an ordinary D2 test.")
        :else
        (v/result-bind
-        (resolve-removal-price dataset party actor-id route spec)
-        (fn [base-price]
-          (let [price-pool (:pool base-price)
+        (resolve-removal-price dataset party actor-id trait route spec)
+        (fn [{:keys [price uses-per-scene]}]
+          (let [base-price price
+                price-pool (:pool base-price)
                 price-dir (or (:direction base-price) :spend)
-                price-amt (:amount base-price)]
+                price-amt (:amount base-price)
+                bump-talent-use (fn [p]
+                                  (if (and (:talent-id spec) uses-per-scene)
+                                    (update-in p [:scene-talent-uses (:talent-id spec)]
+                                               (fn [n] (inc (or n 0))))
+                                    p))]
             (cond
               (and base-price (= :momentum price-pool) (= :spend price-dir)
                    (not (:price-override? spec))
@@ -614,8 +659,10 @@
                            (:test-id spec) (assoc :test-id (:test-id spec))
                            (:ledger-seq spec) (assoc :ledger-seq (:ledger-seq spec)))]
                 (if (or (nil? base-price) (:price-override? spec))
-                  [:valid (expire-trait party trait-id :removed
-                                        {:removal-provenance prov})]
+                  [:valid (-> party
+                              (bump-talent-use)
+                              (expire-trait trait-id :removed
+                                            {:removal-provenance prov}))]
                   (let [pay-res (if (= :gain price-dir)
                                   (pools/ledger-apply
                                    party {:pool price-pool :delta price-amt
@@ -640,8 +687,26 @@
                                               (count (:pool-ledger party)))
                              seq-n (when ledger-added? (:seq (peek (:pool-ledger p))))
                              prov2 (cond-> prov seq-n (assoc :ledger-seq seq-n))]
-                         [:valid (expire-trait p trait-id :removed
-                                               {:removal-provenance prov2})]))))))))))))))
+                         [:valid (-> p
+                                     (bump-talent-use)
+                                     (expire-trait trait-id :removed
+                                                   {:removal-provenance prov2}))]))))))))))))))
+
+(defn remove-trait
+  "Public trait removal (:trait/remove): rejects forged :test-removal routes
+   and caller :price-override? (Finding #1). Only paid :momentum-spend,
+   :gm-threat-spend, or condition-verified talent exceptions are allowed directly."
+  ([party spec] (remove-trait nil party spec))
+  ([dataset party spec]
+   (cond
+     (= :test-removal (:route spec))
+     (invalid :trait/unverified-test-removal
+              "Test-based trait removal must complete via a passed :remove-trait skill test, not direct :trait/remove.")
+     (contains? spec :price-override?)
+     (invalid :trait/unpaid-price-override
+              "Direct :trait/remove cannot bypass payment with :price-override?.")
+     :else
+     (remove-trait-internal dataset party spec))))
 
 (defn change-trait
   "Atomically change an active trait's label/delta/metadata via GM 2 Threat

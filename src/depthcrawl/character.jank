@@ -130,13 +130,17 @@
 (def default-continuations
   {:skill-test (fn [_dataset party _resolved] [:valid party])
    :remove-trait
-   (fn [_dataset party resolved]
+   (fn [dataset party resolved]
      (let [trait-id (get-in resolved [:intent :trait-id])]
        (if (and (get-in resolved [:result :passed?]) trait-id)
-         (traits/remove-trait party {:trait-id trait-id
-                                     :route :test-removal
-                                     :actor-id (:actor-id resolved)
-                                     :test-id (:id resolved)})
+         (traits/remove-trait-internal
+          dataset party
+          (cond-> {:trait-id trait-id
+                   :route :test-removal
+                   :actor-id (:actor-id resolved)
+                   :test-id (:id resolved)}
+            (get-in resolved [:difficulty :gm-override?])
+            (assoc :gm-override? true)))
          [:valid party])))})
 (defn configure-pending-test
   "Carry prepaid dice state into a declared pending test without
@@ -583,22 +587,27 @@
     (fn [_ _ party event]
       (let [from-id (:from event)
             to-id (:to event)
-            asset-key (or (:asset-id event) (:label event))
+            has-id? (some? (:asset-id event))
+            has-label? (not (creation/blank? (:label event)))
+            has-selector? (or has-id? has-label?)
             from-ch (get (:characters party) from-id)
             to-ch (get (:characters party) to-id)
             assets (vec (:assets from-ch))
-            idx (first (keep-indexed
-                        (fn [i a]
-                          (when (or (and (some? (:asset-id event))
-                                         (= (:asset-id event) (:id a)))
-                                    (and (some? (:label event))
-                                         (= (:label event) (:label a)))
-                                    (= asset-key (:id a))
-                                    (= asset-key (:label a)))
-                            i))
-                        assets))
+            idx (when has-selector?
+                  (first (keep-indexed
+                          (fn [i a]
+                            (when (or (and has-id?
+                                           (= (:asset-id event) (:id a)))
+                                      (and has-label?
+                                           (= (:label event) (:label a))))
+                              i))
+                          assets)))
             asset (when (some? idx) (nth assets idx))]
         (cond
+          (not has-selector?)
+          (assoc party :last-result
+                 [:invalid {:code :asset/missing-selector
+                            :msg "Asset transfer requires :asset-id or a non-blank :label."}])
           (or (nil? from-ch) (nil? to-ch))
           (assoc party :last-result
                  [:invalid {:code :asset/unknown-character

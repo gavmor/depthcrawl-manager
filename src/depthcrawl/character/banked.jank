@@ -300,30 +300,40 @@
                  (:talents (get (:characters party) actor-id)))))
 
 (defn- resolve-buyoff-prices
-  "Separate effect from payment (Issue #16): if `:talent-id` is supplied on a
-   buy-off, validate the actor holds the talent and look up its data-directed
-   `:complication-buyoff-price` effect in `dataset` (e.g. Deliberate Motion)
-   rather than letting the general +2 Threat price override talent rules.
-   Returns [:valid prices] or [:invalid err]."
+  "Separate effect from payment (Issue #16, Finding #7): if `:talent-id` is
+   supplied on a buy-off, validate the actor holds the talent, check its
+   data-directed `:complication-buyoff-price` conditions (`:skill`,
+   `:uses-per-scene`), and return [:valid {:prices ps :uses-per-scene cap}]
+   or [:invalid err]."
   [dataset party [_ item] desc cmd]
   (let [base-prices (descriptors/prices-of desc party [:pending item])
         talent-id (:talent-id cmd)]
     (if (or (nil? talent-id) (not= :complication-buyoff (:reason desc)))
-      [:valid base-prices]
+      [:valid {:prices base-prices :uses-per-scene nil}]
       (let [actor-id (or (:actor-id cmd) (:actor-id item) (:active-id party))
             tdef (rules/talent-def dataset talent-id)
             eff (first (filter #(= :complication-buyoff-price (:kind %))
-                               (:effects tdef)))]
+                               (:effects tdef)))
+            item-skill (or (:skill cmd) (get-in item [:source :skill]))
+            cap (:uses-per-scene eff)
+            used (get-in party [:scene-talent-uses talent-id] 0)]
         (cond
           (not (has-talent? party actor-id talent-id))
           (invalid :talent/not-held "The actor does not have that talent.")
           (nil? eff)
           (invalid :talent/unknown-effect
                    "That talent has no complication buy-off pricing effect.")
+          (and (:skill eff) (not= (:skill eff) item-skill))
+          (invalid :talent/condition-not-met
+                   (str (:label tdef) " only applies to " (name (:skill eff)) " tests."))
+          (and cap (>= used cap))
+          (invalid :talent/scene-budget-exhausted
+                   (str (:label tdef) " is limited to " cap " use(s) per scene."))
           :else
-          [:valid (vec (or (:prices eff)
-                           (when (:price eff) [(:price eff)])
-                           []))])))))
+          [:valid {:prices (vec (or (:prices eff)
+                                    (when (:price eff) [(:price eff)])
+                                    []))
+                   :uses-per-scene cap}])))))
 
 (defn- apply-priced [dataset party cmd]
   (let [tagged (find-item party (:item-id cmd))
@@ -340,7 +350,7 @@
       :else
       (v/result-bind
        (resolve-buyoff-prices dataset party tagged desc cmd)
-       (fn [prices]
+       (fn [{:keys [prices uses-per-scene]}]
          (let [;; When a talent overrides buy-off pricing, still enforce side guard
                ;; but check affordability against the talent-resolved prices.
                block (if (:talent-id cmd)
@@ -401,8 +411,12 @@
                                                  (:range-widening item) 0))
                                       (not manifested?)
                                       (assoc :resolution
-                                             (:resolution desc)))]
-                      [:valid (put-item p [next-tag next-item])]))))))))))))
+                                             (:resolution desc)))
+                          p1 (if (and (:talent-id cmd) uses-per-scene)
+                               (update-in p [:scene-talent-uses (:talent-id cmd)]
+                                          (fn [n] (inc (or n 0))))
+                               p)]
+                      [:valid (put-item p1 [next-tag next-item])]))))))))))))
 
 (defn step
   "Unified contract: (step dataset party cmd)."
