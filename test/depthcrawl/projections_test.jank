@@ -310,9 +310,7 @@
                                            :items])]
                         (and (every? #(= :mode (:kind %)) tabs)
                              (every? #(= :action (:kind %)) utils)
-                             (every? #(contains?
-                                       #{:benign :state-changing
-                                         :destructive}
+                             (every? #(facade/valid-consequence?
                                        (:consequence %))
                                      utils)
                              (empty? (filter (set (map :id tabs))
@@ -365,9 +363,13 @@
                                               9 4 8 {}))
                      [:errors 0 :code])])
      (check "facade confirm gravity constructors"
-            [:arm-relabel :modal]
-            [(:confirm (facade/destructive :x "X" {}))
-             (:confirm (facade/destructive-modal :y "Y" {}))])
+            [:arm-relabel :modal [:destructive :arm-relabel] [:destructive :modal]]
+            (let [d1 (facade/destructive :x "X" {})
+                  d2 (facade/destructive-modal :y "Y" {})]
+              [(facade/confirm-mode d1)
+               (facade/confirm-mode d2)
+               (:consequence d1)
+               (:consequence d2)]))
      (check "facade confirm arm then confirm (ms)"
             [:armed :confirmed]
             (let [[armed o1] (facade/confirm-click nil :k 0)

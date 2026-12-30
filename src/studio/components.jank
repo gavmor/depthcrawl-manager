@@ -304,15 +304,14 @@
   [utilities emit! confirm-armed]
   (invalid-badge! (facade/check-surface utilities))
   (row-seq!
-   (map (fn [{:keys [label cmd consequence confirm
-                     disabled-reason] :as desc}]
+   (map (fn [{:keys [label cmd disabled-reason] :as desc}]
           (fn [] (cond disabled-reason
                        (muted! (str label " ("
                                     disabled-reason ")"))
-                       (= :destructive consequence)
+                       (facade/destructive? desc)
                        (danger-btn! label emit! cmd
                                     confirm-armed
-                                    (or confirm
+                                    (or (facade/confirm-mode desc)
                                         :arm-relabel)
                                     :header)
                        :else
@@ -330,19 +329,12 @@
                              (:msg error)))
                     (str error)))))
 
-;; ---------- declarative command templates ----------
-
-(def ^:private app-cmd-resolvers
-  {:char     (fn [[_ base k] v] {:cmd :char :event (assoc base k v)})
-   :char-int (fn [[_ base k] v]
-               {:cmd :char :event (assoc base k (long (+ (double v) 0.5)))})
-   :char-in  (fn [[_ base path] v] {:cmd :char :event (assoc-in base path v)})
-   :engine   (fn [[_ base k] v] {:cmd :engine :event (assoc base k v)})})
+;; ---------- command resolution ----------
 
 (defn resolve-cmd
-  "Delegates to `kit.ui-tree/resolve-cmd` with Dune domain shortcuts."
+  "Delegates to kit 0.5 2-arity `kit.ui-tree/resolve-cmd` (plain values or functions)."
   [spec v]
-  (ui-tree/resolve-cmd spec v app-cmd-resolvers))
+  (ui-tree/resolve-cmd spec v))
 
 ;; ---------- result card (depthcrawl node content) ----------
 
@@ -514,7 +506,6 @@
   ([tree emit! ctx-opts]
    (when tree
      (kit-ui/render! tree emit!
-                     {:handlers            all-handlers
-                      :extra-cmd-resolvers app-cmd-resolvers
-                      :ctx                 (merge {:action-styles dune-action-styles}
-                                                  ctx-opts)}))))
+                     {:handlers all-handlers
+                      :ctx      (merge {:action-styles dune-action-styles}
+                                       ctx-opts)}))))

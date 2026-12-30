@@ -702,7 +702,7 @@
               {:id id :phase :advancement :verb verb
                :requirement requirement
                :consequence (if retrain?
-                              :destructive :state-changing)
+                              [:destructive :arm-relabel] :state-changing)
                :relevant? (fn [_ _ _] (boolean ch))
                :price-fn (fn [_ _]
                            {:pool :advancement :direction :spend

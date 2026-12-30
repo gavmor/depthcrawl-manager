@@ -249,7 +249,7 @@
               {:type :banked/lapse :item-id (:id item)})}
    {:id :discard-banked-item :phase :banked-item
     :label "Discard active complication"
-    :consequence :destructive
+    :consequence [:destructive :arm-relabel]
     :relevant? (fn [_ _ [tag item]]
                  (and (= :active tag)
                       (= :complication (:kind item))))

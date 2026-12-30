@@ -36,8 +36,10 @@
                                        :state-changing)
                                    (:cmd row)
                                    (:disabled-reason row))
-           (= :destructive (:consequence row))
-           (facade/destructive (:id row) (:label row) (:cmd row))
+           (facade/destructive? row)
+           (if (= :modal (facade/confirm-mode row))
+             (facade/destructive-modal (:id row) (:label row) (:cmd row))
+             (facade/destructive (:id row) (:label row) (:cmd row)))
            :else
            (facade/state-changing (:id row) (:label row)
                                   (:cmd row)))))

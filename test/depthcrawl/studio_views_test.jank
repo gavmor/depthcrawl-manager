@@ -4,7 +4,8 @@
    and `kit.ui-tree/fold-tree` directly (zero custom walkers, zero Xvfb) to verify
    that EVERY interactive control emitted across `:launchpad`, `:hub`, `:delve`,
    `:character`, and `:conflict` states is a valid `kit.ui-facade` descriptor."
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [depthcrawl.core :as router]
             [depthcrawl.engine :as engine]
             [depthcrawl.loader :as loader]
@@ -297,14 +298,112 @@
          (validate-view! "view-conflict-tab (active conflict + traits)"
                          (panes/view-conflict-tab (:character v-conf-act) 1264.0 784.0))]
         all-descs (reduce into [] (map :descs checks))
+        ;; Include header utility descriptors (rendered via :utility-cluster)
+        header-utils (vec (concat (get-in v-launch [:header :utilities :items])
+                                  (get-in v-hub [:header :utilities :items])))
+        all-with-utils (into all-descs header-utils)
         kinds     (set (map :kind all-descs))
         req-kinds #{:mode :action :toggle :selection :text-input :bounded-numeric}
-        kinds-ok? (every? #(contains? kinds %) req-kinds)]
+        kinds-ok? (every? #(contains? kinds %) req-kinds)
+        sample-val (fn [d]
+                     (case (:kind d)
+                       :toggle          (not (boolean (:on? d)))
+                       :selection       (or (first (remove #(= % (:selected d)) (:options d)))
+                                            (:selected d))
+                       :text-input      (str (:value d) "-edited")
+                       :bounded-numeric (if (< (double (:value d)) (double (:max d)))
+                                          (double (:max d))
+                                          (double (:min d)))
+                       nil))
+        value-kinds #{:toggle :selection :text-input :bounded-numeric}
+        value-descs (vec (filter #(contains? value-kinds (:kind %)) all-descs))
+        destructive-descs (vec (filter facade/destructive? all-with-utils))
+        locked-descs (vec (filter facade/locked? all-with-utils))]
     (testing "every view emits valid ui-facade descriptors"
       (doseq [c checks]
         (is (:ok? c))))
     (testing "descriptor kinds coverage"
-      (is kinds-ok? (str "missing required descriptor kinds: " (pr-str kinds))))))
+      (is kinds-ok? (str "missing required descriptor kinds: " (pr-str kinds))))
+    (testing "kit 0.5: zero retired legacy keys or bare :destructive consequences"
+      (is (empty? (filter facade/has-retired-keys? all-with-utils))
+          "found descriptor with retired v0.4 keys or bare :consequence :destructive"))
+    (testing "kit 0.5: no command opcode vectors; every value control resolves to a command map"
+      (is (pos? (count value-descs)))
+      (is (empty? (filter #(vector? (:cmd %)) all-with-utils))
+          (str "found vector command opcode(s): "
+               (pr-str (take 3 (map :cmd (filter #(vector? (:cmd %)) all-with-utils))))))
+      (doseq [d value-descs]
+        (let [resolved (ui-tree/resolve-cmd (:cmd d) (sample-val d))]
+          (is (and (map? resolved) (keyword? (:cmd resolved)))
+              (str "expected command map from " (:id d) " (" (:kind d) "), got " (pr-str resolved))))))
+    (testing "kit 0.5: every destructive control still needs confirmation"
+      (is (pos? (count destructive-descs))
+          "expected at least one destructive control across views")
+      (doseq [d destructive-descs]
+        (is (contains? facade/closed-confirm-modes (facade/confirm-mode d))
+            (str "invalid confirm mode on " (:id d)))
+        (if (facade/locked? d)
+          (is (nil? (facade/simulate-select d nil))
+              (str "locked destructive control should not simulate: " (:id d)))
+          (do
+            (is (= {:confirm-required (facade/confirm-mode d) :cmd (:cmd d)}
+                   (facade/simulate-select d nil))
+                (str "destructive control must require confirmation: " (:id d)))
+            ;; Verify 2-step gate-styled-action: click 1 arms only, click 2 emits :cmd
+            (let [emitted (atom [])
+                  emit!   (fn [c] (swap! emitted conj c))
+                  g1      (facade/gate-styled-action
+                           d {:emit! emit! :confirm-armed nil :surface-id :test :now-ms 1000.0}
+                           false)]
+              (is (false? (:armed? g1)))
+              ((:emit! (:ctx g1)) (:cmd d))
+              (is (not (some #(= (:cmd d) %) @emitted))
+                  (str "first click on destructive control must only arm, not emit: " (:id d)))
+              (let [armed-val (:value (first @emitted))
+                    g2        (facade/gate-styled-action
+                               d {:emit! emit! :confirm-armed armed-val :surface-id :test :now-ms 1500.0}
+                               false)]
+                (is (true? (:armed? g2)))
+                ((:emit! (:ctx g2)) (:cmd d))
+                (is (some #(= (:cmd d) %) @emitted)
+                    (str "second click within confirm window must emit: " (:id d)))))))))
+    (testing "kit 0.5: every locked control stays disabled"
+      (is (pos? (count locked-descs))
+          "expected at least one locked/disabled control across views")
+      (doseq [d locked-descs]
+        (is (and (string? (:disabled-reason d))
+                 (not (str/blank? (:disabled-reason d))))
+            (str "locked control missing non-blank :disabled-reason: " (:id d)))
+        (is (not (contains? d :locked?))
+            (str "locked control must not carry retired :locked? key: " (:id d)))
+        (is (nil? (facade/simulate-select d (sample-val d)))
+            (str "locked control must not simulate: " (:id d)))
+        (when (= :action (:kind d))
+          (let [g (facade/gate-styled-action d {:emit! (fn [_] :should-not-fire)} false)]
+            (is (true? (:disabled? g)))
+            (is (nil? (:emit! (:ctx g))))))
+        (when (= :text-input (:kind d))
+          (is (nil? (facade/text-commit d "new-value" :committed))))))))
+
+(deftest facade-row-destructive-and-locked-test
+  (testing "projections/facade-row wraps enabled and disabled destructive rows with [:destructive :arm-relabel]"
+    (let [enabled-row  (projections/facade-row
+                        {:id :discard :label "Discard" :consequence [:destructive :arm-relabel]
+                         :cmd {:type :banked/lapse :item-id :x}})
+          disabled-row (projections/facade-row
+                        {:id :retrain-max :label "Raise Battle" :consequence [:destructive :arm-relabel]
+                         :cmd {:type :advancement/retrain} :disabled-reason "Max 8"})
+          d-en         (:descriptor enabled-row)
+          d-dis        (:descriptor disabled-row)]
+      (is (nil? (facade/check-descriptor d-en)))
+      (is (facade/destructive? d-en))
+      (is (= {:confirm-required :arm-relabel :cmd {:type :banked/lapse :item-id :x}}
+             (facade/simulate-select d-en nil)))
+      (is (nil? (facade/check-descriptor d-dis)))
+      (is (facade/destructive? d-dis))
+      (is (facade/locked? d-dis))
+      (is (= "Max 8" (:disabled-reason d-dis)))
+      (is (nil? (facade/simulate-select d-dis nil))))))
 
 (defn -main [& _args]
   (run-ns-main! 'depthcrawl.studio-views-test))
