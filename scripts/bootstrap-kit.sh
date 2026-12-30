@@ -10,10 +10,10 @@
 # Once cljn-cosmo exposes its locked installer as a kit-only bootstrap command,
 # this bridge script should be removed in favor of the kit-owned bootstrap.
 #
-# Pure POSIX bash (no Python), verified against committed per-host SHA-256 pins,
-# and synchronized with flock on $CACHE_DIR/locks/<sha>.lock (matching cljn-cosmo's
-# leiningen.cosmo.cache/install-artifact-atomically!) so concurrent cold runs
-# never overwrite or delete a verified kit in use by another process.
+# Pure bash (no Python), verified against committed per-host SHA-256 pins.
+# Uses flock on $CACHE_DIR/locks/<sha>.lock to serialize concurrent runs of
+# this script, plus `mv -T` so a concurrent kit install cannot cause staging
+# to be nested inside an existing $TARGET_DIR.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -74,9 +74,8 @@ else
   mkdir -p "$LOCKS_DIR" "$KITS_VER_DIR"
   LOCK_FILE="$LOCKS_DIR/${EXPECTED_SHA}.lock"
 
-  # Download, verify, and unpack into a private per-process temp dir before
-  # taking the lock, matching cljn-cosmo's cache.clj design; or lock around
-  # the install so concurrent cold consumers never race or delete a live kit.
+  # Serialize concurrent runs of this script with flock; `mv -T` below also
+  # prevents nesting if a concurrent kit install creates $TARGET_DIR first.
   (
     flock -x 9
     if is_verified_kit "$TARGET_DIR"; then
@@ -135,7 +134,14 @@ else
       rm -rf "$STALE_DIR"
     fi
 
-    mv "$STAGE_DIR" "$TARGET_DIR"
+    if ! mv -T "$STAGE_DIR" "$TARGET_DIR" 2>/dev/null; then
+      rm -rf "$STAGE_DIR"
+      if is_verified_kit "$TARGET_DIR"; then
+        exit 0
+      fi
+      echo "error: failed to publish kit into $TARGET_DIR" >&2
+      exit 1
+    fi
     echo "Cached kit at $TARGET_DIR" >&2
   ) 9>"$LOCK_FILE"
 
