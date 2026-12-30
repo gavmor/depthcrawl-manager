@@ -189,10 +189,15 @@
                               (:use-party-momentum? ch)
                               (:party-momentum-agreed? combatant)
                               (:use-party-momentum? combatant)))
+         explicit-none? (or (= [:pool/none] (:pool-access combatant))
+                            (= [:pool/none] (:pool-access ch)))
          npc? (boolean (or (:npc? ch) (:non-pc? ch)
                            (:npc? combatant) (:non-pc? combatant)
                            (= :ally raw-side)))]
      (cond
+       explicit-none?
+       {:side (or raw-side (if npc? :enemy :pc))
+        :pool-access [:pool/none] :pool nil}
        (= :enemy raw-side)
        {:side :enemy :pool-access [:pool/party :threat] :pool :threat}
        (and npc? (nil? raw-side) (not agreed?))

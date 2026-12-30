@@ -336,8 +336,7 @@
                                         p))
                                     raw-prices)
                               raw-prices)
-            spends-momentum? (some #(and (= :momentum (:pool %)) (= :spend (:direction %)))
-                                   resolved-prices)]
+            any-spend? (some #(= :spend (:direction %)) resolved-prices)]
         (cond
           (and item-actor cmd-actor (not= item-actor cmd-actor))
           (invalid :talent/actor-mismatch
@@ -356,9 +355,9 @@
           (and cap (>= used cap))
           (invalid :talent/scene-budget-exhausted
                    (str (:label tdef) " is limited to " cap " use(s) per scene per character."))
-          (and spends-momentum? (pools/pool-access-none? payer))
+          (and any-spend? (pools/pool-access-none? payer))
           (invalid :pool/no-pool-access
-                   "Allied NPC has no pool access without player agreement.")
+                   "Actor has no pool access to pay this spend.")
           :else
           [:valid {:prices resolved-prices :uses-per-scene cap :actor-id actor-id}])))))
 
