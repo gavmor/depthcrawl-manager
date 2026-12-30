@@ -7,6 +7,7 @@
             [depthcrawl.engine :as engine]
             [depthcrawl.loader :as loader]
             [depthcrawl.character :as character]
+            [depthcrawl.character.test :as ctest]
             [depthcrawl.kernel :as kernel]
             [depthcrawl.conflict :as conflict]
             [depthcrawl.gen :as gen]
@@ -504,6 +505,327 @@
 
 (deftest trait-state-test
   (trait-state-checks (dune-dataset)))
+
+;; ---------- Rules rulings (1), (2), (3), (6): Determination, reroll lock, bonus dice ----------
+
+(defn- r-ev [p ds cmd]
+  (let [r (character/step ds p cmd)]
+    (when (not= :valid (first r))
+      (throw (ex-info (str "Expected :valid for " (:type cmd) ", got " r)
+                      {:cmd cmd :result r})))
+    (second r)))
+
+(defn- r-code [ds p cmd]
+  (let [r (character/step ds p cmd)]
+    (if (= :valid (first r))
+      :valid
+      [:invalid (or (get-in r [1 :code])
+                    (get-in r [1 :bonus-dice 0 :code])
+                    (first (keys (second r))))])))
+
+(defn- ruling-party []
+  (let [hero {:id :hero :status :complete :determination 3
+              :skills {:battle 8 :communicate 7 :discipline 7 :move 7 :understand 6}
+              :drives {:duty {:rating 8 :statement "I serve House Atreides" :status :active}
+                       :truth {:rating 6 :statement "Seek the truth" :status :active}
+                       :power {:rating 5 :statement "" :status :active}}
+              :focuses [{:skill :battle :label "Duelling"}
+                        {:skill :move :label "Stealth"}]
+              :talents [{:id :pranabindu} {:id :advisor :param :discipline}]}
+        ally {:id :ally-pc :status :complete :determination 2
+              :skills {:battle 6 :communicate 8 :discipline 7 :move 6 :understand 6}
+              :drives {:duty {:rating 7 :statement "Stand by my house" :status :active}}
+              :talents [{:id :advisor :param :discipline} {:id :bolster}]}
+        foe {:id :foe :status :complete :determination 0 :npc? true :side :enemy
+             :skills {:battle 6 :communicate 5 :discipline 5 :move 6 :understand 5}
+             :drives {:power {:rating 6 :statement "" :status :active}}
+             :talents []}]
+    (-> (character/new-party)
+        (assoc :active-id :hero
+               :rng 42
+               :characters {:hero hero :ally-pc ally :foe foe}
+               :pools {:momentum 6 :threat 4}))))
+
+(deftest ruling-1-determination-replaces-die-by-default-test
+  (let [ds (dune-dataset)
+        base (ruling-party)
+        p-2d20 (-> base
+                   (r-ev ds {:type :test/declare :actor-id :hero
+                             :skill :discipline :drive :duty :base-difficulty 2})
+                   (r-ev ds {:type :test/rule-statement :ruling :applies})
+                   (r-ev ds {:type :test/add-automatic-successes
+                             :kind :determination :successes 2})
+                   (r-ev ds {:type :test/roll}))
+        res-2d20 (get-in p-2d20 [:pending-test 1 :result])
+        p-5d20 (-> base
+                   (r-ev ds {:type :test/declare :actor-id :hero
+                             :skill :discipline :drive :duty :base-difficulty 2})
+                   (r-ev ds {:type :test/buy-die :payment :momentum})
+                   (r-ev ds {:type :test/buy-die :payment :momentum})
+                   (r-ev ds {:type :test/buy-die :payment :momentum})
+                   (r-ev ds {:type :test/rule-statement :ruling :applies})
+                   (r-ev ds {:type :test/add-automatic-successes
+                             :kind :determination :successes 2})
+                   (r-ev ds {:type :test/roll}))
+        res-5d20 (get-in p-5d20 [:pending-test 1 :result])
+        p-no-dice-left (-> base
+                           (r-ev ds {:type :test/declare :actor-id :hero
+                                     :skill :discipline :drive :duty :base-difficulty 2})
+                           (r-ev ds {:type :test/rule-statement :ruling :applies})
+                           (r-ev ds {:type :test/add-automatic-successes
+                                     :kind :determination :successes 2})
+                           (r-ev ds {:type :test/add-automatic-successes
+                                     :kind :determination :successes 2}))
+        rej-no-die (r-code ds p-no-dice-left
+                           {:type :test/add-automatic-successes
+                            :kind :determination :successes 2})
+        p-prepaid-full (-> base
+                           (r-ev ds {:type :char/spend-determination :char-id :hero
+                                     :drive :duty :aligned? true :effect :automatic-1})
+                           (r-ev ds {:type :char/spend-determination :char-id :hero
+                                     :drive :duty :aligned? true :effect :automatic-1})
+                           (r-ev ds {:type :test/declare :actor-id :hero
+                                     :skill :discipline :drive :duty :base-difficulty 2})
+                           (r-ev ds {:type :test/rule-statement :ruling :applies}))
+        rej-prepaid-full (r-code ds p-prepaid-full
+                                 {:type :test/add-automatic-successes
+                                  :kind :determination :successes 2})]
+    (check "R1: 2d20 + Determination rolls exactly 1 die and adds 2 auto successes"
+           [1 1 2 false]
+           [(count (:dice res-2d20))
+            (ctest/replaced-dice (second (:pending-test p-2d20)))
+            (:automatic-successes res-2d20)
+            (boolean (get-in p-2d20 [:pending-test 1 :automatic-successes 0
+                                     :source :table-divergence?]))])
+    (check "R1: 5d20 + Determination rolls exactly 4 dice"
+           [4 1 2]
+           [(count (:dice res-5d20))
+            (ctest/replaced-dice (second (:pending-test p-5d20)))
+            (:automatic-successes res-5d20)])
+    (check "R1: reject Determination when no unreplaced die is left (2 replaced on 2d20)"
+           [:invalid :test/no-unreplaced-die]
+           rej-no-die)
+    (check "R1: reject Determination when prepaid auto-1 credits already fill the 2d20 pool"
+           [:invalid :test/no-unreplaced-die]
+           rej-prepaid-full)))
+
+(deftest ruling-1-determination-keep-dice-table-variant-test
+  (let [ds (dune-dataset)
+        base (assoc (ruling-party)
+                    :pool-policy {:determination-form :plus-two-keep-dice})
+        strat (ctest/determination-strategy base)
+        p-2d20 (-> base
+                   (r-ev ds {:type :test/declare :actor-id :hero
+                             :skill :discipline :drive :duty :base-difficulty 2})
+                   (r-ev ds {:type :test/rule-statement :ruling :applies})
+                   (r-ev ds {:type :test/add-automatic-successes
+                             :kind :determination :successes 2})
+                   (r-ev ds {:type :test/roll}))
+        res-2d20 (get-in p-2d20 [:pending-test 1 :result])
+        p-5d20 (-> base
+                   (r-ev ds {:type :test/declare :actor-id :hero
+                             :skill :discipline :drive :duty :base-difficulty 2})
+                   (r-ev ds {:type :test/buy-die :payment :momentum})
+                   (r-ev ds {:type :test/buy-die :payment :momentum})
+                   (r-ev ds {:type :test/buy-die :payment :momentum})
+                   (r-ev ds {:type :test/rule-statement :ruling :applies})
+                   (r-ev ds {:type :test/add-automatic-successes
+                             :kind :determination :successes 2})
+                   (r-ev ds {:type :test/roll}))
+        res-5d20 (get-in p-5d20 [:pending-test 1 :result])
+        det-ledger (last (filter #(= :determination (:pool %)) (:pool-ledger p-2d20)))]
+    (check "R1 variant: :plus-two-keep-dice is marked :table-divergence? true and keeps all dice"
+           [:plus-two-keep-dice true true true 2 0 5 0]
+           [(:form strat)
+            (true? (:table-divergence? strat))
+            (true? (get-in p-2d20 [:pending-test 1 :automatic-successes 0
+                                   :source :table-divergence?]))
+            (true? (get-in det-ledger [:source :table-divergence?]))
+            (count (:dice res-2d20))
+            (ctest/replaced-dice (second (:pending-test p-2d20)))
+            (count (:dice res-5d20))
+            (ctest/replaced-dice (second (:pending-test p-5d20)))])))
+
+(deftest ruling-2-die-rerolled-at-most-once-test
+  (let [ds (dune-dataset)
+        base (ruling-party)
+        rolled (-> base
+                   (r-ev ds {:type :test/declare :actor-id :hero
+                             :skill :discipline :drive :duty :base-difficulty 2})
+                   (r-ev ds {:type :test/rule-statement :ruling :applies})
+                   (r-ev ds {:type :test/roll :dice [18 19]}))
+        after-adv (r-ev rolled ds {:type :test/reroll :talent-id :advisor
+                                   :source-actor-id :ally-pc :die-idx 0 :die 15})
+        t2t-same (r-code ds after-adv {:type :test/reroll :talent-id :pranabindu
+                                       :source-actor-id :hero :die-idx 0 :die 3})
+        t2t-other (r-ev after-adv ds {:type :test/reroll :talent-id :pranabindu
+                                      :source-actor-id :hero :die-idx 1 :die 4})
+        full-after-all (r-code ds t2t-other {:type :test/reroll :talent-id :bolster
+                                             :source-actor-id :ally-pc})
+        t2det-same (r-code ds after-adv {:type :char/spend-determination
+                                         :char-id :hero :drive :duty
+                                         :effect :reroll :reroll-indices [0] :dice [2]})
+        t2det-other (r-code ds after-adv {:type :char/spend-determination
+                                          :char-id :hero :drive :duty
+                                          :effect :reroll :reroll-indices [1] :dice [2]})
+        after-det (r-ev rolled ds {:type :char/spend-determination
+                                   :char-id :hero :drive :duty
+                                   :effect :reroll :reroll-indices [0] :dice [14]})
+        det2t-same (r-code ds after-det {:type :test/reroll :talent-id :advisor
+                                         :source-actor-id :ally-pc :die-idx 0 :die 2})
+        det2det-same (r-code ds after-det {:type :char/spend-determination
+                                           :char-id :hero :drive :duty
+                                           :effect :reroll :reroll-indices [0] :dice [2]})
+        after-bolster (r-ev rolled ds {:type :test/reroll :talent-id :bolster
+                                       :source-actor-id :ally-pc :dice [16 17]})
+        bolster2det (r-code ds after-bolster {:type :char/spend-determination
+                                              :char-id :hero :drive :duty
+                                              :effect :reroll :reroll-indices [0] :dice [2]})
+        bolster2adv (r-code ds after-bolster {:type :test/reroll :talent-id :advisor
+                                              :source-actor-id :ally-pc :die-idx 1 :die 2})]
+    (check "R2: pending-test reroll lock holds across talent->talent, talent->det, det->talent, det->det, full"
+           [[:invalid :test/die-already-rerolled]
+            [15 4]
+            [:invalid :test/die-already-rerolled]
+            [:invalid :test/die-already-rerolled]
+            :valid
+            [:invalid :test/die-already-rerolled]
+            [:invalid :test/die-already-rerolled]]
+           [t2t-same
+            (get-in t2t-other [:pending-test 1 :result :dice])
+            full-after-all
+            t2det-same
+            t2det-other
+            det2t-same
+            det2det-same])
+    (check "R2: full-pool reroll locks every die against subsequent Determination and talent rerolls"
+           [[:invalid :test/die-already-rerolled] [:invalid :test/die-already-rerolled]]
+           [bolster2det bolster2adv])))
+
+(deftest ruling-3-bonus-dice-cap-timing-and-cost-test
+  (let [ds (dune-dataset)
+        base (assoc (ruling-party) :pools {:momentum 6 :threat 0})
+        d0 (r-ev base ds {:type :test/declare :actor-id :hero
+                          :skill :battle :drive :duty :base-difficulty 2})
+        d1 (r-ev d0 ds {:type :test/buy-die :payment :momentum})
+        d2 (r-ev d1 ds {:type :test/buy-die :payment :momentum})
+        d3 (r-ev d2 ds {:type :test/buy-die :payment :momentum})
+        d4-cap (r-code ds d3 {:type :test/buy-die :payment :momentum})
+        d3-rolled (r-ev d3 ds {:type :test/roll})
+        t0 (r-ev base ds {:type :test/declare :actor-id :hero
+                          :skill :battle :drive :duty :base-difficulty 2})
+        t1 (r-ev t0 ds {:type :test/buy-die :payment :threat})
+        t2 (r-ev t1 ds {:type :test/buy-die :payment :threat})
+        t3 (r-ev t2 ds {:type :test/buy-die :payment :threat})
+        t4-cap (r-code ds t3 {:type :test/buy-die :payment :threat})
+        m0 (r-ev base ds {:type :test/declare :actor-id :hero
+                          :skill :battle :drive :duty :base-difficulty 2})
+        m1 (r-ev m0 ds {:type :test/buy-die :payment :momentum})
+        m2 (r-ev m1 ds {:type :test/buy-die :payment :threat})
+        m3 (r-ev m2 ds {:type :test/buy-die :payment :momentum})
+        m4-cap (r-code ds m3 {:type :test/buy-die :payment :threat})
+        rolled-1 (r-ev d0 ds {:type :test/roll :dice [5 6]})
+        buy-after-roll (r-code ds rolled-1 {:type :test/buy-die :payment :momentum})
+        resolved-1 (r-ev rolled-1 ds {:type :test/commit})
+        buy-after-commit (r-code ds resolved-1 {:type :test/buy-die :payment :momentum})]
+    (check "R3: Momentum bonus dice cost 1, 2, 3, cap at 3, roll 5 dice"
+           [5 3 0 [:invalid :bonus-cap] 5]
+           [(get-in d1 [:pools :momentum])
+            (get-in d2 [:pools :momentum])
+            (get-in d3 [:pools :momentum])
+            d4-cap
+            (count (get-in d3-rolled [:pending-test 1 :result :dice]))])
+    (check "R3: Threat bonus dice cost +1, +2, +3 and cap at 3"
+           [1 3 6 [:invalid :bonus-cap]]
+           [(get-in t1 [:pools :threat])
+            (get-in t2 [:pools :threat])
+            (get-in t3 [:pools :threat])
+            t4-cap])
+    (check "R3: Mixed Momentum/Threat bonus dice follow 1/2/3 ladder and cap at 3"
+           [5 2 2 [:invalid :bonus-cap]]
+           [(get-in m1 [:pools :momentum])
+            (get-in m2 [:pools :threat])
+            (get-in m3 [:pools :momentum])
+            m4-cap])
+    (check "R3: bonus dice cannot be bought after rolling or committing"
+           [[:invalid :test/invalid-state] [:invalid :test/invalid-state]]
+           [buy-after-roll buy-after-commit])))
+
+(deftest ruling-6-multiple-determination-spends-require-aligned-statement-test
+  (let [ds (dune-dataset)
+        base (ruling-party)
+        p-pre-and-reroll (-> base
+                             (r-ev ds {:type :test/declare :actor-id :hero
+                                       :skill :discipline :drive :duty :base-difficulty 2})
+                             (r-ev ds {:type :test/rule-statement :ruling :applies})
+                             (r-ev ds {:type :test/add-automatic-successes
+                                       :kind :determination :successes 2})
+                             (r-ev ds {:type :test/roll :dice [18]})
+                             (r-ev ds {:type :char/spend-determination
+                                       :char-id :hero :drive :duty
+                                       :effect :reroll :reroll-indices [0] :dice [2]}))
+        p-two-preroll (-> base
+                          (r-ev ds {:type :test/declare :actor-id :hero
+                                    :skill :discipline :drive :duty :base-difficulty 2})
+                          (r-ev ds {:type :test/buy-die :payment :momentum})
+                          (r-ev ds {:type :test/rule-statement :ruling :applies})
+                          (r-ev ds {:type :test/add-automatic-successes
+                                    :kind :determination :successes 2})
+                          (r-ev ds {:type :test/add-automatic-successes
+                                    :kind :determination :successes 2})
+                          (r-ev ds {:type :test/roll}))
+        decl-unruled (r-ev base ds {:type :test/declare :actor-id :hero
+                                    :skill :discipline :drive :duty :base-difficulty 2})
+        rej-pre-unruled (r-code ds decl-unruled
+                                {:type :test/add-automatic-successes
+                                 :kind :determination :successes 2})
+        rolled-unruled (r-ev decl-unruled ds {:type :test/roll :dice [18 19]})
+        rej-reroll-unruled (r-code ds rolled-unruled
+                                   {:type :char/spend-determination
+                                    :char-id :hero :drive :duty
+                                    :effect :reroll :reroll-indices [0] :dice [2]})
+        decl-blank (-> base
+                       (r-ev ds {:type :test/declare :actor-id :hero
+                                 :skill :discipline :drive :power :base-difficulty 2})
+                       (r-ev ds {:type :test/rule-statement :ruling :applies}))
+        rej-pre-blank (r-code ds decl-blank
+                              {:type :test/add-automatic-successes
+                               :kind :determination :successes 2})
+        rolled-blank (r-ev decl-blank ds {:type :test/roll :dice [18 19]})
+        rej-reroll-blank (r-code ds rolled-blank
+                                 {:type :char/spend-determination
+                                  :char-id :hero :drive :power
+                                  :effect :reroll :reroll-indices [0] :dice [2]})
+        p-first-ok (-> base
+                       (r-ev ds {:type :test/declare :actor-id :hero
+                                 :skill :discipline :drive :duty :base-difficulty 2})
+                       (r-ev ds {:type :test/rule-statement :ruling :applies})
+                       (r-ev ds {:type :test/add-automatic-successes
+                                 :kind :determination :successes 2})
+                       (r-ev ds {:type :test/roll :dice [18]}))
+        rej-second-blank-drive (r-code ds p-first-ok
+                                       {:type :char/spend-determination
+                                        :char-id :hero :drive :power
+                                        :effect :reroll :reroll-indices [0] :dice [2]})]
+    (check "R6: multiple Determination spends on one test are allowed (pre-roll + reroll, and 2x pre-roll)"
+           [1 2 1 2 4 1]
+           [(get-in p-pre-and-reroll [:characters :hero :determination])
+            (ctest/determination-spend-count (second (:pending-test p-pre-and-reroll)))
+            (get-in p-two-preroll [:characters :hero :determination])
+            (ctest/determination-spend-count (second (:pending-test p-two-preroll)))
+            (get-in p-two-preroll [:pending-test 1 :result :automatic-successes])
+            (count (get-in p-two-preroll [:pending-test 1 :result :dice]))])
+    (check "R6: every Determination spend requires an aligned, non-blank drive statement"
+           [[:invalid :test/statement-not-applies]
+            [:invalid :test/statement-not-applies]
+            [:invalid :determination/unaligned]
+            [:invalid :determination/unaligned]
+            [:invalid :determination/drive-mismatch]]
+           [rej-pre-unruled
+            rej-reroll-unruled
+            rej-pre-blank
+            rej-reroll-blank
+            rej-second-blank-drive])))
 
 (defn -main [& _args]
   (run-ns-main! 'depthcrawl.characters-test))

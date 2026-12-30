@@ -145,10 +145,11 @@
 ;;                :automatic-successes-replace-dice? true}}
 (defn pool-policy [party] (or (:pool-policy party) {}))
 
-;; ---------- Determination policy (Batch C, gaps 82 & 83) ----------
+;; ---------- Determination policy (Batch C, gaps 82 & 83; Issue 25) ----------
 ;; Data-directed strategy table keyed by `:determination-form`, holding
 ;; behavior functions directly so callers never branch on `:mode`:
-;;   :plus-two-aligned     (default: +2 auto successes, statement applies)
+;;   :plus-two-aligned     (default, RAW: replaces 1 die in pool as rolled 1 = +2 successes, statement applies)
+;;   :plus-two-keep-dice   (opt-in table divergence: +2 auto successes while still rolling every die)
 ;;   :plus-one             (E18/Garblag table policy: +1 auto success, statement applies)
 ;;   :convert-die-auto-one (Kanly table policy: pending/post-roll conversion to face 1,
 ;;                          statement applies; stored in :pending-conversion, never as
@@ -188,10 +189,11 @@
    {:form :plus-two-aligned
     :successes 2
     :requires-statement? true
+    :replaces-dice? true
     :table-divergence? false
     :label "Automatic Successes +2 (Determination)"
     :ledger-label "Determination"
-    :teach-copy "Spend 1 Determination when your Drive Statement applies: +2 successes."
+    :teach-copy "Spend 1 Determination when your Drive Statement applies: one die in the pool is fixed at 1 (+2 successes) and not rolled."
     :guard-cap-fn (fn [t]
                     (when (> (+ (auto-total t) 2) 5)
                       {:code :test/auto-cap :msg "Automatic successes capped at 5."}))
@@ -200,12 +202,32 @@
                          (when (not= s 2)
                            {:code :test/bad-auto
                             :msg "Determination under plus-two-aligned policy grants +2."})))
-    :apply-fn (fn [party t cmd seq-n replace?]
-                (append-det-auto-successes 2 :plus-two-aligned false party t cmd seq-n replace?))}
+    :apply-fn (fn [party t cmd seq-n _replace?]
+                (append-det-auto-successes 2 :plus-two-aligned false party t cmd seq-n true))}
+   :plus-two-keep-dice
+   {:form :plus-two-keep-dice
+    :successes 2
+    :requires-statement? true
+    :replaces-dice? false
+    :table-divergence? true
+    :label "Automatic Successes +2 (Determination, keep dice, table policy)"
+    :ledger-label "Determination (+2, keep dice)"
+    :teach-copy "Spend 1 Determination when your Drive Statement applies (table divergence): +2 automatic successes while still rolling every die in the pool."
+    :guard-cap-fn (fn [t]
+                    (when (> (+ (auto-total t) 2) 5)
+                      {:code :test/auto-cap :msg "Automatic successes capped at 5."}))
+    :validate-cmd-fn (fn [cmd]
+                       (let [s (or (:successes cmd) 2)]
+                         (when (not= s 2)
+                           {:code :test/bad-auto
+                            :msg "Determination under plus-two-keep-dice policy grants +2."})))
+    :apply-fn (fn [party t cmd seq-n _replace?]
+                (append-det-auto-successes 2 :plus-two-keep-dice true party t cmd seq-n false))}
    :plus-one
    {:form :plus-one
     :successes 1
     :requires-statement? true
+    :replaces-dice? false
     :table-divergence? true
     :label "Automatic Success +1 (Determination, table policy)"
     :ledger-label "Determination (+1)"
@@ -224,6 +246,7 @@
    {:form :convert-die-auto-one
     :successes 2
     :requires-statement? true
+    :replaces-dice? false
     :table-divergence? true
     :label "Convert Die to 1 (Determination, table policy)"
     :ledger-label "Determination (convert die to 1)"
@@ -327,6 +350,16 @@
   (reduce + 0 (map #(or (:replaces-dice %) 0)
                    (:automatic-successes t))))
 
+(defn unreplaced-dice-remaining
+  "Count of dice in the declared pool not yet replaced by automatic-success
+   entries or matching prepaid Determination automatic-1 credits."
+  [party t]
+  (let [pool-size (v/clamp (+ 2 (total-extra-dice t)) 2 5)
+        prepaid (if (= :applies (get-in t [:statement :ruling]))
+                  (count (pools/matching-auto-one-credits party (:actor-id t) (:drive t)))
+                  0)]
+    (max 0 (- pool-size (replaced-dice t) prepaid))))
+
 (defn- has-talent? [party actor-id talent-id]
   (boolean (some #(= talent-id (:id %))
                  (:talents (get (:characters party) actor-id)))))
@@ -428,6 +461,10 @@
                         {:code :determination/unaligned :msg "No drive statement."}
                         (< (or (:determination a) 0) 1)
                         {:code :determination/insufficient :msg "No Determination remaining."}
+                        (and (:replaces-dice? strat)
+                             (not (pos? (unreplaced-dice-remaining party t))))
+                        {:code :test/no-unreplaced-die
+                         :msg "No unreplaced die left in the pool for Determination."}
                         :else ((:guard-cap-fn strat) t))))
     :to-cmd (fn [party _]
               (let [strat (determination-strategy party)]

@@ -2476,8 +2476,8 @@
              (get-in r4-ord-move [:conflict :next-action-diff-mod])
              r4-skip-diff
              (true? (get-in r4-skip-decl [:pending-test 1 :intent :table-divergence?]))])
-     (check "PR23-R3 #5 NPC 3-Threat Determination always replaces 1 die (2d20 rolls 1 die), rejects if none left, PC default unchanged"
-            [1 1 [:invalid :test/no-dice-to-replace] 3 nil]
+     (check "PR23-R3 #5 NPC 3-Threat Determination always replaces 1 die (2d20 rolls 1 die), rejects if none left, PC default replaces 1 die (Issue #25)"
+            [1 1 [:invalid :test/no-dice-to-replace] 3 1]
             [(get-in r5-one [:pending-test 1 :automatic-successes 0 :replaces-dice])
              (count (get-in r5-rolled [:pending-test 1 :result :dice]))
              r5-none-left-rej

@@ -606,6 +606,7 @@
                               :pending-opposing-shift? false
                               :pending-enemy-shift? false
                               :extra-action-granted? false
+                              :extra-move-forbidden? false
                               :asset-moves-this-turn 0
                               :asset-move-limit (or asset-move-limit 1)
                               :talent-uses {}
@@ -682,6 +683,7 @@
                   (-> s0
                       (assoc-in [:conflict :round] round)
                       (assoc-in [:conflict :asset-moves-this-turn] 0)
+                      (assoc-in [:conflict :extra-move-forbidden?] false)
                       (assoc-in [:conflict :acted-actors] #{})
                       (assoc-in [:conflict :extra-action-grant] nil)
                       (assoc-in [:conflict :extra-action-granted?] false)
@@ -1262,6 +1264,7 @@
       (not (:passed? result))
       [:valid (-> (cleanup-prepaid party)
                   (assoc-in [:conflict :can-keep-initiative?] false)
+                  (assoc-in [:conflict :extra-move-forbidden?] true)
                   (assoc-in [:conflict :pending-enemy-shift?] true)
                   (update-in [:conflict :asset-moves-this-turn] (fn [n] (inc (or n 0)))))]
       :else
@@ -1734,6 +1737,11 @@
             (v/require-pred (fn [_] (nil? restr-err))
                             (or restr-err {:code :conflict/asset-immobile})))
            (v/result-bind
+            (v/require-pred (fn [_] (not (and over-limit?
+                                              (:extra-move-forbidden? conflict))))
+                            {:code :conflict/extra-move-forbidden
+                             :msg "Extra movement is forbidden this turn after a failed subtle or bold move."}))
+           (v/result-bind
             (v/require-pred (fn [_] (not (and over-limit? (character/pool-access-none? payer)
                                               (some? extra-move-payment))))
                             {:code :pool/no-pool-access
@@ -1892,6 +1900,11 @@
         (v/result-bind
          (v/require-pred (fn [_] (nil? restr-err))
                          (or restr-err {:code :conflict/asset-immobile})))
+        (v/result-bind
+         (v/require-pred (fn [_] (not (and over-limit?
+                                           (:extra-move-forbidden? conflict))))
+                         {:code :conflict/extra-move-forbidden
+                          :msg "Extra movement is forbidden this turn after a failed subtle or bold move."}))
         (v/result-bind
          (v/require-pred (fn [_] (not (and over-limit? (character/pool-access-none? payer)
                                            (some? extra-move-payment))))
@@ -2516,6 +2529,7 @@
        [:valid (-> s0
                    (assoc-in [:conflict :active-actor] nil)
                    (assoc-in [:conflict :asset-moves-this-turn] 0)
+                   (assoc-in [:conflict :extra-move-forbidden?] false)
                    (assoc-in [:conflict :extra-action-grant] nil)
                    (assoc-in [:conflict :extra-action-granted?] false)
                    (clear-opposing-initiative-lock side))]))))
@@ -2574,6 +2588,7 @@
     (-> state
         (assoc-in [:conflict :active-actor] actor-id)
         (assoc-in [:conflict :asset-moves-this-turn] 0)
+        (assoc-in [:conflict :extra-move-forbidden?] false)
         (cond-> (some? actor-id)
           (update-in [:conflict :acted-actors] (fn [a] (conj (set a) actor-id))))
         ;; Always consume (when used) or expire (on any unrelated turn) the immediate grant
@@ -2923,6 +2938,9 @@
     :guard-fn (fn [_ party ctx]
                 (cond (nil? (:conflict party))
                       {:code :conflict/none :msg "No active Conflict."}
+                      (get-in party [:conflict :extra-move-forbidden?])
+                      {:code :conflict/extra-move-forbidden
+                       :msg "Extra movement is forbidden this turn after a failed subtle or bold move."}
                       (nil? (:asset-id ctx))
                       {:code :conflict/unknown-asset
                        :msg "Select an asset for the extra move."}
@@ -2943,6 +2961,9 @@
     :guard-fn (fn [_ party ctx]
                 (cond (nil? (:conflict party))
                       {:code :conflict/none :msg "No active Conflict."}
+                      (get-in party [:conflict :extra-move-forbidden?])
+                      {:code :conflict/extra-move-forbidden
+                       :msg "Extra movement is forbidden this turn after a failed subtle or bold move."}
                       (nil? (:asset-id ctx))
                       {:code :conflict/unknown-asset
                        :msg "Select an asset for the extra move."}
@@ -2961,6 +2982,9 @@
     :guard-fn (fn [_ party ctx]
                 (cond (nil? (:conflict party))
                       {:code :conflict/none :msg "No active Conflict."}
+                      (get-in party [:conflict :extra-move-forbidden?])
+                      {:code :conflict/extra-move-forbidden
+                       :msg "Extra movement is forbidden this turn after a failed subtle or bold move."}
                       (nil? (:asset-id ctx))
                       {:code :conflict/unknown-asset
                        :msg "Select an asset for the extra move."}
@@ -3042,6 +3066,7 @@
                                              (when (= :keep-initiative reason) side))
                                    (assoc-in [:conflict :initiative-holder] side)
                                    (assoc-in [:conflict :asset-moves-this-turn] 0)
+                                   (assoc-in [:conflict :extra-move-forbidden?] false)
                                    (mode-fn (assoc spec :actor-id actor-id :source reason)))
                          (= :keep-initiative reason)
                          (assoc-in [:conflict :last-keep-payment]
