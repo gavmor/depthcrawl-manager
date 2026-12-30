@@ -661,6 +661,12 @@
                 price-pool (:pool base-price)
                 price-dir (or (:direction base-price) :spend)
                 price-amt (:amount base-price)
+                own-fresh-ok? (and base-price
+                                   (= :ally (:side payer))
+                                   (pools/pool-access-none? payer)
+                                   (= :momentum price-pool)
+                                   (= :spend price-dir)
+                                   (>= (pools/own-fresh-for-actor party actor-id) price-amt))
                 bump-talent-use (fn [p]
                                   (if (and (:talent-id spec) uses-per-scene)
                                     (update-in p [:scene-talent-uses-by-actor actor-id (:talent-id spec)]
@@ -679,10 +685,11 @@
               (invalid :talent/allied-npc-ruling-required
                        "Allied NPC Threat-gain talent pricing (e.g. Rapid Recovery) is ambiguous in the rulebooks; requires an explicit GM ruling (:gm-override? true).")
               (and base-price (= :spend price-dir) (not (:price-override? spec))
-                   (pools/pool-access-none? payer))
+                   (pools/pool-access-none? payer) (not own-fresh-ok?))
               (invalid :pool/no-pool-access
                        "Allied NPC has no pool access without player agreement.")
               (and base-price (= :spend price-dir) (not (:price-override? spec))
+                   (not own-fresh-ok?)
                    (< (pools/available-for-spend party price-pool pside)
                       price-amt))
               (invalid :pool/insufficient

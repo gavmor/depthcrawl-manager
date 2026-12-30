@@ -3024,8 +3024,14 @@
         remove-trait-rec (when remove-trait-id (traits/find-trait party remove-trait-id))
         ext-id (when (= :extended-task-progress (:on cmd))
                  (or (:extended-task-id cmd) (:extended-task-id t)))
-        ext-task (when ext-id (get-in party [:extended-tests ext-id]))]
+        ext-task (when ext-id (get-in party [:extended-tests ext-id]))
+        success-at-cost? (or (true? (get-in t [:result :success-at-cost?]))
+                             (and (= (:id t) (get-in party [:last-skill-test :test-id]))
+                                  (true? (get-in party [:last-skill-test :success-at-cost?]))))]
     (cond
+      success-at-cost?
+      (invalid :test/success-at-cost-no-momentum
+               "Momentum cannot be spent to improve a skill test that succeeded at a cost (Core 163).")
       (nil? item) (invalid :test/unknown-spend "Unknown surplus spend.")
       (not (and (integer? amount) (pos? amount)))
       (invalid :test/bad-amount "Spend amount must be a positive integer.")
@@ -3066,6 +3072,11 @@
                                 (= :momentum raw-pool))
                          :threat
                          raw-pool)
+            own-fresh-allowed? (and (= :ally (:side payer))
+                                    (pools/pool-access-none? payer)
+                                    (= :spend spend-dir)
+                                    (= :momentum spend-pool)
+                                    (pos? (pools/own-fresh-for-actor party (:actor-id t))))
             spend-label (or (:label cmd) (:label item) (:verb item))
             spend-id (keyword (str "sp-" (or (:id t) 0) "-" (count (:surplus-spends t))))
             spend-src (cond-> {:kind :pending-test
@@ -3074,7 +3085,7 @@
                                :menu-id (:id item)
                                :talent-id (:talent-id item)}
                         (:rationale cmd) (assoc :rationale (:rationale cmd)))]
-        (if (pools/pool-access-none? payer)
+        (if (and (pools/pool-access-none? payer) (not own-fresh-allowed?))
           (invalid :pool/no-pool-access
                    "Allied NPC has no pool access without player agreement.")
           (let [pay-res (if (= :gain spend-dir)
@@ -3097,8 +3108,11 @@
                (let [ledger-added? (> (count (:pool-ledger p))
                                       (count (:pool-ledger party)))
                      seq-n (when ledger-added? (:seq (peek (:pool-ledger p))))
-                     fresh-used (max 0 (- (pools/fresh-for-side party pside)
-                                          (pools/fresh-for-side p pside)))
+                     fresh-used (if own-fresh-allowed?
+                                  (max 0 (- (pools/own-fresh-for-actor party (:actor-id t))
+                                            (pools/own-fresh-for-actor p (:actor-id t))))
+                                  (max 0 (- (pools/fresh-for-side party pside)
+                                            (pools/fresh-for-side p pside))))
                      spend (cond-> {:spend-id spend-id
                                     :on (:on cmd) :amount amount :label (:label cmd)
                                     :seq seq-n}
@@ -3718,6 +3732,11 @@
                             (integer? (:amount a))
                             (pos? (:amount a))))]
     (cond
+      (or (true? (get-in t [:result :success-at-cost?]))
+          (and (= (:id t) (get-in party [:last-skill-test :test-id]))
+               (true? (get-in party [:last-skill-test :success-at-cost?]))))
+      (invalid :test/success-at-cost-no-momentum
+               "Momentum cannot be spent to improve a skill test that succeeded at a cost (Core 163).")
       (not (true? (:allow-distributed-successes? policy)))
       (invalid :test/distributed-successes-disabled
                "Distributed successes is a table variant (opt in via :pool-policy {:allow-distributed-successes? true}). Use Momentum spends or :extended-task-progress for RAW.")

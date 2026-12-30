@@ -336,7 +336,19 @@
                                         p))
                                     raw-prices)
                               raw-prices)
-            any-spend? (some #(= :spend (:direction %)) resolved-prices)]
+            any-spend? (some #(= :spend (:direction %)) resolved-prices)
+            mom-spend-total (reduce + 0 (map :amount
+                                             (filter #(and (= :spend (:direction %))
+                                                           (= :momentum (:pool %)))
+                                                     resolved-prices)))
+            only-mom-spends? (every? #(or (not= :spend (:direction %))
+                                          (= :momentum (:pool %)))
+                                     resolved-prices)
+            ally-own-fresh-ok? (and (= :ally (:side payer))
+                                    (pools/pool-access-none? payer)
+                                    only-mom-spends?
+                                    (<= mom-spend-total
+                                        (pools/own-fresh-for-actor party actor-id)))]
         (cond
           (and item-actor cmd-actor (not= item-actor cmd-actor))
           (invalid :talent/actor-mismatch
@@ -355,7 +367,7 @@
           (and cap (>= used cap))
           (invalid :talent/scene-budget-exhausted
                    (str (:label tdef) " is limited to " cap " use(s) per scene per character."))
-          (and any-spend? (pools/pool-access-none? payer))
+          (and any-spend? (pools/pool-access-none? payer) (not ally-own-fresh-ok?))
           (invalid :pool/no-pool-access
                    "Actor has no pool access to pay this spend.")
           :else
@@ -396,12 +408,18 @@
              (let [label (descriptors/label-of desc party tagged)
                    payer (when actor-id (pools/payer-for party actor-id))
                    pside (when payer (pools/pool-side payer))
+                   ally-own-fresh? (and payer (= :ally (:side payer))
+                                        (pools/pool-access-none? payer))
                    ;; validate every pool before any movement, so a
                    ;; mixed price never half-charges
                    short (first (filter (fn [p]
                                           (and (= :spend (:direction p))
-                                               (< (if (and (contains? #{:momentum :threat} (:pool p)) pside)
+                                               (< (cond
+                                                    (and ally-own-fresh? (= :momentum (:pool p)))
+                                                    (pools/own-fresh-for-actor party actor-id)
+                                                    (and (contains? #{:momentum :threat} (:pool p)) pside)
                                                     (pools/available-for-spend party (:pool p) pside)
+                                                    :else
                                                     (get-in party [:pools (:pool p)] 0))
                                                   (:amount p))))
                                         prices))]
@@ -415,10 +433,11 @@
                              acc
                              (fn [p]
                                (if (and (= :spend (:direction price))
-                                        (contains? #{:momentum :threat} (:pool price))
-                                        pside)
+                                        (or (and (contains? #{:momentum :threat} (:pool price)) pside)
+                                            (and ally-own-fresh? (= :momentum (:pool price)))))
                                  (pools/spend-with-fresh
-                                  p {:pool (:pool price) :amount (:amount price) :side pside
+                                  p {:pool (:pool price) :amount (:amount price)
+                                     :side pside :pool-access (:pool-access payer)
                                      :reason (:reason desc) :label label
                                      :source (cond-> {:kind :banked-item
                                                       :item-id (:item-id cmd)
