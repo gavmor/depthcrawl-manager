@@ -17,30 +17,26 @@
             [depthcrawl.character.traits :as traits]
             [depthcrawl.character.house :as house]
             [depthcrawl.character.advancement :as advancement]
-            [kit.resource :as kres]
-            [kit.ui-facade :as facade]))
+            [kit.resource :as kres]))
 
 (def ^:private ui-tables (kres/read-edn! "depthcrawl/ui-tables.edn"))
 
 (defn facade-row
-  "Wrap a descriptor row in a kit.ui-facade constructor:
+  "Annotate a descriptor row with a plain action data map:
    projections declare consequence, panes render it. Disabled
    rows carry their reason; destructive rows carry confirm
    gravity; no descriptor row is ever primary."
   [row]
-  (assoc row :descriptor
-         (cond
-           (:disabled-reason row)
-           (facade/disabled-action (:id row) (:label row)
-                                   (or (:consequence row)
-                                       :state-changing)
-                                   (:cmd row)
-                                   (:disabled-reason row))
-           (= :destructive (:consequence row))
-           (facade/destructive (:id row) (:label row) (:cmd row))
-           :else
-           (facade/state-changing (:id row) (:label row)
-                                  (:cmd row)))))
+  (let [consequence (or (:consequence row) :state-changing)
+        dr          (:disabled-reason row)
+        desc        (cond-> {:id          (:id row)
+                             :label       (or (:label row) "")
+                             :consequence consequence
+                             :cmd         (:cmd row)}
+                      dr (assoc :disabled-reason dr)
+                      (= :destructive consequence)
+                      (assoc :confirm (or (:confirm row) :arm-relabel)))]
+    (assoc row :descriptor desc)))
 
 (defn banked-strip
   "Banked items with their descriptor rows: the quiet strip
@@ -1029,38 +1025,40 @@
                    (nth house-cycle (mod (inc i) (count house-cycle))))
      ;; launchpad (no active campaign): live tabs hidden
      :tabs-visible? active?
-     :tabs [(facade/nav-tab :setup "1 SETUP & PARTY"
-                            (= :setup view))
-            (facade/nav-tab :delve "2 DELVE" (= :delve view))
-            (facade/nav-tab :conflict "3 CONFLICT"
-                            (= :conflict view))]
+     :tabs [{:id :setup :label "1 SETUP & PARTY" :active? (= :setup view)}
+            {:id :delve :label "2 DELVE" :active? (= :delve view)}
+            {:id :conflict :label "3 CONFLICT" :active? (= :conflict view)}]
      ;; presumed-guilty: header = mode tabs + 5 action buttons
      ;; (Setup home is tab 1); world/dataset/seed live in Setup
      :utilities {:quiet? true
                  ;; launchpad: theme only; Save/End Scene/New
                  ;; Session are live-play utilities (law 3)
                  :items (into (if active?
-                                [(facade/benign :save "Save" nil)
-                                 (facade/state-changing
-                                  :end-scene
-                                  "End Scene (-1 Momentum, min 0)"
-                                  nil)
-                                 (facade/state-changing-micro
-                                  :new-session
-                                  "New Session (advancement only; pools carry)"
-                                  nil
-                                  "Advancement only; Momentum/Threat/Determination carry over.")
-                                 (facade/destructive-modal-micro
-                                  :new-adventure
-                                  "New Adventure (Threat reset, Determination refresh)"
-                                  nil
-                                  "Threat = 2 x player count; Determination resets to 1.")]
+                                [{:id :save
+                                  :label "Save"
+                                  :consequence :benign
+                                  :cmd nil}
+                                 {:id :end-scene
+                                  :label "End Scene (-1 Momentum, min 0)"
+                                  :consequence :state-changing
+                                  :cmd nil}
+                                 {:id :new-session
+                                  :label "New Session (advancement only; pools carry)"
+                                  :consequence :state-changing
+                                  :cmd nil
+                                  :micro "Advancement only; Momentum/Threat/Determination carry over."}
+                                 {:id :new-adventure
+                                  :label "New Adventure (Threat reset, Determination refresh)"
+                                  :consequence :destructive
+                                  :confirm :modal
+                                  :cmd nil
+                                  :micro "Threat = 2 x player count; Determination resets to 1."}]
                                 [])
-                              [(facade/benign
-                                :theme
-                                (if (= :ibad (:theme ui))
-                                  "Parchment" "Ibad Night")
-                                nil)])}
+                              [{:id :theme
+                                :label (if (= :ibad (:theme ui))
+                                         "Parchment" "Ibad Night")
+                                :consequence :benign
+                                :cmd nil}])}
      :confirm-armed (:confirm-armed ui)
      :header-line
      (str "Depthcrawl Manager -- " (:setting/title dataset)
@@ -1454,19 +1452,24 @@
      :actions
      (vec (concat
            (when (nil? h)
-             [(facade/state-changing :house-create
-                                     "Create the house"
-                                     {:type :house/create})])
+             [{:id :house-create
+               :label "Create the house"
+               :consequence :state-changing
+               :cmd {:type :house/create}}])
            (when (some? h)
-             [(facade/state-changing :house-add-domain
-                                     "Add domain slot"
-                                     {:type :house/add-domain})
-              (facade/state-changing :house-add-enemy
-                                     "Add enemy house"
-                                     {:type :house/add-enemy})
-              (facade/destructive :house-clear
-                                  "Clear house record"
-                                  {:type :house/clear})])))
+             [{:id :house-add-domain
+               :label "Add domain slot"
+               :consequence :state-changing
+               :cmd {:type :house/add-domain}}
+              {:id :house-add-enemy
+               :label "Add enemy house"
+               :consequence :state-changing
+               :cmd {:type :house/add-enemy}}
+              {:id :house-clear
+               :label "Clear house record"
+               :consequence :destructive
+               :confirm :arm-relabel
+               :cmd {:type :house/clear}}])))
      :confirm-armed (:confirm-armed ui)
      ;; per-character attachments for the active character
      :active-char-id (:active-id party)

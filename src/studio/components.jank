@@ -1,16 +1,13 @@
 (ns studio.components
   "Thin frame-renderer helpers (ADR-011): consumes projected
-   slices' semantic flags and invokes ui.theme tokens /
-   ui.draw primitives. No raw Push/Pop, no color math, no
-   IM_COL32 here -- palettes live in ui.theme, geometry in
-   ui.draw, stack hygiene in theme's try/finally macros.
-   Interactive controls are strictly `kit.ui-facade` descriptor
-   maps rendered by `kit.ui-components/render!` with Dune
-   `(:action-styles ctx)` and Dune domain visual handlers."
+   slices' semantic flags and invokes ui.theme tokens,
+   ui.draw primitives, and kit.imgui immediate-mode widgets.
+   No raw Push/Pop, no color math, no IM_COL32 here -- palettes
+   live in ui.theme, geometry in ui.draw, stack hygiene in
+   theme's try/finally macros and kit.imgui brackets."
   (:require [clojure.string :as str]
-            [kit.ui-components :as kit-ui]
-            [kit.ui-facade :as facade]
-            [kit.ui-tree :as ui-tree]
+            [kit.imgui :as ui]
+            [kit.imgui-logic :as ui-logic]
             [studio.labels :as labels]
             [ui.theme :as theme]
             [ui.draw :as draw])
@@ -23,14 +20,9 @@
                           ui.button button
                           ui.same_line same-line
                           ui.same_line_at same-line-at
-                          ui.button_width button-width
                           ui.dummy dummy
                           ui.text_wrapped text-wrapped
                           ui.button_colored button-colored
-                          ui.begin_tab_bar begin-tab-bar
-                          ui.end_tab_bar end-tab-bar
-                          ui.begin_tab_item begin-tab-item
-                          ui.end_tab_item end-tab-item
                           ui.text_strikethrough text-strikethrough
                           ui.note_nil_label note-nil-label
                           ui.elapsed_seconds elapsed-seconds
@@ -39,21 +31,16 @@
                           ui.pop_style_colors pop-style-colors
                           ui.push_font_default push-font-default
                           ui.pop_font pop-font
-                          ui.begin_child_plain
-                          begin-child-plain
+                          ui.begin_child_plain begin-child-plain
                           ui.separator_text separator-text
-                          ui.begin_table_plain
-                          begin-table-plain
+                          ui.begin_table_plain begin-table-plain
                           ui.indent indent
                           ui.unindent unindent
                           ui.end_child end-child
-                          ui.push_id push-id
-                          ui.pop_id pop-id
                           ui.content_avail_x content-avail-x
                           ui.cursor_pos_x cursor-pos-x
                           ui.table_next_row table-next-row
-                          ui.table_set_column_index
-                          table-set-column-index
+                          ui.table_set_column_index table-set-column-index
                           ui.end_table end-table
                           std.sin sin}))
 
@@ -162,11 +149,8 @@
    layer per zone, filigree reserved for the header): bg is
    an rgb triple from a resolved
    token (rail-bg/white/header-bg) pushed as ChildBg under
-   with-tokens-style scoping via :surface/card + explicit bg
-   override through theme tokens is not expressible for house
-   tints, so bg rides the scoped ChildBg slot directly --
-   still balanced by with-tokens' finally. EndChild is
-   unconditional (theme/with-child)."
+   with-tokens-style scoping via :surface/pane -- balanced by
+   with-tokens' finally. EndChild is unconditional (theme/with-inset)."
   [id x y w h scroll? bg body-fn]
   (when x (set-cursor x y))
   (let [r (assoc-in (resolved)
@@ -176,11 +160,18 @@
       (theme/with-inset id w h scroll?
         (body-fn)))))
 
+(defn inset!
+  "Borderless scoped-token child inset."
+  [id w h scroll? tokens body-fn]
+  (theme/with-tokens (resolved) tokens
+    (theme/with-inset id w h scroll?
+      (body-fn))))
+
 (defn table!
   "Borderless Tables API layout (RowBg only, no Borders
    flags; never deprecated Columns): begin-table-plain,
    body thunk emits table-next-row/table-set-column-index via
-   row!/cell! helpers, end-table in finally when begun."
+   table-row!/table-cell! helpers, end-table in finally when begun."
   [id cols body-fn]
   (when (begin-table-plain id cols)
     (try (body-fn)
@@ -222,31 +213,53 @@
 
 (defn kv! [label value] (text (str label ": " value)))
 
-(defn invalid-badge!
-  "Dev-mode degradation for invalid descriptors: a warning
-   badge, never a thrown frame, never a live control."
-  [errors]
-  (when (seq errors)
-    (threat! (str "[UI descriptor invalid: "
-                  (str/join ", " (map (fn [e] (name (:code e))) errors))
-                  "]"))))
+;; ---------- navigation tabs & pure 2-step destructive confirmation ----------
+
+(defonce ^:private synced-tab-id (atom nil))
 
 (defn tab-bar!
-  "Real ImGui tab bar for MODES ONLY: tabs navigate, never
-   act. Invalid descriptors render as a badge and are not
-   drawn; check-descriptor never throws in the frame."
+  "Real ImGui tab bar for MODES ONLY via `kit.imgui/nav-tabs!`:
+   tabs navigate, never act. Passes `:sync-id` whenever `active-id`
+   changed programmatically (or on first frame) so Dear ImGui's
+   initial tab-0 default cannot override the active view."
   [tabs emit!]
-  (invalid-badge! (facade/check-surface tabs))
-  (theme/with-tab-bar "mode-tabs"
-    (doseq [tab (filter (fn [t] (= :mode (:kind t)))
-                        (facade/valid-descriptors tabs))]
-      ;; label##id binds descriptor :id into ImGui's ID
-      ;; seed: identical labels cannot collide/steal clicks;
-      ;; bridge passes NoPushId, pane renders decoupled below
-      (theme/with-tab-item [selected? (facade/imgui-label tab)
-                            (:active? tab)]
-        (when (and selected? (not (:active? tab)))
-          (emit! {:cmd :view :view (:id tab)}))))))
+  (let [active-id (:id (first (filter :active? tabs)))
+        sync?     (and (some? active-id) (not= active-id @synced-tab-id))]
+    (if sync?
+      (do
+        (reset! synced-tab-id active-id)
+        (ui/nav-tabs! "mode-tabs" tabs active-id {:sync-id active-id}))
+      (when-let [next-id (ui/nav-tabs! "mode-tabs" tabs active-id)]
+        (reset! synced-tab-id next-id)
+        (emit! {:cmd :view :view next-id})))))
+
+(def confirm-ttl-ms
+  "Confirmation arming timeout in milliseconds (4 seconds)."
+  4000.0)
+
+(defn confirm-armed?
+  "Pure check: true iff `armed` is currently armed for `id` at `now-ms`."
+  [armed id now-ms]
+  (boolean
+   (and (map? armed)
+        (some? id)
+        (= id (:id armed))
+        (number? now-ms)
+        (number? (:expires-at-ms armed))
+        (<= now-ms (:expires-at-ms armed)))))
+
+(defn confirm-click
+  "Pure 2-step destructive confirmation transition returning `[armed' outcome]`
+   where `outcome` is `:armed` or `:confirmed` (4000ms TTL)."
+  ([armed id now-ms]
+   (confirm-click armed id now-ms confirm-ttl-ms))
+  ([armed id now-ms window-ms]
+   (if (confirm-armed? armed id now-ms)
+     [nil :confirmed]
+     [{:id id
+       :expires-at-ms (+ (double (or now-ms 0.0))
+                         (double (or window-ms confirm-ttl-ms)))}
+      :armed])))
 
 (defn- now-ms [] (* 1000.0 (elapsed-seconds)))
 
@@ -256,93 +269,161 @@
    passed in as data; clicks emit :ui/set to update it.
    Gravity: :arm-relabel (default) relabels Confirm: ...;
    :modal renders an explicit Confirm/Cancel pair -- higher
-   friction for campaign-wiping blast radius; kit 0.3.22
-   bridge exposes root-level popup primitives. now-ms explicit via frame clock."
+   friction for campaign-wiping blast radius."
   ([label emit! cmd confirm-armed]
    (danger-btn! label emit! cmd confirm-armed :arm-relabel
-                :unspecified-surface))
+                :unspecified-surface nil))
   ([label emit! cmd confirm-armed gravity]
    (danger-btn! label emit! cmd confirm-armed gravity
-                :unspecified-surface))
+                :unspecified-surface nil))
   ([label emit! cmd confirm-armed gravity surface-id]
-   (let [col (c :threat)
+   (danger-btn! label emit! cmd confirm-armed gravity surface-id nil))
+  ([label emit! cmd confirm-armed gravity surface-id widget-id]
+   (let [col        (c :threat)
          ;; confirm scope: [surface-id action-id], so arming
          ;; on one pane cannot confirm a same-labelled action
          ;; on another; shell also clears on view change
-         id [surface-id (str label "|" (pr-str cmd))]
-         now (now-ms)
-         armed? (facade/confirm-armed? confirm-armed id now)
+         id         [surface-id (str label "|" (pr-str cmd))]
+         now        (now-ms)
+         armed?     (confirm-armed? confirm-armed id now)
          set-armed! (fn [v]
                       (emit! {:cmd :ui/set
                               :key :confirm-armed
-                              :value v}))]
+                              :value v}))
+         vis-lbl    (if armed? (str "Confirm: " label) label)
+         btn-lbl    (ui-logic/imgui-label vis-lbl widget-id)]
      (if (and armed? (= :modal gravity))
-       (row! (fn [] (threat! (str "Confirm destructive: "
-                                  label "?")))
+       (row! (fn [] (threat! (str "Confirm destructive: " label "?")))
              (fn [] (when (button-colored
-                           "Confirm" 0.0 (nth col 0)
-                           (nth col 1) (nth col 2))
+                           (ui-logic/imgui-label
+                            "Confirm"
+                            (when widget-id
+                              (str (ui-logic/id->str widget-id) "-confirm")))
+                           0.0 (nth col 0) (nth col 1) (nth col 2))
                       (set-armed! nil)
                       (emit! cmd)))
-             (fn [] (when (button "Cancel")
+             (fn [] (when (button
+                           (ui-logic/imgui-label
+                            "Cancel"
+                            (when widget-id
+                              (str (ui-logic/id->str widget-id) "-cancel"))))
                       (set-armed! nil))))
-       (when (button-colored (if armed?
-                               (str "Confirm: " label)
-                               label)
-                             0.0 (nth col 0) (nth col 1)
-                             (nth col 2))
-         (let [[armed' outcome]
-               (facade/confirm-click confirm-armed id now)]
+       (when (button-colored btn-lbl
+                             0.0 (nth col 0) (nth col 1) (nth col 2))
+         (let [[armed' outcome] (confirm-click confirm-armed id now)]
            (set-armed! armed')
            (when (= :confirmed outcome) (emit! cmd))))))))
 
 (defn utility-cluster!
   "Header actions as plain buttons, distinct from mode tabs.
-   Invalid descriptors badge instead of throwing; destructive
-   routes through danger-btn! with its :confirm gravity;
+   Destructive routes through danger-btn! with its :confirm gravity;
    disabled-reason renders muted with reason, no emit."
   [utilities emit! confirm-armed]
-  (invalid-badge! (facade/check-surface utilities))
   (row-seq!
-   (map (fn [{:keys [label cmd consequence confirm
-                     disabled-reason] :as desc}]
-          (fn [] (cond disabled-reason
-                       (muted! (str label " ("
-                                    disabled-reason ")"))
-                       (= :destructive consequence)
-                       (danger-btn! label emit! cmd
-                                    confirm-armed
-                                    (or confirm
-                                        :arm-relabel)
-                                    :header)
-                       :else
-                       (when (button (facade/imgui-label desc))
-                         (emit! cmd)))))
-        (filter (fn [u] (= :action (:kind u)))
-                (facade/valid-descriptors utilities)))))
+   (map (fn [{:keys [id label cmd consequence confirm disabled-reason]}]
+          (fn []
+            (cond
+              disabled-reason
+              (muted! (str label " (" disabled-reason ")"))
+              (= :destructive consequence)
+              (danger-btn! label emit! cmd
+                           confirm-armed
+                           (or confirm :arm-relabel)
+                           :header
+                           id)
+              :else
+              (when (ui/button! label {:id id})
+                (emit! cmd)))))
+        utilities)))
+
+;; ---------- thin Dune styled immediate-mode button helpers ----------
+
+(defn dune-btn!
+  "Immediate-mode Dune action button. Returns true when clicked (and enabled),
+   else false. When `:disabled-reason` is present (or `:enabled? false`),
+   renders muted text with reason instead of a live button.
+   `opts`: `{:id kw-or-str :width px :enabled? bool :disabled-reason str}`."
+  ([label]
+   (dune-btn! label {}))
+  ([label {:keys [id width enabled? disabled-reason]
+           :or   {enabled? true}}]
+   (let [lbl (or label "")
+         dr  (cond
+               (and (string? disabled-reason) (not (str/blank? disabled-reason)))
+               disabled-reason
+               (not enabled?) "Unavailable"
+               :else nil)]
+     (if dr
+       (do
+         (colored! (c :muted)
+                   (if (= "Unavailable" dr)
+                     (str lbl (labels/label :unavailable-suffix))
+                     (str lbl " [" dr "]")))
+         false)
+       (ui/button! lbl (cond-> {}
+                         id    (assoc :id id)
+                         width (assoc :width width)))))))
+
+(defn primary-btn!
+  "Immediate-mode Dune primary CTA button (`>> label <<`, momentum tone).
+   Returns true when clicked (and enabled), else false."
+  ([label]
+   (primary-btn! label {}))
+  ([label {:keys [id width disabled-reason]}]
+   (let [lbl (or label "")]
+     (if (and (string? disabled-reason) (not (str/blank? disabled-reason)))
+       (do
+         (colored! (c :muted) (str lbl " [" disabled-reason "]"))
+         false)
+       (ui/button! (str ">> " lbl " <<")
+                   (cond-> {:color (c :momentum)}
+                     id    (assoc :id id)
+                     width (assoc :width width)))))))
+
+(defn escalation-btn!
+  "Immediate-mode Dune escalation CTA button (`>> label <<`, pulsing momentum/threat).
+   Returns true when clicked (and enabled), else false."
+  ([label]
+   (escalation-btn! label {}))
+  ([label {:keys [id width disabled-reason]}]
+   (let [lbl (or label "")]
+     (if (and (string? disabled-reason) (not (str/blank? disabled-reason)))
+       (do
+         (colored! (c :muted) (str lbl " [" disabled-reason "]"))
+         false)
+       (ui/button! (str ">> " lbl " <<")
+                   (cond-> {:color (mix (c :momentum) (c :threat) (pulse))}
+                     id    (assoc :id id)
+                     width (assoc :width width)))))))
+
+(defn toggle-active-btn!
+  "Immediate-mode Dune state toggle button: when `active?` is true, renders
+   highlighted `>> label` in determination tone and returns false (current
+   state is not an action); when inactive, renders a clickable button and
+   returns true on click."
+  ([label active?]
+   (toggle-active-btn! label active? {}))
+  ([label active? {:keys [id width]}]
+   (let [lbl (or label "")]
+     (if active?
+       (do
+         (ui/button! (str ">> " lbl)
+                     (cond-> {:color (c :determination)}
+                       id    (assoc :id id)
+                       width (assoc :width width)))
+         false)
+       (ui/button! lbl (cond-> {}
+                         id    (assoc :id id)
+                         width (assoc :width width)))))))
 
 (defn error-banner! [error]
   (when error
     (colored! (c :threat)
-                  (if (map? error)
-                    (str "[" (name (or (:code error) :error)) "] "
-                         (or (get labels/error-labels (:code error))
-                             (:msg error)))
-                    (str error)))))
-
-;; ---------- declarative command templates ----------
-
-(def ^:private app-cmd-resolvers
-  {:char     (fn [[_ base k] v] {:cmd :char :event (assoc base k v)})
-   :char-int (fn [[_ base k] v]
-               {:cmd :char :event (assoc base k (long (+ (double v) 0.5)))})
-   :char-in  (fn [[_ base path] v] {:cmd :char :event (assoc-in base path v)})
-   :engine   (fn [[_ base k] v] {:cmd :engine :event (assoc base k v)})})
-
-(defn resolve-cmd
-  "Delegates to `kit.ui-tree/resolve-cmd` with Dune domain shortcuts."
-  [spec v]
-  (ui-tree/resolve-cmd spec v app-cmd-resolvers))
+              (if (map? error)
+                (str "[" (name (or (:code error) :error)) "] "
+                     (or (get labels/error-labels (:code error))
+                         (:msg error)))
+                (str error)))))
 
 ;; ---------- result card (depthcrawl node content) ----------
 
@@ -354,11 +435,11 @@
       (ink! (str label " -- " (:title entry)))
       (when show-math?
         (muted! (str "roll: 2d20 "
-                   (str/join " " (map #(die-label % 20) (:dice r)))
-                   " = " (:raw r)
-                   " + depth-bonus " (:depth-bonus r)
-                   " -> key " (:key r)
-                   (when (:clamped? r) " clamped"))))
+                     (str/join " " (map #(die-label % 20) (:dice r)))
+                     " = " (:raw r)
+                     " + depth-bonus " (:depth-bonus r)
+                     " -> key " (:key r)
+                     (when (:clamped? r) " clamped"))))
       ;; Illuminated read-aloud inset: borderless surface shift
       ;; (:surface/inset-read ChildBg + font push); the card
       ;; heading + slate tint carry grouping, no inner frame.
@@ -386,135 +467,3 @@
                (card! (str "follow-up encounters " (inc i)) fu
                       (- right-w 18.0) show-math?))
              (finally (unindent 18.0)))))))
-
-;; ---------- Dune Action Styles & App-Specific Visual Handlers ----------
-;; Interactive controls are exclusively `kit.ui-facade` descriptor maps
-;; validated and dispatched by upstream `kit.ui-components`. Dune styles
-;; for `:action` descriptors plug into `(:action-styles ctx)`, and
-;; `dune-handlers` owns strictly non-interactive Dune visuals and containers.
-
-(defn- resolve-bg [bg]
-  (if (keyword? bg)
-    (get {:rail (rail-bg) :white (white) :surface (surface)} bg (white))
-    bg))
-
-(defn- render-dune-styled-cta! [d ctx col]
-  (if-let [disabled (:disabled-reason d)]
-    (colored! (c :muted) (str (:label d) " [" disabled "]"))
-    (let [w   (double (or (:width d) 0.0))
-          lbl (str ">> " (:label d) " <<##" (name (:id d)))]
-      (when (button-colored lbl w (nth col 0) (nth col 1) (nth col 2))
-        (when-let [emit! (:emit! ctx)]
-          (emit! (:cmd d)))))))
-
-(def ^:private dune-action-styles
-  "Dune visual action styles dispatched via `(:action-styles ctx)` in
-   `kit.ui-components/render-facade-action!` after descriptor validation."
-  {:dune/action
-   (fn [d ctx]
-     (if-let [disabled (:disabled-reason d)]
-       (colored! (c :muted)
-                 (if (= "Unavailable" disabled)
-                   (str (:label d) (labels/label :unavailable-suffix))
-                   (str (:label d) " [" disabled "]")))
-       (let [lbl (facade/imgui-label d)
-             w   (:width d)]
-         (when (if (number? w)
-                 (button-width lbl (double w))
-                 (button lbl))
-           (when-let [emit! (:emit! ctx)]
-             (emit! (:cmd d)))))))
-
-   :dune/primary
-   (fn [d ctx]
-     (render-dune-styled-cta! d ctx (c :momentum)))
-
-   :dune/escalation
-   (fn [d ctx]
-     (render-dune-styled-cta! d ctx (mix (c :momentum) (c :threat) (pulse))))
-
-   :dune/toggle-active
-   (fn [d _ctx]
-     (let [col (c :determination)
-           lbl (str ">> " (:label d) "##" (name (:id d)))]
-       ;; current state is not an action: render, never emit
-       (button-colored lbl 0.0 (nth col 0) (nth col 1) (nth col 2))))
-
-   :dune/danger
-   {:handles-confirm? true
-    :render
-    (fn [d ctx]
-      (if-let [disabled (:disabled-reason d)]
-        (colored! (c :muted) (str (:label d) " [" disabled "]"))
-        (danger-btn! (:label d)
-                     (:emit! ctx)
-                     (:cmd d)
-                     (:confirm-armed ctx)
-                     (or (facade/confirm-mode d) :arm-relabel)
-                     (or (:surface-id ctx) :unspecified-surface))))}})
-
-(def ^:private dune-handlers
-  "Non-interactive Dune theme typography, illuminated cards, badges, and
-   scoped containers (no interactive control tags)."
-  {:ink             (fn [_ c _] (ink! (nth c 0)))
-   :teal            (fn [_ c _] (teal! (nth c 0)))
-   :amber           (fn [_ c _] (amber! (nth c 0)))
-   :muted           (fn [_ c _] (muted! (nth c 0)))
-   :momentum        (fn [_ c _] (momentum! (nth c 0)))
-   :threat          (fn [_ c _] (threat! (nth c 0)))
-   :determination   (fn [_ c _] (determination! (nth c 0)))
-   :shield          (fn [_ c _] (shield! (nth c 0)))
-   :dimmed          (fn [_ c _] (dimmed! (nth c 0)))
-   :locked          (fn [_ c _] (locked! (nth c 0)))
-   :seal            (fn [_ c _] (seal! (nth c 0)))
-   :strike          (fn [_ c _] (strike! (nth c 0)))
-   :diamond         (fn [_ _ _] (diamond!))
-   :accent-rule     (fn [_ c _] (accent-rule! (nth c 0)))
-   :frame           (fn [_ c _] (frame! (nth c 0)))
-   :badge           (fn [_ c _] (badge! (nth c 0) (nth c 1)))
-   :connector       (fn [_ c _] (connector! (nth c 0)))
-   :die             (fn [_ c _] (die! (nth c 0) (nth c 1)))
-   :error           (fn [a c _] (error-banner! (if (seq a) a (nth c 0))))
-   :card            (fn [a c _]
-                      (if (seq a)
-                        (card! (:label a) (:result a) (:width a) (:show-math? a))
-                        (card! (nth c 0) (nth c 1) (nth c 2)
-                               (when (> (count c) 3) (nth c 3)))))
-   :tab-bar         (fn [_ c ctx] (tab-bar! (nth c 0) (:emit! ctx)))
-   :utility-cluster (fn [_ c ctx]
-                      (utility-cluster! (nth c 0)
-                                        (:emit! ctx)
-                                        (if (> (count c) 1)
-                                          (nth c 1)
-                                          (:confirm-armed ctx))))
-   :id              (fn [a c ctx]
-                      (let [id   (if (contains? a :id) (:id a) (nth c 0))
-                            body (if (contains? a :id) c (subvec c 1))]
-                        (theme/with-id id (kit-ui/render-seq! ctx body))))
-   :section         (fn [_ c ctx]
-                      (section! (nth c 0)
-                                (fn [] (kit-ui/render-seq! ctx (subvec c 1)))))
-   :pane            (fn [_ c ctx]
-                      (pane! (nth c 0) (nth c 1) (nth c 2) (nth c 3)
-                             (nth c 4) (nth c 5) (resolve-bg (nth c 6))
-                             (fn [] (kit-ui/render-seq! ctx (subvec c 7)))))
-   :inset           (fn [_ c ctx]
-                      (theme/with-tokens (resolved) (nth c 4)
-                        (theme/with-inset (nth c 0) (nth c 1)
-                                          (nth c 2) (nth c 3)
-                          (kit-ui/render-seq! ctx (subvec c 5)))))})
-
-(def ^:private all-handlers
-  (merge kit-ui/default-handlers dune-handlers))
-
-(defn render!
-  "Interprets a pure-data UI tree via upstream `kit.ui-components/render!`
-   with Dune domain visual handlers and Dune-styled `kit.ui-facade` actions."
-  ([tree emit!] (render! tree emit! nil))
-  ([tree emit! ctx-opts]
-   (when tree
-     (kit-ui/render! tree emit!
-                     {:handlers            all-handlers
-                      :extra-cmd-resolvers app-cmd-resolvers
-                      :ctx                 (merge {:action-styles dune-action-styles}
-                                                  ctx-opts)}))))
