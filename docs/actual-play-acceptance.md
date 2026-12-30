@@ -282,7 +282,7 @@ Promoted 2026-12-28 per `promotion-shortlist.md` Batch C. Nineteen new provenanc
 | E18 carryall, Determination refused, allied Momentum (7:20-9:30) | `ap/ss-e18-carryall-determination-refused-gap` | Partial: non-PC Determination refusal landed (gap 82); faction pools/cargo/interference pending Cluster B (gaps 73/81) |
 | E18 failed subtle, enemy shifts bomber (22:23-23:47) | `ap/ss-e18-failed-subtle-enemy-shifts-bomber` | Shift yes; carried-by-faction immunity absent (gap 81) |
 | E18 raised keep +2 paid spare success + Threat (19:28-22:23) | `ap/ss-e18-raised-keep-mixed-payment-divergence` | Yes (Cluster A, table divergence `:keep-mixed`): enemy `:fresh-momentum` 1 + Threat 1 reconciled 1→0 atomically via `apply-prices` while PC Momentum stays 0 (gap 80 closed) |
-| E18 Determination +1, crysknife -1, total 6 (25:39-27:22) | `ap/ss-e18-determination-plus-one-divergence` | Yes (Cluster A, table policy `:plus-one-unaligned`): stated total 6 (gap 82 closed) |
+| E18 Determination +1, crysknife -1, total 6 (25:39-27:22) | `ap/ss-e18-determination-plus-one-divergence` | Yes (Cluster A, table policy `:plus-one`): stated total 6 (gap 82 closed) |
 | Kanly ep2 Determination converts 20, Driven regain (0:19:35-0:26:07) | `ap/kanly-ep2-determination-converts-twenty-driven-gap` | Yes (Cluster A, table policy `:convert-die-auto-one`): `:rolled` convert-die clears 20 complication before commit, Driven regains 1, Passive Scrutiny scene-entry free question (gap 83 closed) |
 | Kanly ep2 Crysknife Master Momentum on success (0:27:37-0:32:50) | `ap/kanly-ep2-crysknife-master-momentum-on-success-gap` | Data-layer gap pending `#3`: engine `:momentum-on-success` (with `:weapon-label` guard) landed, `:crysknife-master` kept out of rulebook `datasets/dune.edn` until layered datasets land |
 | Kanly ep2 disarm Difficulty 4, bite, Poisoned (0:43:23-0:55:35) | `ap/kanly-ep2-disarm-diff-four-complication-bite-poisoned` | Partial: plain test + trait; no contest/defeat state (gap 84) |
@@ -291,7 +291,7 @@ Promoted 2026-12-28 per `promotion-shortlist.md` Batch C. Nineteen new provenanc
 | Garblag b1-s4 mixed conflict espionage first (0:13:02) | `ap/garblag-b1s4-mixed-conflict-espionage-first-gap` | Gap: single type, no breakdown (gap 85); naive M1 overstates, stays red |
 | Garblag b1-s4 post-roll Threat die, complication retained (0:59:53-1:03:16) | `ap/garblag-b1s4-pranabindu-hearing-postroll-threat-die` | Gap: post-roll purchase invalid (gap 86) |
 | Garblag b1-s4 distributed successes 1+3 (1:25:19-1:26:44) | `ap/garblag-b1s4-dayla-distributed-successes-gap` | Gap: surplus banks, no allocation (gap 87) |
-| Garblag b1-s4 Determination +1 to four (2:32:44-2:33:59) | `ap/garblag-b1s4-determination-plus-one-divergence` | Yes (Cluster A, table policy `:plus-one-unaligned`): stated total 4 (gap 82 closed) |
+| Garblag b1-s4 Determination +1 to four (2:32:44-2:33:59) | `ap/garblag-b1s4-determination-plus-one-divergence` | Yes (Cluster A, table policy `:plus-one`): stated total 4 (gap 82 closed) |
 | Garblag b1-s4 2 Threat leg mangled (2:43:57-3:00:41) | `ap/garblag-b1s4-two-threat-leg-mangled` | Partial: debit + wound trait; severity price absent (gap 88) |
 
 ## Coverage expectation

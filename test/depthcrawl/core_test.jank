@@ -415,6 +415,7 @@
             (let [rolled (-> rich
                              (ev {:type :test/declare :skill :battle :drive :duty
                                   :base-difficulty 1})
+                             (ev {:type :test/rule-statement :ruling :applies})
                              (ev {:type :test/roll :dice [19 18]}))
                   r (spend rolled {:drive :duty :aligned? true
                                    :effect :reroll
@@ -434,6 +435,7 @@
             (let [rolled (-> rich
                              (ev {:type :test/declare :skill :battle :drive :duty
                                   :base-difficulty 0})
+                             (ev {:type :test/rule-statement :ruling :applies})
                              (ev {:type :test/roll :dice [1 1]}))
                   r1 (-> rolled
                          (spend {:drive :duty :aligned? true
@@ -453,6 +455,7 @@
             (let [rolled (-> rich
                              (ev {:type :test/declare :skill :battle :drive :duty
                                   :base-difficulty 1})
+                             (ev {:type :test/rule-statement :ruling :applies})
                              (ev {:type :test/roll :dice [19 18]}))
                   r (spend rolled {:drive :duty :aligned? true
                                    :effect :reroll
@@ -2918,11 +2921,12 @@
         npc-det-res (c-code decl-npc-ruled
                             {:type :test/add-automatic-successes
                              :kind :determination :successes 2})
-        ;; AC1: opt-in :plus-one-unaligned
-        p-plus1 (assoc base :pool-policy {:determination-form :plus-one-unaligned})
+        ;; AC1: opt-in :plus-one (requires aligned statement per Ruling 2)
+        p-plus1 (assoc base :pool-policy {:determination-form :plus-one})
         r-plus1 (-> p-plus1
                     (c-ev {:type :test/declare :actor-id :hero
                            :skill :battle :drive :duty :base-difficulty 2})
+                    (c-ev {:type :test/rule-statement :ruling :applies})
                     (c-ev {:type :test/add-automatic-successes
                            :kind :determination :successes 1})
                     (c-ev {:type :test/resolve :dice [9 10]}))
@@ -2945,6 +2949,7 @@
                                            :approach :subtly
                                            :test-spec {:char-id :hero :skill :move
                                                        :drive :duty :focus? true}}}
+                                   {:type :test/rule-statement :ruling :applies}
                                    {:type :test/roll :dice [18 20]}])
         bad-idx-lo (c-code rolled-fail-move {:type :test/convert-die :die-idx -1})
         bad-idx-hi (c-code rolled-fail-move {:type :test/convert-die :die-idx 2})
@@ -2959,6 +2964,7 @@
         preroll-reroll (-> p-conv
                            (c-ev {:type :test/declare :actor-id :hero
                                   :skill :discipline :drive :duty :base-difficulty 3 :focus? true})
+                           (c-ev {:type :test/rule-statement :ruling :applies})
                            (c-ev {:type :test/add-automatic-successes :kind :determination})
                            (c-ev {:type :test/roll :dice [18 20]})
                            (c-ev {:type :test/reroll :talent-id :pranabindu :die-idx 0 :die 19})
@@ -3086,7 +3092,7 @@
             [[:invalid :test/statement-not-applies]
              [:invalid :determination/non-pc-actor]]
             [unaligned-res npc-det-res])
-     (check "batch-c AC1 plus-one-unaligned grants +1 without statement"
+     (check "batch-c AC1 plus-one grants +1 with aligned statement"
             [3 0]
             [(:successes (:last-skill-test r-plus1))
              (get-in r-plus1 [:characters :hero :determination])])
@@ -3224,6 +3230,7 @@
         rolled-crossed-drive (-> (assoc base :pool-policy {:determination-form :convert-die-auto-one})
                                  (c-ev {:type :test/declare :actor-id :hero
                                         :skill :discipline :drive :duty :base-difficulty 2})
+                                 (c-ev {:type :test/rule-statement :ruling :applies})
                                  (c-ev {:type :test/roll :dice [18 20]})
                                  (assoc-in [:characters :hero :drives :duty :status] :crossed-out))
         r3-crossed-drive (c-code rolled-crossed-drive {:type :test/convert-die :die-idx 1})
@@ -3236,13 +3243,15 @@
         r5-adv-then-conv (-> p-conv
                              (c-ev {:type :test/declare :actor-id :hero
                                     :skill :discipline :drive :duty :base-difficulty 2})
+                             (c-ev {:type :test/rule-statement :ruling :applies})
                              (c-ev {:type :test/roll :dice [18 20]})
-                             (c-ev {:type :test/reroll :talent-id :bolster
-                                    :source-actor-id :advisor-ally :dice [17 20]})
+                             (c-ev {:type :test/reroll :talent-id :pranabindu
+                                    :die-idx 0 :die 17})
                              (c-ev {:type :test/convert-die :die-idx 1}))
         r5-conv-then-full-reroll (-> p-conv
                                      (c-ev {:type :test/declare :actor-id :hero
                                             :skill :discipline :drive :duty :base-difficulty 2})
+                                     (c-ev {:type :test/rule-statement :ruling :applies})
                                      (c-ev {:type :test/roll :dice [18 20]})
                                      (c-ev {:type :test/convert-die :die-idx 1})
                                      (c-ev {:type :test/reroll :talent-id :bolster
@@ -3251,10 +3260,11 @@
         r6-det-reroll (-> base
                           (c-ev {:type :test/declare :actor-id :hero
                                  :skill :discipline :drive :duty :base-difficulty 1})
+                          (c-ev {:type :test/rule-statement :ruling :applies})
                           (c-ev {:type :test/add-difficulty :delta 2 :kind :threat :label "GM raise"})
                           (c-ev {:type :test/roll :dice [18 19]})
                           (c-ev {:type :char/spend-determination
-                                 :char-id :hero :drive :duty :aligned? true
+                                 :char-id :hero :drive :duty
                                  :effect :reroll :reroll-indices [0 1] :dice [2 3]})
                           (c-ev {:type :test/commit}))
         ;; R2 #7: Pool 6, surplus 3, extra zone costing 2 -> ends at pool 6 (fresh 1 left)!
@@ -3398,7 +3408,7 @@
             [r4-legacy-on-rolled (first (:pending-test rolled-bought))])
      (check "R2 #5 reroll and convert-die preserve each other (skill-override, reroll-meta, history, converted 1)"
             [:communicate true 2 1]
-            [(get-in r5-adv-then-conv [:pending-test 1 :result :skill])
+            [(get-in r5-conv-then-full-reroll [:pending-test 1 :result :skill])
              (true? (get-in r5-adv-then-conv [:pending-test 1 :result :rerolled?]))
              (count (get-in r5-adv-then-conv [:pending-test 1 :result :history]))
              (nth (get-in r5-conv-then-full-reroll [:pending-test 1 :rolled-input :drawn]) 1)])
@@ -3591,7 +3601,8 @@
         r3-pb-repeat (c-code r3-adv-other-die {:type :test/reroll :talent-id :pranabindu :die-idx 1 :die 4})
         r3-adv-repeat (c-code r3-adv-other-die {:type :test/reroll :talent-id :advisor
                                                 :source-actor-id :advisor-ally :die-idx 0 :die 4})
-        ;; R3 #4: Determination reroll checks/records determination-spent?, Driven regain, post-commit rejection
+        ;; R3 #4: Determination reroll (updated for 2026-12-30 Rulings 1 & 2:
+        ;;        2nd Determination spend allowed, aligned statement required, Driven regain, post-commit rejection)
         r4-pre-det (-> base
                        (c-ev {:type :test/declare :actor-id :hero
                               :skill :discipline :drive :duty :base-difficulty 2})
@@ -3599,20 +3610,21 @@
                        (c-ev {:type :test/add-automatic-successes
                               :kind :determination :successes 2})
                        (c-ev {:type :test/roll :dice [18 19]}))
-        r4-double-det-rej (c-code r4-pre-det {:type :char/spend-determination
-                                              :char-id :hero :drive :duty :aligned? true
-                                              :effect :reroll :reroll-indices [0] :dice [2]})
+        r4-double-det (c-ev r4-pre-det {:type :char/spend-determination
+                                        :char-id :hero :drive :duty
+                                        :effect :reroll :reroll-indices [0] :dice [2]})
         r4-det-reroll-driven (-> base
                                  (c-ev {:type :test/declare :actor-id :hero
                                         :skill :discipline :drive :duty :base-difficulty 2})
+                                 (c-ev {:type :test/rule-statement :ruling :applies})
                                  (c-ev {:type :test/roll :dice [18 19]})
                                  (c-ev {:type :char/spend-determination
-                                        :char-id :hero :drive :duty :aligned? true
+                                        :char-id :hero :drive :duty
                                         :effect :reroll :reroll-indices [0 1] :dice [2 3]})
                                  (c-ev {:type :test/commit})
                                  (c-ev {:type :test/driven-regain :talent-id :driven :die 1}))
         r4-post-commit-rej (c-code r4-det-reroll-driven {:type :char/spend-determination
-                                                         :char-id :hero :drive :duty :aligned? true
+                                                         :char-id :hero :drive :duty
                                                          :effect :reroll :reroll-indices [0] :dice [2]})
         ;; R3 #5: :trait/create draws from :fresh-momentum first
         r5-fresh-open (-> (assoc base :pools {:momentum 6 :threat 0})
@@ -3639,11 +3651,12 @@
         r6-refused (-> r6-decl2
                        (c-ev {:type :test/rule-statement :ruling :contradicts})
                        (c-ev {:type :test/resolve-contradiction :choice :refuse}))
-        ;; R3 #7: auto-ones + replaced-dice with full RNG reroll preserve exact die count (no double-subtraction)
+        ;; R3 #7: prepaid :automatic-1 + replaced-dice with full RNG reroll preserve exact die count
         r7-auto-one-rng (-> base
+                            (c-ev {:type :char/spend-determination :char-id :hero
+                                   :drive :duty :aligned? true :effect :automatic-1})
                             (c-ev {:type :test/declare :actor-id :hero
-                                   :skill :discipline :drive :duty :base-difficulty 2
-                                   :auto-ones 1})
+                                   :skill :discipline :drive :duty :base-difficulty 2})
                             (c-ev {:type :test/roll})
                             (c-ev {:type :test/reroll :talent-id :bolster
                                    :source-actor-id :advisor-ally}))
@@ -3716,9 +3729,9 @@
              (get-in r3-adv-other-die [:pending-test 1 :rolled-input :drawn])
              r3-pb-repeat
              r3-adv-repeat])
-     (check "R3 #4 Determination reroll: single-spend guard, Driven regain, and post-commit rejection"
-            [[:invalid :determination/already-spent] 2 [:invalid :reroll/already-committed]]
-            [r4-double-det-rej
+     (check "R3 #4 Determination reroll: multi-spend allowed (Ruling 1), Driven regain, and post-commit rejection"
+            [0 2 [:invalid :reroll/already-committed]]
+            [(get-in r4-double-det [:characters :hero :determination])
              (get-in r4-det-reroll-driven [:characters :hero :determination])
              r4-post-commit-rej])
      (check "R3 #5 :trait/create draws from :fresh-momentum before banked pool"
@@ -3745,12 +3758,321 @@
              (:fresh-momentum r8-closed-refund)
              (get-in r8-closed-refund [:pools :momentum])])]))
 
+(defn round4-review-checks
+  "PR #2 Round 4 + Two Determination Rulings (2026-12-30) regression suite:
+   1. buy-die refund on :test/cancel + assistant buy -> :test/remove-participant -> :test/cancel (net zero)
+   2. :test/declare ignores caller :auto-ones; prepaid :automatic-1 carries, clears on commit, and counts for Driven
+   3. :side vs :pool-access separation: unagreed allied NPC surplus lost & pool spends blocked (:pool/no-pool-access)
+   4. combatant-only NPC preserves :npc? in normalize-combatant; omitted :side in keep/seize/extra-move uses payer-for
+   5. superseded conflict generation skips commit cleanly (:conflict/superseded + ledger entry) without touching gen 2;
+      direct move/attack on ended conflict still returns :conflict/none
+   6. per-die :rolled Determination reroll UI rows + skipped add-on ledger entry & :commit-notes projection
+   7. full redraw with short :dice vector rejected (:reroll/invalid-dice)
+   8. Ruling 1: two paid Determination spends on one test + two Driven rolls (3rd rejected)
+   9. Ruling 2: unaligned refusal under every Determination policy & Determination :reroll (even with :aligned? true)
+   10. Table variant ruling: :convert-die-auto-one rejects already-rerolled die (:test/die-already-rerolled)"
+  [dataset]
+  (let [c-ev (fn [p cmd]
+               (let [r (character/step dataset p cmd)]
+                 (when (not= :valid (first r))
+                   (throw (ex-info "round4 c-ev failed" {:cmd cmd :res r})))
+                 (second r)))
+        c-code (fn [p cmd]
+                 (let [r (character/step dataset p cmd)]
+                   [(first r) (when (= :invalid (first r)) (:code (second r)))]))
+        k-ev (fn [p cmd]
+               (let [r (conflict/step dataset p cmd)]
+                 (when (not= :valid (first r))
+                   (throw (ex-info "round4 k-ev failed" {:cmd cmd :res r})))
+                 (second r)))
+        k-code (fn [p cmd]
+                 (let [r (conflict/step dataset p cmd)]
+                   [(first r) (when (= :invalid (first r)) (:code (second r)))]))
+        camp-ev (fn [p cmds]
+                  (:party
+                   (reduce (fn [c cmd]
+                             (let [r (router/campaign-step dataset c cmd)]
+                               (when (not= :valid (first r))
+                                 (throw (ex-info "round4 camp-ev failed" {:cmd cmd :res r})))
+                               (second r)))
+                           {:party p :session nil} cmds)))
+        hero {:id :hero :status :complete :determination 2
+              :skills {:battle 6 :communicate 6 :discipline 6
+                       :move 6 :understand 6}
+              :drives {:duty {:rating 8 :status :active :statement "Serve"}}
+              :focuses [{:skill :move :label "Stealth"}
+                        {:skill :discipline :label "Control"}]
+              :talents [{:id :driven} {:id :pranabindu}]
+              :assets []}
+        advisor-ally {:id :advisor-ally :status :complete :determination 1
+                      :skills {:battle 6 :communicate 6 :discipline 6
+                               :move 6 :understand 6}
+                      :drives {:duty {:rating 6 :status :active :statement "Advise"}}
+                      :focuses []
+                      :talents [{:id :advisor :param :discipline}
+                                {:id :bolster :param :communicate}]
+                      :assets []}
+        unagreed-ally {:id :unagreed-ally :status :complete :determination 0
+                       :npc? true :side :ally
+                       :skills {:battle 6 :discipline 6 :move 6}
+                       :drives {:duty {:rating 8 :status :active :statement "Aid"}}
+                       :focuses [] :talents [] :assets []}
+        base (-> (character/new-party)
+                 (assoc :characters {:hero hero
+                                     :advisor-ally advisor-ally
+                                     :unagreed-ally unagreed-ally}
+                        :order [:hero :advisor-ally :unagreed-ally]
+                        :active-id :hero
+                        :pools {:momentum 6 :threat 4}))
+        zones3 (conflict/zone-graph :skirmish {:z0 #{:z1} :z1 #{:z0 :z2} :z2 #{:z1}})
+        ;; #1a: Cancel after buying a die returns Momentum (6 -> 5 -> 6)
+        buy-1 (-> base
+                  (c-ev {:type :test/declare :actor-id :hero
+                         :skill :discipline :drive :duty :base-difficulty 2})
+                  (c-ev {:type :test/buy-die :payment :momentum}))
+        buy-1-cancelled (c-ev buy-1 {:type :test/cancel})
+        ;; #1b: Assistant buys die (6->5), lead buys die (5->4), remove-participant refunds assistant (4->5), cancel refunds lead (5->6)
+        asst-bought (-> base
+                        (c-ev {:type :test/declare :actor-id :hero
+                               :skill :discipline :drive :duty :base-difficulty 2})
+                        (c-ev {:type :test/add-participant :actor-id :advisor-ally
+                               :skill :discipline :drive :duty})
+                        (c-ev {:type :test/buy-die :participant-id :advisor-ally :payment :momentum})
+                        (c-ev {:type :test/buy-die :payment :momentum}))
+        asst-removed (c-ev asst-bought {:type :test/remove-participant :actor-id :advisor-ally})
+        asst-cancelled (c-ev asst-removed {:type :test/cancel})
+        ;; #2: :test/declare ignores caller :auto-ones; prepaid :automatic-1 carries, clears on commit, counts for Driven
+        fake-auto-decl (c-ev base {:type :test/declare :actor-id :hero
+                                   :skill :discipline :drive :duty
+                                   :base-difficulty 2 :auto-ones 1})
+        prepaid-driven (-> base
+                           (assoc-in [:characters :hero :determination] 1)
+                           (c-ev {:type :char/spend-determination :char-id :hero
+                                  :drive :duty :aligned? true :effect :automatic-1})
+                           (c-ev {:type :test/declare :actor-id :hero
+                                  :skill :discipline :drive :duty :base-difficulty 2})
+                           (c-ev {:type :test/resolve :dice [5]})
+                           (c-ev {:type :test/driven-regain :talent-id :driven :die 1}))
+        ;; #3: Unagreed allied NPC -> :side :ally :pool-access :none; spends blocked; surplus LOST
+        unagreed-payer (character/payer-for base :unagreed-ally)
+        unagreed-decl (c-ev base {:type :test/declare :actor-id :unagreed-ally
+                                  :skill :discipline :drive :duty :base-difficulty 1})
+        unagreed-buy-mom (c-code unagreed-decl {:type :test/buy-die :payment :momentum})
+        unagreed-buy-thr (c-code unagreed-decl {:type :test/buy-die :payment :threat})
+        unagreed-trait (c-code base {:type :trait/create
+                                     :spec {:label "Ally cover" :scope :scene :delta -1
+                                            :expiry :scene-end :route :surplus-spend
+                                            :actor-id :unagreed-ally}})
+        unagreed-surplus (c-ev unagreed-decl {:type :test/resolve :dice [1 2]})
+        ;; #4: Combatant-only NPC (not in :characters) preserves :npc? & omitted :side resolves via payer-for
+        conf-solo (k-ev (assoc base :pools {:momentum 4 :threat 4})
+                        {:type :conflict/start
+                         :spec {:type :skirmish :zones zones3
+                                :asset-zones {:blade :z0 :enemy-blade :z2}
+                                :assets {:blade {:owner :hero :quality 1 :wielded? true :label "Blade"}
+                                         :enemy-blade {:owner :enemy-solo :quality 1 :wielded? true :label "Crysknife"}}
+                                :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :z0}
+                                             :enemy-solo {:side :enemy :tier :notable :skill 6
+                                                          :zone :z2 :npc? true}
+                                             :unagreed-ally {:side :ally :tier :notable :skill 6
+                                                             :zone :z0 :npc? true}}}})
+        solo-can-keep (assoc-in conf-solo [:conflict :can-keep-initiative?] true)
+        solo-keep-mom-rej (k-code solo-can-keep {:type :conflict/keep-initiative
+                                                 :spec {:actor-id :enemy-solo :payment :keep-momentum}})
+        solo-keep-default (k-ev solo-can-keep {:type :conflict/keep-initiative
+                                               :spec {:actor-id :enemy-solo}})
+        solo-seize-default (k-ev conf-solo {:type :conflict/seize-initiative
+                                            :spec {:actor-id :enemy-solo}})
+        solo-extra-default (k-ev conf-solo {:type :conflict/extra-move
+                                            :spec {:actor-id :enemy-solo
+                                                   :asset-id :enemy-blade :to-zone :z1}})
+        unagreed-resist-rej (k-code (-> conf-solo
+                                        (assoc-in [:conflict :combatants :unagreed-ally :status] :pending-defeat)
+                                        (assoc-in [:conflict :combatants :unagreed-ally :pending-defeat-quality] 1))
+                                    {:type :conflict/resist-defeat
+                                     :spec {:target-id :unagreed-ally :payment-type :momentum}})
+        ;; #5/#10: Superseded conflict generation skips commit cleanly without touching gen 2;
+        ;;         direct move/attack on ended conflict still returns :conflict/none
+        superseded-commit (camp-ev conf-solo
+                                   [{:type :conflict/declare-move
+                                     :spec {:asset-id :blade :path [:z1] :approach :subtly
+                                            :test-spec {:char-id :hero :skill :move :drive :duty}}}
+                                    {:type :test/roll :dice [2 3]}
+                                    {:type :conflict/end}
+                                    {:type :conflict/start
+                                     :spec {:type :skirmish :zones zones3
+                                            :asset-zones {:blade :z0 :enemy-blade :z2}
+                                            :assets {:blade {:owner :hero :quality 1 :wielded? true :label "Blade"}
+                                                     :enemy-blade {:owner :enemy-solo :quality 1 :wielded? true :label "Crysknife"}}
+                                            :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :z0}
+                                                         :enemy-solo {:side :enemy :tier :notable :skill 6 :zone :z2 :npc? true}}}}
+                                    {:type :test/commit}])
+        ended-direct-move (k-code base {:type :conflict/move-asset
+                                        :spec {:asset-id :blade :path [:z1] :approach :subtly
+                                               :test-spec {:char-id :hero :skill :move :drive :duty :dice [2 3]}}})
+        ended-direct-atk (k-code base {:type :conflict/attack
+                                       :spec {:attacker-id :hero :target-id :enemy-solo :asset-id :blade
+                                              :defense-dice [18 19]
+                                              :test-spec {:char-id :hero :skill :battle :drive :duty :dice [2 3]}}})
+        ;; #6/#9: Per-die :rolled Determination reroll UI rows + skipped add-on ledger entry & :commit-notes
+        rolled-unaligned (-> base
+                             (c-ev {:type :test/declare :actor-id :hero
+                                    :skill :discipline :drive :duty :base-difficulty 2})
+                             (c-ev {:type :test/roll :dice [18 19]}))
+        rolled-aligned (-> base
+                           (c-ev {:type :test/declare :actor-id :hero
+                                  :skill :discipline :drive :duty :base-difficulty 2})
+                           (c-ev {:type :test/rule-statement :ruling :applies})
+                           (c-ev {:type :test/roll :dice [18 19]}))
+        det-menu-unaligned (:rolled-menu (projections/pending-test dataset rolled-unaligned {}))
+        det-menu-aligned (:rolled-menu (projections/pending-test dataset rolled-aligned {}))
+        det-row0-unaligned (first (filter #(= :det-reroll-0 (:id %)) det-menu-unaligned))
+        det-rows-aligned (filter #(contains? #{:det-reroll-0 :det-reroll-1 :det-reroll-all} (:id %))
+                                 det-menu-aligned)
+        skipped-addon-commit (camp-ev (assoc conf-solo :pools {:momentum 0 :threat 4})
+                                      [{:type :conflict/declare-move
+                                        :spec {:asset-id :blade :path [:z1 :z2]
+                                               :approach :subtly :extra-zone? true
+                                               :test-spec {:char-id :hero :skill :move :drive :duty}}}
+                                       {:type :test/roll :dice [2 3]}
+                                       {:type :test/commit}])
+        skipped-addon-proj (projections/pending-test dataset skipped-addon-commit {})
+        ;; #7: Full redraw with short :dice vector rejected (:reroll/invalid-dice)
+        short-dice-rej (c-code rolled-aligned {:type :test/reroll :talent-id :bolster
+                                               :source-actor-id :advisor-ally :dice [2]})
+        ;; #8 Ruling 1: Two paid Determination spends on one test + two Driven rolls (3rd rejected)
+        two-det-base (-> base
+                         (c-ev {:type :char/spend-determination :char-id :hero
+                                :drive :duty :aligned? true :effect :automatic-1})
+                         (c-ev {:type :test/declare :actor-id :hero
+                                :skill :discipline :drive :duty :base-difficulty 2})
+                         (c-ev {:type :test/rule-statement :ruling :applies})
+                         (c-ev {:type :test/roll :dice [18]})
+                         (c-ev {:type :char/spend-determination :char-id :hero
+                                :drive :duty :effect :reroll :reroll-indices [0] :dice [4]})
+                         (c-ev {:type :test/commit}))
+        two-det-regain-1 (c-ev two-det-base {:type :test/driven-regain :talent-id :driven :die 1})
+        two-det-regain-2 (c-ev two-det-regain-1 {:type :test/driven-regain :talent-id :driven :die 2})
+        two-det-regain-3-rej (c-code two-det-regain-2 {:type :test/driven-regain :talent-id :driven :die 3})
+        ;; #9 Ruling 2: Unaligned refusal under EVERY policy + Determination :reroll (even with :aligned? true)
+        unaligned-plus2 (c-code (c-ev base {:type :test/declare :actor-id :hero
+                                            :skill :discipline :drive :duty :base-difficulty 2})
+                                {:type :test/add-automatic-successes :kind :determination :successes 2})
+        unaligned-plus1 (c-code (c-ev (assoc base :pool-policy {:determination-form :plus-one})
+                                      {:type :test/declare :actor-id :hero
+                                       :skill :discipline :drive :duty :base-difficulty 2})
+                                {:type :test/add-automatic-successes :kind :determination :successes 1})
+        unaligned-conv-pre (c-code (c-ev (assoc base :pool-policy {:determination-form :convert-die-auto-one})
+                                         {:type :test/declare :actor-id :hero
+                                          :skill :discipline :drive :duty :base-difficulty 2})
+                                   {:type :test/add-automatic-successes :kind :determination})
+        unaligned-conv-post (c-code (-> (assoc base :pool-policy {:determination-form :convert-die-auto-one})
+                                        (c-ev {:type :test/declare :actor-id :hero
+                                               :skill :discipline :drive :duty :base-difficulty 2})
+                                        (c-ev {:type :test/roll :dice [18 20]}))
+                                    {:type :test/convert-die :die-idx 1})
+        unaligned-det-reroll (c-code rolled-unaligned {:type :char/spend-determination
+                                                       :char-id :hero :drive :duty
+                                                       :aligned? true :effect :reroll
+                                                       :reroll-indices [0] :dice [2]})
+        ;; #10 Table variant ruling: :convert-die-auto-one rejects already-rerolled die, allows untouched die
+        rerolled-0 (-> (assoc base :pool-policy {:determination-form :convert-die-auto-one})
+                       (c-ev {:type :test/declare :actor-id :hero
+                              :skill :discipline :drive :duty :base-difficulty 2})
+                       (c-ev {:type :test/rule-statement :ruling :applies})
+                       (c-ev {:type :test/roll :dice [18 20]})
+                       (c-ev {:type :test/reroll :talent-id :pranabindu :die-idx 0 :die 17}))
+        conv-rerolled-rej (c-code rerolled-0 {:type :test/convert-die :die-idx 0})
+        conv-untouched-ok (c-ev rerolled-0 {:type :test/convert-die :die-idx 1})]
+    [(check "R4 #1 buy-die refund on cancel + assistant remove-participant + cancel net zero"
+            [5 6 4 5 6]
+            [(get-in buy-1 [:pools :momentum])
+             (get-in buy-1-cancelled [:pools :momentum])
+             (get-in asst-bought [:pools :momentum])
+             (get-in asst-removed [:pools :momentum])
+             (get-in asst-cancelled [:pools :momentum])])
+     (check "R4 #2 :test/declare ignores caller :auto-ones; prepaid :automatic-1 carries, clears, and enables Driven"
+            [0 0 1 true]
+            [(get-in fake-auto-decl [:pending-test 1 :dice :auto-ones])
+             (get-in prepaid-driven [:skill-test-setup :auto-ones])
+             (get-in prepaid-driven [:characters :hero :determination])
+             (true? (get-in prepaid-driven [:pending-test 1 :driven-regain :regained?]))])
+     (check "R4 #3 unagreed allied NPC has :side :ally :pool-access :none; spends blocked; surplus lost"
+            [:ally :none
+             [:invalid :pool/no-pool-access]
+             [:invalid :pool/no-pool-access]
+             [:invalid :pool/no-pool-access]
+             [:invalid :pool/no-pool-access]
+             6 4 nil]
+            [(:side unagreed-payer)
+             (:pool-access unagreed-payer)
+             unagreed-buy-mom
+             unagreed-buy-thr
+             unagreed-trait
+             unagreed-resist-rej
+             (get-in unagreed-surplus [:pools :momentum])
+             (get-in unagreed-surplus [:pools :threat])
+             (:fresh-momentum unagreed-surplus)])
+     (check "R4 #4 combatant-only NPC preserves :npc?; omitted :side in keep/seize/extra-move uses payer-for"
+            [true [:invalid :conflict/wrong-side-payment] 4 2 4 2 4 2 :z1]
+            [(true? (get-in conf-solo [:conflict :combatants :enemy-solo :npc?]))
+             solo-keep-mom-rej
+             (get-in solo-keep-default [:pools :momentum])
+             (get-in solo-keep-default [:pools :threat])
+             (get-in solo-seize-default [:pools :momentum])
+             (get-in solo-seize-default [:pools :threat])
+             (get-in solo-extra-default [:pools :momentum])
+             (get-in solo-extra-default [:pools :threat])
+             (get-in solo-extra-default [:conflict :asset-zones :enemy-blade])])
+     (check "R4 #5/#10 superseded conflict skips cleanly (+ ledger), gen 2 untouched; ended direct ops return :conflict/none"
+            [:resolved :conflict/superseded 2 :z0 true
+             [:invalid :conflict/none] [:invalid :conflict/none]]
+            [(first (:pending-test superseded-commit))
+             (get-in superseded-commit [:last-skill-test :continuation-skipped :reason])
+             (get-in superseded-commit [:conflict :generation])
+             (get-in superseded-commit [:conflict :asset-zones :blade])
+             (boolean (some #(and (= :continuation-skipped (:reason %)) (= 0 (:delta %)))
+                            (:pool-ledger superseded-commit)))
+             ended-direct-move
+             ended-direct-atk])
+     (check "R4 #6/#9 per-die :rolled Determination reroll UI rows + skipped add-on ledger entry & :commit-notes"
+            [false true 3 true true true]
+            [(boolean (:enabled? det-row0-unaligned))
+             (boolean (seq (:disabled-reason det-row0-unaligned)))
+             (count det-rows-aligned)
+             (boolean (every? :enabled? det-rows-aligned))
+             (boolean (some #(and (= :addon-skipped (:reason %)) (= 0 (:delta %)))
+                            (:pool-ledger skipped-addon-commit)))
+             (boolean (seq (:commit-notes skipped-addon-proj)))])
+     (check "R4 #7 full redraw with short :dice vector rejected (:reroll/invalid-dice)"
+            [[:invalid :reroll/invalid-dice]]
+            [short-dice-rej])
+     (check "R4 Ruling 1 two Determination spends on one test + two Driven rolls (3rd rejected)"
+            [0 1 2 [:invalid :talent/already-applied]]
+            [(get-in two-det-base [:characters :hero :determination])
+             (get-in two-det-regain-1 [:characters :hero :determination])
+             (get-in two-det-regain-2 [:characters :hero :determination])
+             two-det-regain-3-rej])
+     (check "R4 Ruling 2 unaligned refusal under every Determination policy & :reroll (ignoring :aligned? true)"
+            [[:invalid :test/statement-not-applies]
+             [:invalid :test/statement-not-applies]
+             [:invalid :test/statement-not-applies]
+             [:invalid :test/statement-not-applies]
+             [:invalid :test/statement-not-applies]]
+            [unaligned-plus2 unaligned-plus1 unaligned-conv-pre
+             unaligned-conv-post unaligned-det-reroll])
+     (check "R4 Table Variant Ruling :convert-die-auto-one rejects already-rerolled die, allows untouched die"
+            [[:invalid :test/die-already-rerolled] [17 1]]
+            [conv-rerolled-rej
+             (get-in conv-untouched-ok [:pending-test 1 :rolled-input :drawn])])]))
+
     (let [all (into (into (into (into (into (into results
                                             (character-checks dataset))
-                                      (into (into (into (into (label-projection-checks dataset)
-                                                              (batch-c-cluster-a-checks dataset))
-                                                        (round2-review-checks dataset))
-                                                  (round3-review-checks dataset))
+                                      (into (into (into (into (into (label-projection-checks dataset)
+                                                                    (batch-c-cluster-a-checks dataset))
+                                                              (round2-review-checks dataset))
+                                                        (round3-review-checks dataset))
+                                                  (round4-review-checks dataset))
                                             (into (into (observation-law-checks dataset)
                                                   (into (gaps-65-66-checks dataset)
                                                         (into (remaining-affordances-checks dataset)

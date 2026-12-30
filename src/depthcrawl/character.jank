@@ -119,6 +119,7 @@
 (def fresh-for-side pools/fresh-for-side)
 (def available-for-spend pools/available-for-spend)
 (def payer-for pools/payer-for)
+(def pool-side pools/pool-side)
 (def spend-with-fresh pools/spend-with-fresh)
 (def close-fresh-momentum pools/close-fresh-momentum)
 (def default-continuations
@@ -133,20 +134,25 @@
                  allow-crossed-drive? extra-move-payment]}]
   (if (not= :declared (first (:pending-test party)))
     party
-    (cond-> party
-      (some? bonus-bought)
-      (assoc-in [:pending-test 1 :dice :bonus-bought] bonus-bought)
-      (some? auto-ones)
-      (assoc-in [:pending-test 1 :dice :auto-ones] auto-ones)
-      (some? allies)
-      (assoc-in [:pending-test 1 :dice :allies] (vec allies))
-      (some? allow-crossed-drive?)
-      (assoc-in [:pending-test 1 :allow-crossed-drive?]
-                (boolean allow-crossed-drive?))
-      (some? extra-move-payment)
-      (-> (assoc-in [:pending-test 1 :extra-move-payment] extra-move-payment)
-          (update-in [:pending-test 1 :debits]
-                     (fn [ds] (conj (vec ds) (assoc extra-move-payment :reason :extra-move))))))))
+    (let [aid (get-in party [:pending-test 1 :actor-id])]
+      (cond-> party
+        (some? bonus-bought)
+        (assoc-in [:pending-test 1 :dice :bonus-bought] bonus-bought)
+        (some? auto-ones)
+        (assoc-in [:pending-test 1 :dice :auto-ones] auto-ones)
+        (some? allies)
+        (assoc-in [:pending-test 1 :dice :allies] (vec allies))
+        (some? allow-crossed-drive?)
+        (assoc-in [:pending-test 1 :allow-crossed-drive?]
+                  (boolean allow-crossed-drive?))
+        (some? extra-move-payment)
+        (-> (assoc-in [:pending-test 1 :extra-move-payment] extra-move-payment)
+            (update-in [:pending-test 1 :debits]
+                       (fn [ds]
+                         (conj (vec ds)
+                               (assoc extra-move-payment
+                                      :reason :extra-move
+                                      :actor-id (or (:actor-id extra-move-payment) aid))))))))))
 (def succeed-at-cost pools/succeed-at-cost)
 (def momentum-cap pools/momentum-cap)
 (def bonus-die-costs pools/bonus-die-costs)

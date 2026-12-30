@@ -14,7 +14,7 @@
     :extra-zone :extra-move :attack-bonus :talent-effect
     :determination-spend :determination-gain
     :scene-decay :session-lifecycle :adventure-start :gm-adjustment :reroll
-    :house-trait})
+    :house-trait :addon-skipped :continuation-skipped})
 
 (defn- pool-value [party pool actor-id]
   (case pool
@@ -156,22 +156,26 @@
 
 (defn available-for-spend
   "Total spendable balance for `pool` by `side`, including matching-side
-   unbanked `:fresh-momentum` (drawn first, never double-counted)."
+   unbanked `:fresh-momentum` (drawn first, never double-counted).
+   Returns 0 when `pool` or `side` is nil/`:none`."
   [party pool side]
-  (let [fresh (if (fresh-eligible? pool side)
-                (fresh-for-side party side)
-                0)]
-    (if (= pool :fresh-momentum)
-      fresh
-      (+ fresh (pool-value party pool nil)))))
+  (if (or (nil? pool) (nil? side) (= :none side))
+    0
+    (let [fresh (if (fresh-eligible? pool side)
+                  (fresh-for-side party side)
+                  0)]
+      (if (= pool :fresh-momentum)
+        fresh
+        (+ fresh (pool-value party pool nil))))))
 
 (defn payer-for
-  "Resolve the payer's `{:side :pc|:enemy :pool :momentum|:threat}` once
-   from party + actor-id (with optional explicit side override).
-   - PCs pay from `{:side :pc :pool :momentum}`.
+  "Resolve allegiance (`:side`) separately from spending access (`:pool-access`):
+   - PCs: `{:side :pc :pool-access :momentum :pool :momentum}`
    - Allied NPCs with player agreement (`:party-momentum-agreed?` or
-     `:use-party-momentum?`) also pay from `{:side :pc :pool :momentum}`.
-   - Opposing/enemy NPCs (and unagreed NPCs) pay from `{:side :enemy :pool :threat}`."
+     `:use-party-momentum?`): `{:side :ally :pool-access :momentum :pool :momentum}`
+   - Allied NPCs without player agreement: `{:side :ally :pool-access :none :pool nil}`
+     (cannot spend PC Momentum or GM Threat; surplus is lost per provisional ruling)
+   - Opposing/enemy NPCs: `{:side :enemy :pool-access :threat :pool :threat}`"
   ([party actor-id] (payer-for party actor-id nil))
   ([party actor-id explicit-side]
    (let [ch (get (:characters party) actor-id)
@@ -184,12 +188,31 @@
                               (:use-party-momentum? combatant)))
          npc? (boolean (or (:npc? ch) (:non-pc? ch)
                            (:npc? combatant) (:non-pc? combatant)
-                           (= :ally raw-side)))
-         enemy? (or (= :enemy raw-side)
-                    (and npc? (not agreed?)))]
-     (if enemy?
-       {:side :enemy :pool :threat}
-       {:side :pc :pool :momentum}))))
+                           (= :ally raw-side)))]
+     (cond
+       (= :enemy raw-side)
+       {:side :enemy :pool-access :threat :pool :threat}
+       npc?
+       (if agreed?
+         {:side :ally :pool-access :momentum :pool :momentum}
+         {:side :ally :pool-access :none :pool nil})
+       :else
+       {:side :pc :pool-access :momentum :pool :momentum}))))
+
+(defn pool-side
+  "Map a payer map (or legacy side keyword) to the fresh-momentum/spend pool
+   side (`:pc` for `:momentum` access, `:enemy` for `:threat` access, `nil`
+   for `:none`)."
+  [payer-or-side]
+  (if (map? payer-or-side)
+    (case (:pool-access payer-or-side)
+      :momentum :pc
+      :threat :enemy
+      nil)
+    (case payer-or-side
+      :pc :pc
+      :enemy :enemy
+      nil)))
 
 (defn fresh-window-open?
   "True when the pending outcome window for `test-id` has not yet closed."
@@ -197,20 +220,29 @@
   (and (some? test-id) (= test-id (:fresh-window-test-id party))))
 
 (defn record-test-surplus
-  "Record freshly generated Momentum from a committed test for `side`.
-   - For :pc: banks up to the 6-Momentum pool cap immediately (keeping
-     pool balances current for direct readers) and holds any overflow
-     above 6 in `:fresh-momentum` until the outcome window closes.
-   - For :enemy: never touches PC Momentum; holds all surplus in
-     `:fresh-momentum` for immediate enemy spends, banking any
-     remainder into Threat when the window closes."
-  [party surplus side source actor-id label]
+  "Record freshly generated Momentum from a committed test for `payer-or-side`:
+   - `:pool-access :momentum` (PC or agreed allied NPC): banks up to the
+     6-Momentum pool cap immediately and holds any overflow above 6 in
+     `:fresh-momentum` until the outcome window closes.
+   - `:pool-access :threat` / `:enemy`: holds all surplus in `:fresh-momentum`
+     for immediate enemy spends, banking any remainder into Threat when the
+     window closes.
+   - `:pool-access :none` (unagreed allied NPC): surplus is lost (provisional
+     ruling — never banks into GM Threat or PC Momentum)."
+  [party surplus payer-or-side source actor-id label]
   (let [party (ensure-ledger party)
-        test-id (:test-id source)]
+        test-id (:test-id source)
+        access (if (map? payer-or-side)
+                 (:pool-access payer-or-side)
+                 (case payer-or-side
+                   :enemy :threat
+                   :ally :none
+                   :none :none
+                   :momentum))]
     (cond
-      (or (nil? surplus) (not (pos? surplus)))
+      (or (nil? surplus) (not (pos? surplus)) (= :none access))
       [:valid (dissoc party :fresh-momentum :fresh-window-test-id)]
-      (= :enemy side)
+      (= :threat access)
       [:valid (assoc party
                      :fresh-window-test-id test-id
                      :fresh-momentum

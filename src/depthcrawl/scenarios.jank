@@ -1131,23 +1131,26 @@
     :init (fn [_] (-> (ap-party {:pools {:momentum 5 :threat 2}})
                       (assoc :active-id :helenus)
                       (assoc-in [:characters :helenus :determination] 2)))
-    :cmds [{:type :test/declare :actor-id :helenus
+    :cmds [{:type :char/spend-determination :drive :justice
+            :aligned? true :effect :automatic-1}
+           {:type :test/declare :actor-id :helenus
             :skill :battle :drive :justice :base-difficulty 1}
+           {:type :test/rule-statement :ruling :applies}
            {:type :test/add-difficulty :delta 2 :kind :threat-spend
             :label "GM spends 2 Threat"}
-           {:type :test/roll :dice [1 17]}
+           {:type :test/roll :dice [17]}
            {:type :char/spend-determination :drive :justice
-            :aligned? true :effect :reroll
-            :reroll-indices [1] :dice [9]}
+            :effect :reroll :reroll-indices [0] :dice [9]}
            {:type :test/commit}]
-    ;; narrated (1:09:02): 2 Threat raises to Diff 3, target 15 rolled 17,
-    ;; Determination reroll replaces the 17 with 9 in :rolled before commit
-    ;; (1 Determination spend per test under RAW).
+    ;; narrated (1:09:02): statement priced as burn momentum,
+    ;; 2 Threat raises to Diff 3, target 15 rolled 17, reroll
+    ;; cost (Momentum vs Determination) and session refill
+    ;; negotiated. GAP: no statement toggle/cost label
     :expect (fn [p] (let [r (:last-skill-test p)]
                       (and (= 3 (:difficulty r))
                            (= 3 (:successes r)) (:passed? r)
                            (= 0 (get-in p [:pools :threat]))
-                           (= 1 (get-in p [:characters :helenus
+                           (= 0 (get-in p [:characters :helenus
                                            :determination])))))}
    {:name "ap/ep3-hyperawareness-secret-language-crit"
     :context :character
@@ -1692,10 +1695,10 @@
                                  :drives :faith :rating] 5)))
     :cmds [{:type :test/declare :actor-id :cassandra
             :skill :understand :drive :faith :base-difficulty 3}
+           {:type :test/rule-statement :ruling :applies}
            {:type :test/roll :dice [20 9]}
            {:type :char/spend-determination :drive :faith
-            :aligned? true :effect :reroll
-            :reroll-indices [0] :dice [15]}
+            :effect :reroll :reroll-indices [0] :dice [15]}
            {:type :test/commit}]
     ;; narrated (0:31:46): Other Memory talent grants 3
     ;; automatic successes on past-knowledge tests;
@@ -5206,19 +5209,20 @@
     :context :character
     :provenance {:source :batch-c-e18 :dice :stated
                  :difficulty :stated :prices :stated
-                 :table-divergence :determination-plus-one-unaligned}
+                 :table-divergence :determination-plus-one}
     :init (fn [_] (assoc (ss-party {:pools {:momentum 5
                                             :threat 0}
-                                    :pool-policy {:determination-form :plus-one-unaligned}})
+                                    :pool-policy {:determination-form :plus-one}})
                          :active-id :saba))
     :cmds [{:type :test/declare :actor-id :saba
             :skill :battle :drive :duty
             :base-difficulty 3 :focus? true
             :focus-label "Short Blades"}
+           {:type :test/rule-statement :ruling :applies}
            {:type :test/add-difficulty :delta -1 :kind :asset
             :label "Crysknife"}
            {:type :test/add-automatic-successes :successes 1
-            :kind :determination :label "Determination (+1 unaligned)"}
+            :kind :determination :label "Determination (+1)"}
            {:type :test/add-ally :ally-id :janus}
            {:type :test/buy-die :payment :momentum}
            {:type :test/buy-die :payment :momentum}
@@ -5226,8 +5230,9 @@
             :ally-dice {:janus 12}}]
     ;; narrated (25:39-27:22): defence crit Difficulty 3,
     ;; crysknife lowers to 2, help die 12, Determination
-    ;; spent for ONE automatic success (unaligned table policy),
-    ;; two dice bought, faces 11+16+8+3, total 6 successes.
+    ;; spent for ONE automatic success (:plus-one table policy,
+    ;; aligned statement required), two dice bought, faces
+    ;; 11+16+8+3, total 6 successes.
     :expect (fn [p]
               (and (= 2 (:difficulty (:last-skill-test p)))
                    (= 6 (:successes (:last-skill-test p)))
@@ -5249,6 +5254,7 @@
            {:type :test/declare :skill :discipline
             :drive :duty :base-difficulty 3 :focus? true
             :focus-label "Observation"}
+           {:type :test/rule-statement :ruling :applies}
            {:type :test/add-automatic-successes :successes 2
             :kind :determination :label "Determination (convert die to 1)"}
            {:type :test/resolve :dice [2 20]}
@@ -5473,21 +5479,22 @@
     :context :character
     :provenance {:source :batch-c-garblag-b1s4
                  :successes :stated :dice :reconstructed
-                 :table-divergence :determination-plus-one-unaligned}
+                 :table-divergence :determination-plus-one}
     :init (fn [_] (ap-party {:pools {:momentum 0 :threat 0}
-                             :pool-policy {:determination-form :plus-one-unaligned}}))
+                             :pool-policy {:determination-form :plus-one}}))
     :cmds [{:type :test/declare :skill :communicate
             :drive :duty :base-difficulty 2}
+           {:type :test/rule-statement :ruling :applies}
            {:type :test/add-difficulty :delta -1 :kind :asset
             :label "Mask of Power asset"}
            {:type :test/add-automatic-successes :successes 1
-            :kind :determination :label "Determination (+1 unaligned)"}
+            :kind :determination :label "Determination (+1)"}
            {:type :test/buy-die :payment :threat}
            {:type :test/resolve :dice [9 12 13]}]
     ;; narrated (2:32:44-2:33:59): Mask asset lowers
     ;; Difficulty by 1, three dice, 3 successes, "make it
-    ;; four by spending a determination" under :plus-one-unaligned
-    ;; table policy -> stated total 4 (gap 82 closed).
+    ;; four by spending a determination" under :plus-one
+    ;; table policy (aligned statement required) -> stated total 4 (gap 82 closed).
     :expect (fn [p]
               (and (= 4 (:successes (:last-skill-test p)))
                    (= 1 (:difficulty (:last-skill-test p)))

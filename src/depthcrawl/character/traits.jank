@@ -326,8 +326,9 @@
         block (validate-spec party spec)
         base-price (route-price (:route spec))
         payer (if (= :gm-threat-spend (:route spec))
-                {:side :enemy :pool :threat}
+                {:side :enemy :pool-access :threat :pool :threat}
                 (pools/payer-for party (or (:actor-id spec) (:active-id party))))
+        pside (pools/pool-side payer)
         price (when base-price
                 (if (= :gm-threat-spend (:route spec))
                   base-price
@@ -345,8 +346,11 @@
                     (get-in spec [:trigger :waived?]))))
       (invalid :trait/no-trigger
                "Hidden Motives creates its trait when an opponent fails (or the GM waives that roll); record the trigger.")
+      (and price (not (:price-override? spec)) (= :none (:pool-access payer)))
+      (invalid :pool/no-pool-access
+               "Allied NPC has no pool access without player agreement.")
       (and price (not (:price-override? spec))
-           (< (pools/available-for-spend party (:pool price) (:side payer))
+           (< (pools/available-for-spend party (:pool price) pside)
               (:amount price)))
       (invalid :pool/insufficient
                (str "Need " (:amount price) " "
@@ -403,7 +407,7 @@
            (pools/spend-with-fresh
             party {:pool (:pool price)
                    :amount (:amount price)
-                   :side (:side payer)
+                   :side pside
                    :reason :create-trait
                    :label (str "Create trait: " (:label spec))
                    :source {:kind :named-trait
@@ -445,15 +449,19 @@
     (let [spec (spec-of party ctx route)
           base-price (route-price route)
           payer (if (= :gm-threat-spend route)
-                  {:side :enemy :pool :threat}
+                  {:side :enemy :pool-access :threat :pool :threat}
                   (pools/payer-for party (:actor-id spec)))
+          pside (pools/pool-side payer)
           price (when base-price
                   (if (= :gm-threat-spend route)
                     base-price
                     (assoc base-price :pool (:pool payer))))]
       (or (validate-spec party spec)
+          (when (and price (= :none (:pool-access payer)))
+            {:code :pool/no-pool-access
+             :msg "Allied NPC has no pool access without player agreement."})
           (when (and price
-                     (< (pools/available-for-spend party (:pool price) (:side payer))
+                     (< (pools/available-for-spend party (:pool price) pside)
                         (:amount price)))
             {:code :pool/insufficient
              :msg (str "Need " (:amount price) " "

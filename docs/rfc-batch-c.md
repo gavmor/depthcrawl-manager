@@ -24,18 +24,21 @@ Extend `:pool-policy` (introduced for `:difficulty-raise-pricing` in gap 65) wit
 ```edn
 :pool-policy
 {:determination-form :plus-two-aligned      ;; default (aligned statement required; +2 abstraction)
- ;; or :plus-one-unaligned                  ;; table divergence (E18/Garblag): +1 auto success, unaligned
- ;; or :convert-die-auto-one                ;; table divergence (Kanly): pre-roll or :rolled convert die to 1, clearing 20 comp
+ ;; or :plus-one                            ;; table divergence (E18/Garblag): +1 auto success (aligned statement required)
+ ;; or :convert-die-auto-one                ;; table divergence (Kanly): pre-roll or :rolled convert un-rerolled die to 1, clearing 20 comp (aligned statement required)
  :difficulty-raise-pricing :flat-one}
 ```
 
 - **Unified pure `evaluate-test` & `:rolled` phase:** Split resolution into `:test/roll` (`:declared` → `:rolled`, computing provisional results via shared pure `evaluate-test` without banking pools or firing conflict continuations) and `:test/commit` (`:rolled` → `:resolved`, banking/holding surplus via `:fresh-momentum`, banking complications, and firing conflict continuations). `:test/resolve` composes `roll + commit` when no post-roll adjustment is needed. Both `:test/convert-die` and `:test/reroll` run in `:rolled` via `evaluate-test`, so converted/rerolled dice automatically reach conflict moves, attacks, defeat tracks, and surplus Momentum.
-- **No placeholder successes:** Pre-roll `:convert-die-auto-one` stores its reservation in dedicated `:pending-conversion` (never inside `:automatic-successes`), so `:test/reroll` never receives phantom free successes. Applied conversion lives once on `(:conversion t)` (no duplicate keys on `:result`).
-- **RAW vs. Divergence honesty:** Official RAW Determination pre-selects one pool d20 *before* rolling as an automatic `1` (2 successes with focus). Both `:plus-one-unaligned` and post-roll `:convert-die-auto-one` (converting a rolled `20` and wiping its complication) carry `:table-divergence? true` in strategy metadata and ledger/history provenance. *(Transcript note: verify Kanly ep2 0:21:54–0:24:02 on whether Caelan declared pre-roll or converted a rolled 20 post-roll; both paths work through `:pending-conversion` and `:rolled` `:test/convert-die`.)*
+- **No placeholder successes:** Pre-roll `:convert-die-auto-one` stores its reservation in dedicated `:pending-conversion` (never inside `:automatic-successes`), so `:test/reroll` never receives phantom free successes. Applied conversion lives once on `(:conversions t)` / `(:conversion t)` (no duplicate keys on `:result`). Post-roll `:test/convert-die` may **not** convert a die that has already been re-rolled (`:test/die-already-rerolled`).
+- **Two Determination rulings (2026-12-30):**
+  1. **Multiple Determination spends on one test are allowed** (no one-spend-per-test cap); **Driven** rolls once per Determination point spent on the test (including prepaid `:automatic-1` spends).
+  2. **Every Determination spend requires an aligned Drive statement** (`[:statement :ruling] = :applies`), across all policies (`:plus-two-aligned`, `:plus-one`, `:convert-die-auto-one`) and Determination `:reroll`.
+- **RAW vs. Divergence honesty:** Official RAW Determination pre-selects one pool d20 *before* rolling as an automatic `1` (2 successes with focus). Both `:plus-one` and post-roll `:convert-die-auto-one` (converting a rolled `20` and wiping its complication) carry `:table-divergence? true` in strategy metadata and ledger/history provenance. *(Transcript note: verify Kanly ep2 0:21:54–0:24:02 on whether Caelan declared pre-roll or converted a rolled 20 post-roll; both paths work through `:pending-conversion` and `:rolled` `:test/convert-die`.)*
 - **Non-PC defence refusal (Gap 73/82, RAW):** Determination spend guards reject non-PC / allied-faction actors (`:determination/non-pc-actor`) rather than silently debiting a PC's pool.
 
 ### 2.2 Driven Regain & Talent Effect Kinds (Gap 83)
-- **Driven regain:** `:resolved`-phase descriptor `:driven-regain` relevant when the actor has `:driven` and spent Determination on the current test. Executes `1d20 <= Discipline` (accepting explicit `:die` for deterministic scenarios); on success writes `:determination-gain` (`+1`, capped at 3) through `ledger-apply` with `{:kind :talent :id :driven}`, storing `:driven-regain` once on `t`.
+- **Driven regain:** `:resolved`-phase descriptor `:driven-regain` relevant when the actor has `:driven` and has remaining Driven rolls for Determination points spent on the current test (one roll per Determination point spent, including prepaid `:automatic-1`, pre-roll auto-successes, conversions, and Determination rerolls). Executes `1d20 <= Discipline` (accepting explicit `:die` for deterministic scenarios); on success writes `:determination-gain` (`+1`, capped at 3) through `ledger-apply` with `{:kind :talent :id :driven}`, recording results in `:driven-regains` (and latest in `:driven-regain`).
 - **Closed talent `:effects` in `datasets/dune.edn` + flat `talent-effect-handlers` dispatch in `character/test.jank`:**
   - `:scene-free-question` (**Passive Scrutiny**): `:scene`-phase descriptor (`:scene/free-question`, 1/scene, resets on `:pool/end-scene`) granting one free question on entering a scene (gap 76 separately tracks the 1/conflict automatic-success budget).
   - `:free-bonus-die` + `:enabler` (**Subtle Step**): explicit `:test/apply-talent` makes the **first purchased extra d20 free** on sneaking (`:move`) or `:subtly` moves, consuming slot `0` of `[1 2 3]` so the next extra die costs `2` (then `3`) and total extra dice stay capped at `3` (5d20 max, shared with house-trait dice).
@@ -145,13 +148,18 @@ Each cluster lands as an independently shippable, CI-green commit:
 
 ---
 
-## 7. Locked Product Rulings (2026-12-28)
+## 7. Locked Product Rulings (2026-12-28 – 2026-12-30)
 
-1. **Determination policy (Gap 82):** `:determination-form` (`:plus-two-aligned` default | `:plus-one-unaligned` divergence | `:convert-die-auto-one` divergence) lives on campaign `:pool-policy`, dispatched via flat `determination-strategies` map; non-PC actors rejected RAW.
+1. **Determination policy (Gap 82):** `:determination-form` (`:plus-two-aligned` default | `:plus-one` divergence | `:convert-die-auto-one` divergence) lives on campaign `:pool-policy`, dispatched via flat `determination-strategies` map; non-PC actors rejected RAW.
 2. **Multi-faction pools (Gaps 73, 81):** Conflict-scoped `:factions` with unified tagged `:pool-target` (`[:party :momentum] | [:party :threat] | [:faction faction-id] | :none`), routed through `pools/ledger-apply`, plus RAW commander positioning (same-zone −1 Difficulty, remote command 1 Momentum extra move).
 3. **Commanded-unit math (Gap 79):** Explicit `:unit-kind :commanded-unit` alongside `:standard`, dispatched via flat `defeat-calculators` map (`2 + Quality` progress per successful attack, exact tie = `:standstill`).
 4. **Post-resolution Threat die (Gap 86):** Always-available `:resolved` descriptor `"GM Discretion: Extra Die (+1 Threat)"` on failed rolls (`:provenance :gm-discretion`, `:table-divergence? true`), re-evaluating via pure fold over updated `:dice` with complications preserved untouched.
 5. **Delivery cadence:** **Pause after Cluster A** for review against acceptance criteria before starting Cluster B & Cluster C.
 6. **Structural & RAW locks:** Subtle 3rd die gated on explicit **`:subtle-step`** talent consuming slot `0` of `[1 2 3]` (never silently injected on base `:subtly` move); `:keep-mixed` marked explicit table divergence over real side-scoped `:fresh-momentum` + `apply-prices`; canonical cargo placement `[:attached carrier-asset-id]`; hidden state `:visibility :hidden | :revealed`; Immobile `:speed 0` assets supported in Cluster B; unsourced/table talents (e.g. Crysknife Master) kept out of rulebook `datasets/dune.edn` pending layered datasets (`#3`).
 7. **Locked table ruling (2026-12-29):** A PC's fresh Momentum above the 6 cap may pay for Keep Initiative (and all other outcome spends) before the window closes; unspent remainder then banks up to 6 and the rest expires (`:surplus-overflow`, `:applied 0`). *(Note: `draw-character!` in `studio/panes.jank` remains intentionally unmounted until #5 step 5.)*
+8. **Locked Determination & pool rulings (2026-12-30):**
+   - **Multiple Determination spends on a test are allowed** (no one-spend-per-test cap); **Driven** rolls once per Determination point spent on the test (including prepaid `:automatic-1`).
+   - **Every Determination spend requires an aligned Drive statement** (`[:statement :ruling] = :applies`) across all policies (`:plus-two-aligned`, `:plus-one`, `:convert-die-auto-one`) and Determination `:reroll`.
+   - **Table variant ruling:** `:convert-die-auto-one` may **not** convert a die that has already been re-rolled (`:test/die-already-rerolled`).
+   - **Provisional pool-access ruling:** Separate allegiance (`:side` `:pc|:ally|:enemy`) from spending access (`:pool-access` `:momentum|:threat|:none`); unagreed allied NPC surplus is lost (never banks to GM Threat or PC Momentum).
 

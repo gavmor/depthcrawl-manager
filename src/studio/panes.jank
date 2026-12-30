@@ -796,6 +796,7 @@
                   " successes " (get-in pt [:result :successes])
                   " difficulty " (get-in pt [:result :difficulty])
                   " surplus " (get-in pt [:result :excess-successes]))]
+      (mapv (fn [note] [:amber note]) (:commit-notes pt))
       (keep (fn [participant]
               (when-let [r (:result participant)]
                 [:text (str "Participant " (name (:actor-id participant))
@@ -912,17 +913,6 @@
      (when (and r (:valid? r) (not (:passed? r)))
        (act :succeed-at-cost "Succeed at a Cost (+1 Complication)"
             (char-cmd {:type :pool/succeed-at-cost})))
-     (when (and r (:valid? r))
-       [:row
-        (each-idx (:dice r)
-                  (fn [idx die]
-                    (act (kw-id "reroll-die-" idx)
-                         (str "Reroll die " (inc idx) " (" die
-                              ") - Determination")
-                         (spend-cmd ui :reroll {:reroll-indices [idx]}))))
-        (act :reroll-all "Reroll all dice - Determination"
-             (spend-cmd ui :reroll
-                        {:reroll-indices (vec (range (count (:dice r))))}))])
      (when r
        (if (:valid? r)
          [:seq

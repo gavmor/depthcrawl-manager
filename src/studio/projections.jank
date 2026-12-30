@@ -761,6 +761,9 @@
        :banked-items (banked-strip dataset party ui)
        :traits (trait-strip dataset party ui)
        :result (:result t)
+       :commit-notes (vec (concat (when-let [s (:continuation-skipped t)]
+                                    [(:msg s)])
+                                  (keep :msg (:skipped-addons t))))
        :surplus-spends (:surplus-spends t)})))
 
 (defn conflict-pane
