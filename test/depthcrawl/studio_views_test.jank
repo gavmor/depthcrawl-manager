@@ -13,6 +13,7 @@
             [depthcrawl.conflict :as conflict]
             [kit.ui-facade :as facade]
             [kit.ui-tree :as ui-tree]
+            [studio.components :as components]
             [studio.panes :as panes]
             [studio.projections :as projections]))
 
@@ -305,6 +306,124 @@
         (is (:ok? c))))
     (testing "descriptor kinds coverage"
       (is kinds-ok? (str "missing required descriptor kinds: " (pr-str kinds))))))
+
+(defn- mode-tabs-for [view]
+  [(facade/nav-tab :setup "1 SETUP & PARTY" (= :setup view))
+   (facade/nav-tab :delve "2 DELVE" (= :delve view))
+   (facade/nav-tab :conflict "3 CONFLICT" (= :conflict view))])
+
+(defn- sim-tab-frame
+  "Models one frame of Dear ImGui's tab bar + plot_bridge.cpp:
+   - `pending-select` from the previous frame's SetSelected becomes ImGui's
+     selected tab at the start of this frame (one-frame lag).
+   - Optional `clicked-tab` overrides ImGui's selected tab immediately on this frame.
+   - `bridge-last` models plot_bridge.cpp's `last_active_tab`: SetSelected is
+     forwarded to ImGui only when `sync-id` is non-nil and differs from `bridge-last`.
+   - Any emitted `{:cmd :view :view v}` updates `:view` for the next frame."
+  [{:keys [view last-active imgui-selected pending-select bridge-last emits]}
+   & [clicked-tab]]
+  (let [selected-now   (or clicked-tab pending-select imgui-selected :setup)
+        tabs           (mode-tabs-for view)
+        {:keys [sync-id next-active-id emit]}
+        (components/tab-bar-step last-active tabs selected-now)
+        send-set-sel?  (and (some? sync-id) (not= sync-id bridge-last))
+        next-bridge    (if (some? sync-id) sync-id bridge-last)
+        next-pending   (when send-set-sel? sync-id)
+        next-view      (if (= :view (:cmd emit)) (:view emit) view)]
+    {:view           next-view
+     :last-active    next-active-id
+     :imgui-selected selected-now
+     :pending-select next-pending
+     :bridge-last    next-bridge
+     :emits          (if emit (conj emits emit) emits)}))
+
+(defn- sim-n-frames [state n]
+  (reduce (fn [s _] (sim-tab-frame s)) state (range n)))
+
+(deftest tab-bar-sync-and-emit-test
+  (testing "initial non-default view syncs without emitting back to first tab"
+    (let [s0 {:view :delve :last-active nil :imgui-selected :setup
+              :pending-select nil :bridge-last nil :emits []}
+          s1 (sim-tab-frame s0)
+          s5 (sim-n-frames s1 5)]
+      (is (empty? (:emits s5)))
+      (is (= :delve (:view s5)))
+      (is (= :delve (:imgui-selected s5)))))
+
+  (testing "external view change ('Return to Depthcrawl') yields no emit and stays stable over several frames"
+    (let [;; Start settled on :delve, then click tab :setup, then externally return to :delve
+          s0      {:view :delve :last-active nil :imgui-selected :setup
+                   :pending-select nil :bridge-last nil :emits []}
+          settled (sim-n-frames s0 3)
+          ;; Real user click on 1 SETUP & PARTY tab
+          clicked (sim-tab-frame settled :setup)
+          on-setup (sim-n-frames clicked 3)
+          ;; External button click ("Return to Depthcrawl"): sets :view :delve
+          ext     (assoc on-setup :view :delve :emits [])
+          frames  (reductions (fn [s _] (sim-tab-frame s)) ext (range 6))
+          views   (mapv :view (rest frames))
+          final   (last frames)]
+      (is (= [{:cmd :view :view :setup}] (:emits on-setup)))
+      (is (= :setup (:view on-setup)))
+      (is (= [:delve :delve :delve :delve :delve :delve] views))
+      (is (empty? (:emits final)))
+      (is (= :delve (:imgui-selected final)))))
+
+  (testing "external view change to :conflict (starting a conflict) stays on :conflict"
+    (let [s0      {:view :delve :last-active nil :imgui-selected :setup
+                   :pending-select nil :bridge-last nil :emits []}
+          settled (sim-n-frames s0 3)
+          ext     (assoc settled :view :conflict :emits [])
+          frames  (reductions (fn [s _] (sim-tab-frame s)) ext (range 6))
+          views   (mapv :view (rest frames))
+          final   (last frames)]
+      (is (= [:conflict :conflict :conflict :conflict :conflict :conflict] views))
+      (is (empty? (:emits final)))
+      (is (= :conflict (:imgui-selected final)))))
+
+  (testing "real tab click still switches view and settles"
+    (let [s0      {:view :delve :last-active nil :imgui-selected :setup
+                   :pending-select nil :bridge-last nil :emits []}
+          settled (assoc (sim-n-frames s0 3) :emits [])
+          clicked (sim-tab-frame settled :conflict)
+          after   (sim-n-frames clicked 4)]
+      (is (= [{:cmd :view :view :conflict}] (:emits after)))
+      (is (= :conflict (:view after)))
+      (is (= :conflict (:imgui-selected after)))))
+
+  (testing "unsynced tab memory never emits a click, even with no active tab"
+    (let [tabs-none (mode-tabs-for :unknown-view)
+          step-nil  (components/tab-bar-step nil tabs-none :setup)
+          step-delv (components/tab-bar-step nil (mode-tabs-for :delve) :setup)]
+      (is (nil? (:emit step-nil)))
+      (is (nil? (:emit step-delv)))
+      (is (= :delve (:sync-id step-delv)))))
+
+  (testing "hide/show (:tabs-visible? false -> true) treats reappearing bar as unsynced"
+    ;; Dear ImGui 1.91.5 keeps tab_bar->SelectedTabId across hidden frames
+    ;; (LastFrameVisible == PrevFrameVisible on reappear), while draw-header!
+    ;; resets tab memory to nil whenever :tabs-visible? is false.
+    (let [s0      {:view :delve :last-active nil :imgui-selected :setup
+                   :pending-select nil :bridge-last nil :emits []}
+          settled (sim-n-frames s0 3)
+          ;; Hide tabs (reset tab memory to nil), change view to :conflict while hidden, then show
+          hidden-changed (assoc settled :last-active nil :view :conflict :emits [])
+          frames-changed (reductions (fn [s _] (sim-tab-frame s)) hidden-changed (range 6))
+          views-changed  (mapv :view (rest frames-changed))
+          final-changed  (last frames-changed)
+          ;; Hide tabs while staying on :delve, then show and click :setup
+          hidden-same    (assoc settled :last-active nil :emits [])
+          reappear-1     (sim-tab-frame hidden-same)
+          reappear-ok    (sim-n-frames reappear-1 3)
+          then-click     (sim-n-frames (sim-tab-frame reappear-ok :setup) 3)]
+      (is (= [:conflict :conflict :conflict :conflict :conflict :conflict] views-changed))
+      (is (empty? (:emits final-changed)))
+      (is (= :conflict (:imgui-selected final-changed)))
+      (is (empty? (:emits reappear-ok)))
+      (is (= :delve (:view reappear-ok)))
+      (is (= [{:cmd :view :view :setup}] (:emits then-click)))
+      (is (= :setup (:view then-click)))
+      (is (= :setup (:imgui-selected then-click))))))
 
 (defn -main [& _args]
   (run-ns-main! 'depthcrawl.studio-views-test))

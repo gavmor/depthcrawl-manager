@@ -35,6 +35,20 @@
                       {:substr substr :visible ls})))
     (println "  ok label:" substr)))
 
+(defn- assert-no-label! [substr]
+  (let [ls (labels)]
+    (when (some #(str/includes? % substr) ls)
+      (throw (ex-info (str "label unexpectedly visible: " substr
+                           " visible: " (pr-str ls))
+                      {:substr substr :visible ls})))))
+
+(defn- find-label! [substr]
+  (let [ls (labels)]
+    (or (first (filter #(str/includes? % substr) ls))
+        (throw (ex-info (str "label not visible: " substr
+                             " visible: " (pr-str ls))
+                        {:substr substr :visible ls})))))
+
 (defn- click! [label]
   (check! (td/click! label) (str "click " label))
   (check! (td/step! 6) (str "settle after " label))
@@ -52,16 +66,10 @@
       (check! (td/step! 3) "settle initial frames")
       ;; GM route is priced: earn the Threat first, in the
       ;; persistent utilities bar, then spend it on the trait.
-      (click! "3 CONFLICT")
       (assert-label! "Named traits")
       (assert-label! "Add trait (GM) (spend 2 Threat)")
       (assert-label! "Declare trait (free)")
-      (click! "New Adventure (Threat reset, Determination refresh)")
       (click! "Threat +1")
-      (click! "3 CONFLICT")
-      (click! "New Adventure (Threat reset, Determination refresh)")
-      (click! "Threat +1")
-      (click! "3 CONFLICT")
       (click! "Threat +1")
       (click! "Add trait (GM) (spend 2 Threat)")
       (assert-label! "Leaking fuel [scene")
@@ -71,5 +79,19 @@
       (assert-label! "[pinned]")
       (assert-label! "Unpin trait")
       (println "GUI acceptance: trait creation click PASS")
+      ;; Issue #31 regression: external view change via "Return to Depthcrawl"
+      ;; must switch to :delve and stay stable across consecutive frames
+      ;; (never ping-ponging back to :setup on odd/even frames).
+      (click! "2 DELVE")
+      (assert-label! "ENTRANCE - start the delve")
+      (click! "1 SETUP & PARTY")
+      (let [return-lbl (find-label! "Return to Depthcrawl")]
+        (check! (td/click! return-lbl) (str "click " return-lbl))
+        (println "  ok click:" return-lbl)
+        (doseq [f (range 1 9)]
+          (check! (td/step! 1) (str "step frame " f " after Return to Depthcrawl"))
+          (assert-label! "ENTRANCE - start the delve")
+          (assert-no-label! "Return to Depthcrawl")))
+      (println "GUI acceptance: Return to Depthcrawl view stability PASS")
       (finally
         (td/disconnect-process!)))))

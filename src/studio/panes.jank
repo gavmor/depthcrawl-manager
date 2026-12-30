@@ -1926,6 +1926,8 @@
            (ui-set :theme (if (= :ibad (:theme slice)) :parchment :ibad)))]]])]))
 
 (defn draw-header! [slice emit! inner-w]
+  (when-not (:tabs-visible? slice)
+    (components/reset-tab-bar-memory!))
   (components/render! (view-header slice inner-w) emit!
                       {:confirm-armed (:confirm-armed slice)
                        :surface-id    :header}))

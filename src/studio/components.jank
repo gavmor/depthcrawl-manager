@@ -27,10 +27,6 @@
                           ui.dummy dummy
                           ui.text_wrapped text-wrapped
                           ui.button_colored button-colored
-                          ui.begin_tab_bar begin-tab-bar
-                          ui.end_tab_bar end-tab-bar
-                          ui.begin_tab_item begin-tab-item
-                          ui.end_tab_item end-tab-item
                           ui.text_strikethrough text-strikethrough
                           ui.note_nil_label note-nil-label
                           ui.elapsed_seconds elapsed-seconds
@@ -231,22 +227,77 @@
                   (str/join ", " (map (fn [e] (name (:code e))) errors))
                   "]"))))
 
+(defonce ^:private tab-bar-memory
+  ;; Dedicated tab-bar sync memory (last rendered active tab :id, or nil when
+  ;; unsynced / hidden). Kept strictly separate from :confirm-armed state.
+  (atom nil))
+
+(defn reset-tab-bar-memory!
+  "Marks the tab bar unsynced (e.g. when hidden via :tabs-visible? false) so
+   a reappearing bar syncs on its first visible frame instead of emitting."
+  ([] (reset-tab-bar-memory! tab-bar-memory))
+  ([tab-mem]
+   (when tab-mem
+     (reset! tab-mem nil))))
+
+(defn tab-bar-synced?
+  "True only when tab memory has already synced to the current active tab :id."
+  [last-active-id tabs]
+  (let [active-id (:id (first (filter :active? tabs)))]
+    (boolean (and (some? last-active-id)
+                  (some? active-id)
+                  (= active-id last-active-id)))))
+
+(defn tab-bar-sync-id
+  "Returns the active tab :id when the bar is not yet synced to it
+   (including initial render or reappear after hide when `last-active-id` is nil),
+   else nil. Only on sync frames should ImGui receive SetSelected."
+  [last-active-id tabs]
+  (let [active-id (:id (first (filter :active? tabs)))]
+    (when (and (some? active-id) (not (tab-bar-synced? last-active-id tabs)))
+      active-id)))
+
+(defn tab-bar-step
+  "Pure per-frame tab-bar sync/emit decision (issue #31).
+   Inputs:
+     last-active-id    - active tab :id rendered on the previous frame (or nil)
+     tabs              - vector of :mode tab descriptors for this frame
+     imgui-selected-id - tab :id ImGui reports selected on this frame
+   Returns {:sync-id id-or-nil :next-active-id id-or-nil :emit cmd-or-nil}.
+   Never emits a click unless tab memory has already synced to the current
+   active tab."
+  [last-active-id tabs imgui-selected-id]
+  (let [active-id (:id (first (filter :active? tabs)))
+        synced?   (tab-bar-synced? last-active-id tabs)
+        sync-id   (tab-bar-sync-id last-active-id tabs)
+        tab       (first (filter #(= imgui-selected-id (:id %)) tabs))
+        emit      (when (and synced? tab (not (:active? tab)))
+                    {:cmd :view :view (:id tab)})]
+    {:sync-id        sync-id
+     :next-active-id (or active-id last-active-id)
+     :emit           emit}))
+
 (defn tab-bar!
   "Real ImGui tab bar for MODES ONLY: tabs navigate, never
    act. Invalid descriptors render as a badge and are not
-   drawn; check-descriptor never throws in the frame."
-  [tabs emit!]
+   drawn; check-descriptor never throws in the frame.
+   Requires `tab-mem` (dedicated atom separate from :confirm-armed)
+   so `kit.ui-components/nav-tab-bar!` receives a non-nil `sync-id`
+   on every unsynced/changed frame and no click is ever emitted
+   without first having synced to app state."
+  [tabs emit! tab-mem]
   (invalid-badge! (facade/check-surface tabs))
-  (theme/with-tab-bar "mode-tabs"
-    (doseq [tab (filter (fn [t] (= :mode (:kind t)))
-                        (facade/valid-descriptors tabs))]
-      ;; label##id binds descriptor :id into ImGui's ID
-      ;; seed: identical labels cannot collide/steal clicks;
-      ;; bridge passes NoPushId, pane renders decoupled below
-      (theme/with-tab-item [selected? (facade/imgui-label tab)
-                            (:active? tab)]
-        (when (and selected? (not (:active? tab)))
-          (emit! {:cmd :view :view (:id tab)}))))))
+  (let [mode-tabs (vec (filter (fn [t] (= :mode (:kind t)))
+                               (facade/valid-descriptors tabs)))
+        active-id (:id (first (filter :active? mode-tabs)))
+        last-id   (when tab-mem @tab-mem)
+        synced?   (and (some? tab-mem) (tab-bar-synced? last-id mode-tabs))
+        sync-id   (tab-bar-sync-id last-id mode-tabs)]
+    (when (and tab-mem active-id)
+      (reset! tab-mem active-id))
+    (let [clicked-id (kit-ui/nav-tab-bar! "mode-tabs" mode-tabs sync-id)]
+      (when (and synced? clicked-id)
+        (emit! {:cmd :view :view clicked-id})))))
 
 (defn- now-ms [] (* 1000.0 (elapsed-seconds)))
 
@@ -480,7 +531,9 @@
                         (card! (:label a) (:result a) (:width a) (:show-math? a))
                         (card! (nth c 0) (nth c 1) (nth c 2)
                                (when (> (count c) 3) (nth c 3)))))
-   :tab-bar         (fn [_ c ctx] (tab-bar! (nth c 0) (:emit! ctx)))
+   :tab-bar         (fn [_ c ctx]
+                      (tab-bar! (nth c 0) (:emit! ctx)
+                                (or (:tab-memory ctx) tab-bar-memory)))
    :utility-cluster (fn [_ c ctx]
                       (utility-cluster! (nth c 0)
                                         (:emit! ctx)
