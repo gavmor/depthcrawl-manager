@@ -1,31 +1,86 @@
 (ns depthcrawl.test-runner
-  "Single-process clojure.test runner for CI (where cljn-cosmo build-app.yml
-   invokes JANK_BIN directly without mise/lein) and warm REPL TDD loops.
+  "Auto-discovering single-process clojure.test runner for REPL TDD loops and
+   direct host-jank fallback. Scans `test/` recursively for `*_test.jank` files
+   (matching `lein test` discovery and `cljn-cosmo`'s `kit.test-runner`),
+   excluding only non-unit / aggregate entrypoints (`depthcrawl.core-test` and
+   `depthcrawl.gui-acceptance-test`) so newly added `*_test.jank` suites cannot
+   drift between local `lein test` and runner invocations.
+
    For local CLI runs, prefer `lein test` (see project.clj).
 
    REPL usage (~1-2s warm loop):
      (require 'depthcrawl.test-runner)
      (depthcrawl.test-runner/run-all)"
-  (:include "cstdlib")
+  (:include "algorithm" "cstdlib" "filesystem" "string" "vector")
   (:require [clojure.string :as str]
             [clojure.test :refer [run-tests]]))
 
-(def core-suites
-  ['depthcrawl.engine-test
-   'depthcrawl.characters-test
-   'depthcrawl.conflict-test
-   'depthcrawl.projections-test
-   'depthcrawl.batch-c-test
-   'depthcrawl.scenarios-test])
+(cpp/raw "
+static inline std::string dc_discover_test_files(char const *root_dir) {
+  namespace fs = std::filesystem;
+  std::vector<std::string> rels;
+  std::error_code ec;
+  fs::path base(root_dir ? root_dir : \"test\");
+  if (!fs::exists(base, ec)) {
+    return \"\";
+  }
+  for (fs::recursive_directory_iterator it(base, ec), end; !ec && it != end; it.increment(ec)) {
+    if (!it->is_regular_file(ec)) continue;
+    std::string rel = fs::relative(it->path(), base, ec).generic_string();
+    if (ec) { ec.clear(); continue; }
+    static constexpr char suffix[] = \"_test.jank\";
+    constexpr std::size_t suffix_len = sizeof(suffix) - 1;
+    if (rel.size() > suffix_len &&
+        rel.compare(rel.size() - suffix_len, suffix_len, suffix) == 0) {
+      rels.push_back(std::move(rel));
+    }
+  }
+  std::sort(rels.begin(), rels.end());
+  std::string out;
+  for (std::size_t i = 0; i < rels.size(); ++i) {
+    if (i > 0) out.push_back('\\n');
+    out += rels[i];
+  }
+  return out;
+}
+")
 
-(def default-suites
-  (conj core-suites 'depthcrawl.studio-views-test))
+(def ^:private excluded-from-unit-discovery
+  "Non-unit or aggregate *_test.jank entrypoints excluded from unit auto-discovery:
+   - depthcrawl.core-test: backwards-compatible aggregator (no deftests of its own)
+   - depthcrawl.gui-acceptance-test: separate headless APE acceptance tier"
+  #{'depthcrawl.core-test
+    'depthcrawl.gui-acceptance-test})
+
+(defn rel-path->ns-sym
+  "Convert e.g. \"depthcrawl/engine_test.jank\" -> 'depthcrawl.engine-test."
+  [rel-path]
+  (-> rel-path
+      (str/replace #"\.jank$" "")
+      (str/replace "/" ".")
+      (str/replace "_" "-")
+      symbol))
+
+(defn discover-unit-suites
+  "Discover all unit *_test.jank namespaces under test-dir (default \"test\"),
+   matching `lein test` discovery while excluding aggregate/acceptance files."
+  ([] (discover-unit-suites "test"))
+  ([test-dir]
+   (let [raw (cpp/dc_discover_test_files test-dir)]
+     (if (str/blank? raw)
+       []
+       (->> (str/split-lines raw)
+            (map rel-path->ns-sym)
+            (remove excluded-from-unit-discovery)
+            vec)))))
 
 (defn- expand-suite-aliases
   "Expand aggregate suite aliases such as depthcrawl.core-test into their
-   constituent clojure.test namespaces, deduplicating while preserving order."
+   constituent discovered core unit namespaces, deduplicating in order."
   [ns-syms]
-  (let [expanded (mapcat (fn [s]
+  (let [core-suites (vec (remove #{'depthcrawl.studio-views-test}
+                                 (discover-unit-suites)))
+        expanded (mapcat (fn [s]
                            (if (= s 'depthcrawl.core-test)
                              core-suites
                              [s]))
@@ -44,14 +99,14 @@
     (apply run-tests resolved)))
 
 (defn run-all
-  "Run all default unit test suites in the current process (ideal for warm REPL loops)."
+  "Run all discovered unit test suites in the current process (ideal for warm REPL loops)."
   []
-  (run-suites default-suites))
+  (run-suites (discover-unit-suites)))
 
 (defn -main [& args]
   (let [ns-syms (if (seq args)
                   (mapv symbol args)
-                  default-suites)
+                  (discover-unit-suites))
         {:keys [test fail error]} (run-suites ns-syms)]
     (when (zero? (or test 0))
       (println "ERROR: depthcrawl.test-runner executed 0 tests!")

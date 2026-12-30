@@ -28,8 +28,11 @@ jobs:
     with:
       artifact-name: depthcrawl-ape
       test-command: |
+        ln -sfn "$KIT_DIR" .kit
+        eval "$(mise env -C "$GITHUB_WORKSPACE/kit" -s bash)"
+        export PATH="$(dirname "$JANK_BIN"):$PATH"
         export CPLUS_INCLUDE_PATH="$KIT_DIR/cpp${CPLUS_INCLUDE_PATH:+:$CPLUS_INCLUDE_PATH}"
-        "$JANK_BIN" --no-debug -O 0 --module-path "src:test:$KIT_DIR/src" run-main depthcrawl.test-runner
+        lein test
         "$JANK_BIN" --no-debug -O 0 --module-path "src:test:$KIT_DIR/src" run-main depthcrawl.gui-acceptance-test
 
   smoke-linux:

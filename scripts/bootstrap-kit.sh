@@ -7,9 +7,13 @@
 #   - `org.cljn-cosmo/lein-cosmo` is not yet published to Clojars, and
 #   - `lein cosmo` has no kit-only fetch/bootstrap subcommand (only `lein cosmo
 #     build`, which also runs a full APE cross-compile).
-# Once cljn-cosmo provides a kit-only bootstrap command, this script can be removed.
+# Once cljn-cosmo exposes its locked installer as a kit-only bootstrap command,
+# this bridge script should be removed in favor of the kit-owned bootstrap.
 #
-# Pure POSIX bash (no Python), verified against committed per-host SHA-256 pins.
+# Pure POSIX bash (no Python), verified against committed per-host SHA-256 pins,
+# and synchronized with flock on $CACHE_DIR/locks/<sha>.lock (matching cljn-cosmo's
+# leiningen.cosmo.cache/install-artifact-atomically!) so concurrent cold runs
+# never overwrite or delete a verified kit in use by another process.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -56,59 +60,92 @@ fi
 
 CACHE_DIR="${CLJN_COSMO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/cljn-cosmo}"
 KITS_VER_DIR="$CACHE_DIR/kits/$KIT_VERSION"
+LOCKS_DIR="$CACHE_DIR/locks"
 TARGET_DIR="$KITS_VER_DIR/${HOST}-${EXPECTED_SHA:0:12}"
 
-if [[ -d "$TARGET_DIR" && -f "$TARGET_DIR/.verified" && -x "$TARGET_DIR/.toolchain/host-jank/usr/local/bin/jank" ]] \
-   && grep -qi "\"$EXPECTED_SHA\"" "$TARGET_DIR/.verified"; then
+is_verified_kit() {
+  [[ -d "$1" && -f "$1/.verified" && -x "$1/.toolchain/host-jank/usr/local/bin/jank" ]] \
+    && grep -qi "\"$EXPECTED_SHA\"" "$1/.verified"
+}
+
+if is_verified_kit "$TARGET_DIR"; then
   KIT_DIR="$TARGET_DIR"
 else
-  echo "Bootstrapping cljn-cosmo kit v${KIT_VERSION} (${HOST})..." >&2
-  TMP_DIR="$(mktemp -d)"
-  trap 'rm -rf "$TMP_DIR"' EXIT
+  mkdir -p "$LOCKS_DIR" "$KITS_VER_DIR"
+  LOCK_FILE="$LOCKS_DIR/${EXPECTED_SHA}.lock"
 
-  ARCHIVE_NAME="cljn-cosmo-kit-${KIT_VERSION}-${HOST}.tar.gz"
-  ARCHIVE_URL="https://github.com/gavmor/cljn-cosmo/releases/download/v${KIT_VERSION}/${ARCHIVE_NAME}"
-  ARCHIVE_PATH="$TMP_DIR/$ARCHIVE_NAME"
+  # Download, verify, and unpack into a private per-process temp dir before
+  # taking the lock, matching cljn-cosmo's cache.clj design; or lock around
+  # the install so concurrent cold consumers never race or delete a live kit.
+  (
+    flock -x 9
+    if is_verified_kit "$TARGET_DIR"; then
+      exit 0
+    fi
 
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 3 "$ARCHIVE_URL" -o "$ARCHIVE_PATH" || true
-  fi
-  if [[ ! -s "$ARCHIVE_PATH" ]] && command -v gh >/dev/null 2>&1; then
-    gh release download "v${KIT_VERSION}" -R gavmor/cljn-cosmo \
-      --pattern "$ARCHIVE_NAME" --dir "$TMP_DIR" --clobber
-  fi
-  if [[ ! -s "$ARCHIVE_PATH" ]]; then
-    echo "error: failed to download $ARCHIVE_NAME from $ARCHIVE_URL" >&2
-    exit 1
-  fi
+    echo "Bootstrapping cljn-cosmo kit v${KIT_VERSION} (${HOST})..." >&2
+    TMP_DIR="$(mktemp -d)"
+    trap 'rm -rf "$TMP_DIR"' EXIT
 
-  ACTUAL_SHA="$(sha256sum "$ARCHIVE_PATH" | awk '{print tolower($1)}')"
-  if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
-    echo "error: SHA-256 mismatch for $ARCHIVE_NAME: expected $EXPECTED_SHA, got $ACTUAL_SHA" >&2
-    exit 1
-  fi
+    ARCHIVE_NAME="cljn-cosmo-kit-${KIT_VERSION}-${HOST}.tar.gz"
+    ARCHIVE_URL="https://github.com/gavmor/cljn-cosmo/releases/download/v${KIT_VERSION}/${ARCHIVE_NAME}"
+    ARCHIVE_PATH="$TMP_DIR/$ARCHIVE_NAME"
 
-  UNPACK_DIR="$TMP_DIR/unpacked"
-  mkdir -p "$UNPACK_DIR" "$KITS_VER_DIR"
-  tar -xzf "$ARCHIVE_PATH" -C "$UNPACK_DIR" --no-same-owner --no-same-permissions
+    if command -v curl >/dev/null 2>&1; then
+      curl -fsSL --retry 3 "$ARCHIVE_URL" -o "$ARCHIVE_PATH" || true
+    fi
+    if [[ ! -s "$ARCHIVE_PATH" ]] && command -v gh >/dev/null 2>&1; then
+      gh release download "v${KIT_VERSION}" -R gavmor/cljn-cosmo \
+        --pattern "$ARCHIVE_NAME" --dir "$TMP_DIR" --clobber
+    fi
+    if [[ ! -s "$ARCHIVE_PATH" ]]; then
+      echo "error: failed to download $ARCHIVE_NAME from $ARCHIVE_URL" >&2
+      exit 1
+    fi
 
-  SRC_DIR="$UNPACK_DIR"
-  if [[ -d "$UNPACK_DIR/kit" ]]; then
-    SRC_DIR="$UNPACK_DIR/kit"
-  fi
+    ACTUAL_SHA="$(sha256sum "$ARCHIVE_PATH" | awk '{print tolower($1)}')"
+    if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
+      echo "error: SHA-256 mismatch for $ARCHIVE_NAME: expected $EXPECTED_SHA, got $ACTUAL_SHA" >&2
+      exit 1
+    fi
 
-  STAGE_DIR="$KITS_VER_DIR/.installing-$$"
-  rm -rf "$STAGE_DIR"
-  mv "$SRC_DIR" "$STAGE_DIR"
-  printf '{"kit_version":"%s","host":"%s","sha256":"%s","url":"%s"}\n' \
-    "$KIT_VERSION" "$HOST" "$EXPECTED_SHA" "$ARCHIVE_URL" > "$STAGE_DIR/.verified"
-  rm -rf "$TARGET_DIR"
-  mv "$STAGE_DIR" "$TARGET_DIR"
+    UNPACK_DIR="$TMP_DIR/unpacked"
+    mkdir -p "$UNPACK_DIR"
+    tar -xzf "$ARCHIVE_PATH" -C "$UNPACK_DIR" --no-same-owner --no-same-permissions
+
+    SRC_DIR="$UNPACK_DIR"
+    if [[ -d "$UNPACK_DIR/kit" ]]; then
+      SRC_DIR="$UNPACK_DIR/kit"
+    fi
+
+    STAGE_DIR="$KITS_VER_DIR/.installing-$$"
+    rm -rf "$STAGE_DIR"
+    mv "$SRC_DIR" "$STAGE_DIR"
+    printf '{"kit_version":"%s","host":"%s","sha256":"%s","url":"%s"}\n' \
+      "$KIT_VERSION" "$HOST" "$EXPECTED_SHA" "$ARCHIVE_URL" > "$STAGE_DIR/.verified"
+
+    # Never remove an already-verified target dir; only clean unverified leftovers.
+    if [[ -e "$TARGET_DIR" ]]; then
+      if is_verified_kit "$TARGET_DIR"; then
+        rm -rf "$STAGE_DIR"
+        exit 0
+      fi
+      STALE_DIR="$KITS_VER_DIR/.stale-$$"
+      mv "$TARGET_DIR" "$STALE_DIR"
+      rm -rf "$STALE_DIR"
+    fi
+
+    mv "$STAGE_DIR" "$TARGET_DIR"
+    echo "Cached kit at $TARGET_DIR" >&2
+  ) 9>"$LOCK_FILE"
+
   KIT_DIR="$TARGET_DIR"
-  echo "Cached kit at $KIT_DIR" >&2
 fi
 
-ln -sfn "$KIT_DIR" "$REPO_ROOT/.kit"
+# Atomic symlink update (ln -sfn is not atomic on all filesystems; mv -Tf on same dir is).
+LINK_TMP="$REPO_ROOT/.kit.tmp.$$"
+ln -s "$KIT_DIR" "$LINK_TMP"
+mv -Tf "$LINK_TMP" "$REPO_ROOT/.kit"
 JANK_BIN="$KIT_DIR/.toolchain/host-jank/usr/local/bin/jank"
 
 if [[ "${1:-}" == "--print-env" ]]; then
