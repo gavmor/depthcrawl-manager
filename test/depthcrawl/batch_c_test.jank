@@ -8,6 +8,7 @@
             [depthcrawl.engine :as engine]
             [depthcrawl.loader :as loader]
             [depthcrawl.character :as character]
+            [depthcrawl.character.drives :as drives]
             [depthcrawl.kernel :as kernel]
             [depthcrawl.conflict :as conflict]
             [studio.projections :as projections]
@@ -209,7 +210,7 @@
                             :spec {:asset-id :blade :path [:z0]
                                    :approach :subtly
                                    :test-spec {:char-id :hero :skill :move :drive :duty}}})
-        m2-remote-paid (k-ev m1-done
+        m2-remote-paid (k-ev (assoc-in m1-done [:conflict :type] :warfare)
                              {:type :conflict/declare-move
                               :spec {:asset-id :blade :path [:z0]
                                      :approach :subtly
@@ -224,11 +225,17 @@
                                   :test-spec {:char-id :hero :skill :move :drive :duty}}})
         ;; Bug 3: Side-scoped :fresh-momentum + unified :keep-mixed + cross-side refusal + close-fresh-momentum
         ;; Enemy rolls surplus 1 -> enemy fresh-momentum 1, PC Momentum stays 2; end-turn banks enemy fresh to Threat!
-        enemy-move-done (camp-ev (assoc conf-base :pools {:momentum 2 :threat 1})
+        enemy-move-done (camp-ev (-> conf-base
+                                     (assoc :pools {:momentum 2 :threat 1})
+                                     (assoc-in [:characters :foe]
+                                               {:id :foe :name "Foe" :status :complete :npc? true :side :enemy
+                                                :skills {:battle 6 :move 6 :discipline 6 :understand 6 :communicate 6}
+                                                :drives {:duty {:rating 8 :status :active :statement "Serve"}}
+                                                :focuses [] :talents [] :determination 0}))
                                  [{:type :conflict/declare-move
                                    :spec {:asset-id :shield :path [:z0]
                                           :approach :subtly :side :enemy
-                                          :test-spec {:char-id :hero :skill :move
+                                          :test-spec {:char-id :foe :skill :move
                                                       :drive :duty :focus? false}}}
                                   {:type :test/resolve :dice [1 3]}])
         enemy-rows (conflict/initiative-rows enemy-move-done {:side :enemy :mode :extra-action :cost-modifier 2})
@@ -1539,6 +1546,944 @@
              (get-in setup-ok [:skill-test-setup :skill])
              (get-in setup-ok [:skill-test-setup :difficulty])])]))
 
+(defn- batch-c-cluster-b-checks [dataset]
+  (let [c-res (fn [p ev] (character/step-with-deps {:continuations router/campaign-continuations} dataset p ev))
+        c-ev  (fn [p ev]
+                (let [r (c-res p ev)]
+                  (when (not= :valid (first r))
+                    (throw (ex-info (str "cluster-b char-step failed: " (:type ev) " -> " (pr-str r)) {:ev ev :r r})))
+                  (second r)))
+        c-code (fn [p ev]
+                 (let [r (c-res p ev)]
+                   [(first r) (get-in r [1 :code])]))
+        k-res (fn [p ev] (conflict/step dataset p ev))
+        k-ev  (fn [p ev]
+                (let [r (k-res p ev)]
+                  (when (not= :valid (first r))
+                    (throw (ex-info (str "cluster-b conflict-step failed: " (:type ev) " -> " (pr-str r)) {:ev ev :r r})))
+                  (second r)))
+        k-code (fn [p ev]
+                 (let [r (k-res p ev)]
+                   [(first r) (get-in r [1 :code])]))
+        camp-ev (fn [p cmds]
+                  (reduce (fn [st cmd]
+                            (let [r (if (= "conflict" (namespace (:type cmd)))
+                                      (k-res st cmd)
+                                      (c-res st cmd))]
+                              (when (not= :valid (first r))
+                                (throw (ex-info (str "cluster-b camp-ev failed: " (:type cmd) " -> " (pr-str r)) {:cmd cmd :r r})))
+                              (second r)))
+                          p cmds))
+        mk-char (fn [id opts]
+                  (merge {:id id :name (name id) :status :play-ready
+                          :skills {:battle 6 :move 6 :discipline 6 :understand 6 :communicate 6}
+                          :drives {:duty {:rating 8 :status :active :statement "I serve the House"}
+                                   :faith {:rating 7 :status :active :statement "Truth endures"}
+                                   :justice {:rating 6 :status :active :statement "Balance holds"}
+                                   :power {:rating 5 :status :active}
+                                   :truth {:rating 4 :status :active}}
+                          :focuses [] :talents [] :determination 2}
+                         opts))
+        base (-> (character/new-party)
+                 (assoc :characters
+                        {:pc1 (mk-char :pc1 {})
+                         :ally-no (mk-char :ally-no {:npc? true :side :ally})
+                         :ally-yes (mk-char :ally-yes {:npc? true :side :ally :party-momentum-agreed? true})
+                         :foe1 (mk-char :foe1 {:npc? true :side :enemy})
+                         :worm (mk-char :worm {:npc? true :side :environment})}
+                        :order [:pc1 :ally-no :ally-yes :foe1 :worm]
+                        :active-id :pc1
+                        :pools {:momentum 4 :threat 5}))
+        w-zones (conflict/zone-graph :warfare {:z0 #{:z1} :z1 #{:z0 :z2} :z2 #{:z1 :z3} :z3 #{:z2}})
+        ;; --- #11: Factions, per-character turns, consent-aware pools, NPC 3-Threat Determination, commander positioning ---
+        bad-shadow-faction (k-code base
+                                   {:type :conflict/start
+                                    :spec {:type :warfare :zones w-zones
+                                           :factions {:allied {:side :ally :pool-access [:faction :allied]}}}})
+        w-base (k-ev base
+                     {:type :conflict/start
+                      :spec {:type :warfare
+                             :zones w-zones
+                             :factions {:house {:side :pc :controller :pc :pool-access [:pool/party :momentum]}
+                                        :allies {:side :ally :controller :gm}
+                                        :hark {:side :enemy :controller :gm :pool-access [:pool/party :threat]}
+                                        :env {:side :environment :controller :gm :pool-access [:pool/none]}}
+                             :asset-zones {:pc-unit :z0 :ally-unit :z1 :foe-unit :z2
+                                           :thopter :z0 :fort :z0}
+                             :assets {:pc-unit {:owner :pc1 :faction-id :house :quality 1 :label "Infantry"}
+                                      :ally-unit {:owner :ally-no :faction-id :allies :quality 0 :label "Ally Patrol"}
+                                      :foe-unit {:owner :foe1 :faction-id :hark :quality 1 :label "Hark Troop"}
+                                      :thopter {:owner :pc1 :faction-id :house :quality 1 :fast? true :aircraft? true :label "Carryall"}
+                                      :fort {:owner :pc1 :faction-id :house :quality 2 :defensive? true :immobile? true :label "Redoubt"}}
+                             :combatants {:pc1 {:side :pc :faction-id :house :tier :pc :skill 6 :battle 6 :zone :z0}
+                                          :ally-no {:side :ally :faction-id :allies :tier :notable :skill 5 :zone :z1 :npc? true}
+                                          :ally-yes {:side :ally :faction-id :allies :tier :notable :skill 5 :zone :z1 :npc? true :party-momentum-agreed? true}
+                                          :foe1 {:side :enemy :faction-id :hark :tier :notable :skill 5 :battle 5 :zone :z2 :npc? true}
+                                          :worm {:side :environment :faction-id :env :tier :major :skill 6 :zone :z3 :npc? true}}}})
+        ;; Per-character turns: ally acts -> PC still unacted; ally cannot act twice; next-round resets
+        t-ally (k-ev w-base {:type :conflict/character-turn :spec {:actor-id :ally-no}})
+        t-ally-twice (k-code t-ally {:type :conflict/character-turn :spec {:actor-id :ally-no}})
+        t-next-round (k-ev t-ally {:type :conflict/next-round})
+        ;; Ownership guard: PC cannot move ally's faction asset
+        own-rej (k-code w-base {:type :conflict/ordinary-move :spec {:asset-id :ally-unit :path [:z0] :actor-id :pc1}})
+        ;; Consent-aware pool access: unconsenting ally rejected with zero ledger change; consenting ally spends Momentum; enemy spends Threat
+        w-base-ensured (character/ensure-ledger w-base)
+        ledger-before (count (:pool-ledger w-base-ensured))
+        uncons-decl (c-ev w-base-ensured {:type :test/declare :actor-id :ally-no :skill :battle :drive :duty :base-difficulty 1})
+        uncons-buy-rej (c-code uncons-decl {:type :test/buy-die :payment :momentum})
+        cons-buy (camp-ev w-base-ensured [{:type :test/declare :actor-id :ally-yes :skill :battle :drive :duty :base-difficulty 1}
+                                          {:type :test/buy-die :payment :momentum}])
+        enemy-buy (camp-ev w-base-ensured [{:type :test/declare :actor-id :foe1 :skill :battle :drive :duty :base-difficulty 1}
+                                           {:type :test/buy-die :payment :threat}])
+        ;; NPC 3-Threat Determination: PC det refused, 3-Threat auto +2 works (when aligned), 3-Threat reroll works (when aligned), insufficient Threat fails, unconsenting ally refused, PC refused 3-Threat
+        foe-decl (c-ev w-base {:type :test/declare :actor-id :foe1 :skill :battle :drive :duty :base-difficulty 2})
+        foe-decl-aligned (c-ev foe-decl {:type :test/rule-statement :ruling :applies})
+        foe-pc-det-rej (c-code foe-decl-aligned
+                               {:type :test/add-automatic-successes :kind :determination :successes 2})
+        foe-3threat-auto (camp-ev foe-decl-aligned [{:type :test/add-automatic-successes :kind :npc-threat-determination :successes 2}
+                                                    {:type :test/resolve :dice [18]}])
+        foe-low-threat-rej (c-code (assoc-in foe-decl-aligned [:pools :threat] 2)
+                                   {:type :test/add-automatic-successes :kind :npc-threat-determination :successes 2})
+        ally-3threat-rej (c-code (c-ev uncons-decl {:type :test/rule-statement :ruling :applies})
+                                 {:type :test/add-automatic-successes :kind :npc-threat-determination :successes 2})
+        pc-3threat-rej (c-code (-> w-base
+                                   (c-ev {:type :test/declare :actor-id :pc1 :skill :battle :drive :duty :base-difficulty 2})
+                                   (c-ev {:type :test/rule-statement :ruling :applies}))
+                               {:type :test/add-automatic-successes :kind :npc-threat-determination :successes 2})
+        foe-3threat-reroll (camp-ev foe-decl-aligned [{:type :test/roll :dice [18 19]}
+                                                      {:type :char/spend-determination :effect :reroll :payment :threat
+                                                       :reroll-indices [0 1] :dice [2 3]}
+                                                      {:type :test/commit}])
+        ;; Warfare commander positioning: same-zone -1 (min 1) on move and attack; remote-command 1-cost on warfare move test only (not skirmish, not ordinary)
+        cmd-same-move (k-ev w-base {:type :conflict/declare-move
+                                    :spec {:asset-id :pc-unit :path [:z1] :approach :subtly
+                                           :test-spec {:char-id :pc1 :skill :move :drive :duty}}})
+        ;; Move pc-unit to :z1 (now commander :pc1 at :z0 is remote from :pc-unit at :z1)
+        w-after-m1 (camp-ev w-base [{:type :conflict/declare-move
+                                     :spec {:asset-id :pc-unit :path [:z1] :approach :subtly
+                                            :test-spec {:char-id :pc1 :skill :move :drive :duty}}}
+                                    {:type :test/resolve :dice [2 3]}])
+        ;; 2nd move + extra-zone remotely in warfare: 1 Momentum for 2nd move + 1 Momentum for extra-zone (total -2 from 6 -> 4)
+        w-remote-m2 (camp-ev (assoc-in w-after-m1 [:pools :momentum] 6)
+                             [{:type :conflict/declare-move
+                               :spec {:asset-id :pc-unit :path [:z2 :z3] :approach :subtly
+                                      :extra-zone? true :extra-move-payment :momentum
+                                      :test-spec {:char-id :pc1 :skill :move :drive :duty}}}
+                              {:type :test/resolve :dice [2 3]}])
+        ;; Same move in :skirmish does NOT get remote-command discount (2 + 2 = 4 from 6 -> 2, +0 surplus -> 2)
+        s-remote-no-disc (camp-ev (-> w-after-m1
+                                      (assoc-in [:conflict :type] :skirmish)
+                                      (assoc-in [:pools :momentum] 6))
+                                  [{:type :conflict/declare-move
+                                    :spec {:asset-id :pc-unit :path [:z2 :z3] :approach :subtly
+                                           :extra-zone? true :extra-move-payment :momentum
+                                           :test-spec {:char-id :pc1 :skill :move :drive :duty}}}
+                                   {:type :test/resolve :dice [2 3]}])
+        ;; --- #12: Hidden visibility, warfare vs espionage search pipeline, GM-discretion reveal ---
+        w-vis (k-ev base
+                    {:type :conflict/start
+                     :spec {:type :warfare
+                            :zones w-zones
+                            :asset-zones {:scout :z0 :ambush1 :z1 :ambush2 :z1 :far-foe :z2}
+                            :assets {:scout {:owner :pc1 :label "Scout"}
+                                     :ambush1 {:owner :foe1 :visibility :hidden :label "Hidden Sappers"}
+                                     :ambush2 {:owner :foe1 :visibility :hidden :label "Hidden Worm-Rider"}
+                                     :far-foe {:owner :foe1 :visibility :hidden :label "Far Reserve"}}
+                            :combatants {:pc1 {:side :pc :tier :pc :skill 6 :zone :z0}
+                                         :foe1 {:side :enemy :tier :notable :skill 5 :zone :z1}}}})
+        gm-vis-before (conflict/visible-assets (:conflict w-vis) :gm)
+        pc-vis-before (conflict/visible-assets (:conflict w-vis) :pc)
+        w-search-far-rej (k-code w-vis {:type :conflict/declare-search
+                                        :spec {:zone :z2 :asset-id :scout
+                                               :test-spec {:char-id :pc1 :skill :understand :drive :duty}}})
+        w-search-ok (k-ev w-vis {:type :conflict/search-zone
+                                 :spec {:zone :z1 :asset-id :scout
+                                        :test-spec {:char-id :pc1 :skill :understand :drive :duty :dice [2 3]}}})
+        pc-vis-after-search (conflict/visible-assets (:conflict w-search-ok) :pc)
+        w-revealed-one (k-ev w-search-ok {:type :conflict/reveal-asset :spec {:asset-id :ambush1}})
+        pc-vis-after-reveal (conflict/visible-assets (:conflict w-revealed-one) :pc)
+        ;; Espionage same target: adjacent rejected, in-zone adds +2 for 2 security measures
+        esp-zones (conflict/grid-zone-graph :espionage {:z0 {:grid-pos [0 0]}
+                                                        :z1 {:grid-pos [1 0] :security-measures 2 :security-quality 2}})
+        esp-base (k-ev base
+                       {:type :conflict/start
+                        :spec {:type :espionage
+                               :zones esp-zones
+                               :asset-zones {:spy-out :z0 :spy-in :z1 :secret :z1}
+                               :assets {:spy-out {:owner :pc1 :quality 1 :label "Outer Spy"}
+                                        :spy-in {:owner :pc1 :quality 2 :label "Inner Spy"}
+                                        :secret {:owner :foe1 :visibility :hidden :label "Ledger"}}
+                               :combatants {:pc1 {:side :pc :tier :pc :skill 6 :zone :z0}
+                                            :foe1 {:side :enemy :tier :notable :skill 5 :zone :z1}}}})
+        esp-adj-rej (k-code esp-base {:type :conflict/declare-search
+                                      :spec {:zone :z1 :asset-id :spy-out
+                                             :test-spec {:char-id :pc1 :skill :understand :drive :duty}}})
+        esp-in-decl (k-ev esp-base {:type :conflict/declare-search
+                                    :spec {:zone :z1 :asset-id :spy-in
+                                           :test-spec {:char-id :pc1 :skill :understand :drive :duty}}})
+        ;; --- #13: Ordinary untested move, Fast/Aircraft non-stacking, Immobile/surveillance/dueling/espionage restrictions, opt-in grid ---
+        ord-ok (k-ev w-base {:type :conflict/ordinary-move :spec {:asset-id :pc-unit :path [:z1] :actor-id :pc1}})
+        decl-norm-rej (k-code w-base {:type :conflict/declare-move
+                                      :spec {:asset-id :pc-unit :path [:z1] :approach :normally
+                                             :test-spec {:char-id :pc1 :skill :move :drive :duty}}})
+        ;; Fast+Aircraft in warfare: speed 2 (does not stack to 3!), 3 with :extra-zone?
+        thopter-2 (k-ev w-base {:type :conflict/ordinary-move :spec {:asset-id :thopter :path [:z1 :z2] :actor-id :pc1}})
+        thopter-3-nostack (k-code w-base {:type :conflict/ordinary-move :spec {:asset-id :thopter :path [:z1 :z2 :z3] :actor-id :pc1}})
+        thopter-3-extra (k-ev w-base {:type :conflict/ordinary-move :spec {:asset-id :thopter :path [:z1 :z2 :z3] :extra-zone? true :actor-id :pc1}})
+        ;; Fast scoped to warfare: skirmish rejects 2-zone base move for :fast? asset
+        skirm-fast-rej (k-code (assoc-in w-base [:conflict :type] :skirmish)
+                               {:type :conflict/ordinary-move :spec {:asset-id :thopter :path [:z1 :z2] :actor-id :pc1}})
+        ;; Immobile blocks move & shift, still usable in-zone
+        fort-move-rej (k-code w-base {:type :conflict/ordinary-move :spec {:asset-id :fort :path [:z1] :actor-id :pc1}})
+        fort-shift-rej (k-code (assoc-in w-base [:conflict :pending-opposing-shift?] true)
+                               {:type :conflict/shift-asset :spec {:asset-id :fort :to-zone :z1 :kind :opposing}})
+        ;; Espionage spy (Quality 1) blocked from ordinary free move into security-quality 2 zone
+        esp-sec-block (k-code esp-base {:type :conflict/ordinary-move :spec {:asset-id :spy-out :path [:z1] :actor-id :pc1}})
+        ;; Installed surveillance & dueling worn defensive asset cannot move
+        duel-zones (conflict/zone-graph :dueling {:z0 #{:z1} :z1 #{:z0}})
+        duel-base (k-ev base
+                        {:type :conflict/start
+                         :spec {:type :dueling :zones duel-zones
+                                :asset-zones {:shield :z0 :bug :z0}
+                                :assets {:shield {:owner :pc1 :defensive? true :worn? true :label "Personal Shield"}
+                                         :bug {:owner :pc1 :installed-surveillance? true :label "Listening Device"}}
+                                :combatants {:pc1 {:side :pc :tier :pc :skill 6 :zone :z0}}}})
+        duel-shield-rej (k-code duel-base {:type :conflict/ordinary-move :spec {:asset-id :shield :path [:z1] :actor-id :pc1}})
+        surv-rej (k-code duel-base {:type :conflict/ordinary-move :spec {:asset-id :bug :path [:z1] :actor-id :pc1}})
+        ;; Opt-in 8-way grid adjacency (diagonal [0,0] -> [1,1])
+        grid-8 (conflict/grid-zone-graph :warfare {:a [0 0] :b [1 1] :c [2 2]})
+        ;; --- #14: Warfare Battle + defensive Quality, extra allied assets -> Difficulty only, ties hit + opt-in standstill ---
+        w-atk-base (k-ev base
+                         {:type :conflict/start
+                          :spec {:type :warfare :zones w-zones
+                                 :asset-zones {:pc-blade :z1 :foe-def :z2 :foe-ally1 :z2 :foe-ally2 :z2}
+                                 :assets {:pc-blade {:owner :pc1 :quality 1 :label "Assault Craft"}
+                                          :foe-def {:owner :foe1 :quality 2 :defensive? true :label "Bunker"}
+                                          :foe-ally1 {:owner :foe1 :quality 0 :label "Support 1"}
+                                          :foe-ally2 {:owner :foe1 :quality 0 :label "Support 2"}}
+                                 :combatants {:pc1 {:side :pc :tier :pc :skill 6 :battle 6 :zone :z0}
+                                              :foe1 {:side :enemy :tier :notable :unit-kind :commanded-unit
+                                                     :skill 4 :battle 5 :zone :z2}}}})
+        ;; Requirement = Battle 5 + defensive Quality 2 = 7 (NOT affected by foe-ally1, foe-ally2!)
+        ;; Attack Difficulty = defense(1) + defensive(1) + 2 extra allied assets(2) = 4
+        ;; Tie/meet Difficulty (4 successes) HITS and adds 2 + attacking Quality 1 = 3 progress!
+        w-atk-meet (k-ev w-atk-base
+                         {:type :conflict/attack
+                          :spec {:attacker-id :pc1 :target-id :foe1 :asset-id :pc-blade
+                                 :defense-dice [2 18] :defense-target 10
+                                 :test-spec {:char-id :pc1 :skill :battle :drive :duty :focus? true :dice [2 3]}}})
+        ;; Failed attack (0 successes < Difficulty 4) adds 0 progress
+        w-atk-miss (k-ev w-atk-base
+                         {:type :conflict/attack
+                          :spec {:attacker-id :pc1 :target-id :foe1 :asset-id :pc-blade
+                                 :defense-dice [2 18] :defense-target 10
+                                 :test-spec {:char-id :pc1 :skill :battle :drive :duty :dice [18 19]}}})
+        ;; Opt-in standstill table variant on exact tie (2 vs 2)
+        w-standstill-base (k-ev base
+                                {:type :conflict/start
+                                 :spec {:type :warfare :zones w-zones :tie-outcome :standstill
+                                        :asset-zones {:pc-blade :z1}
+                                        :assets {:pc-blade {:owner :pc1 :quality 1 :label "Craft"}}
+                                        :combatants {:pc1 {:side :pc :tier :pc :skill 6 :battle 6 :zone :z0}
+                                                     :foe1 {:side :enemy :tier :notable :unit-kind :commanded-unit
+                                                            :skill 5 :battle 5 :zone :z2}}}})
+        w-atk-standstill (k-ev w-standstill-base
+                               {:type :conflict/attack
+                                :spec {:attacker-id :pc1 :target-id :foe1 :asset-id :pc-blade
+                                       :defense-dice [2 3] :defense-target 10
+                                       :test-spec {:char-id :pc1 :skill :battle :drive :duty :dice [2 3]}}})
+        ;; --- #15: GM-decided cargo fate (zero dangling refs, exactly once), opt-in shift immunity, complication +2 Threat trade ---
+        cargo-base (k-ev base
+                         {:type :conflict/start
+                          :spec {:type :warfare :zones w-zones :carried-shift-immune? true
+                                 :factions {:house {:side :pc} :allies {:side :ally} :hark {:side :enemy}}
+                                 :asset-zones {:carryall :z1 :harvester :z1}
+                                 :assets {:carryall {:owner :ally-no :faction-id :allies :aircraft? true :label "Carryall"}
+                                          :harvester {:owner :pc1 :faction-id :house :label "Harvester"}}
+                                 :combatants {:pc1 {:side :pc :faction-id :house :tier :pc :skill 6 :zone :z0}
+                                              :ally-no {:side :ally :faction-id :allies :tier :notable :skill 5 :zone :z1}}}})
+        cargo-attached (k-ev cargo-base {:type :conflict/attach-asset :spec {:asset-id :harvester :carrier-asset-id :carryall}})
+        ;; Moving attached cargo directly is rejected; shifting carried-by-other-faction blocked under opt-in flag
+        cargo-move-rej (k-code cargo-attached {:type :conflict/ordinary-move :spec {:asset-id :harvester :path [:z2] :actor-id :pc1}})
+        cargo-shift-rej (k-code (assoc-in cargo-attached [:conflict :pending-enemy-shift?] true)
+                                {:type :conflict/shift-asset :spec {:asset-id :harvester :to-zone :z2 :kind :enemy}})
+        ;; Destroy carryall -> harvester is NOT auto-dropped into :z1, zero dangling [:attached :carryall] refs
+        cargo-destroyed (k-ev cargo-attached {:type :conflict/destroy-asset :spec {:asset-id :carryall}})
+        dangling-refs (filter (fn [[_ [tag target]]] (and (= :attached tag) (= :carryall target)))
+                              (get-in cargo-destroyed [:conflict :asset-placements]))
+        ;; GM resolves cargo fate once (:dropped -> :z1); second resolution rejected!
+        cargo-resolved (k-ev cargo-destroyed {:type :conflict/resolve-cargo-fate :spec {:cargo-id :harvester :fate :dropped}})
+        cargo-resolved-twice (k-code cargo-resolved {:type :conflict/resolve-cargo-fate :spec {:cargo-id :harvester :fate :lost}})
+        ;; Complication +2 Threat trade disposition
+        p-comp (c-ev base {:type :banked/add :kind :complication :label "Overheated engine" :actor-id :pc1})
+        comp-id (:id (:last-banked-item p-comp))
+        p-traded (c-ev p-comp {:type :banked/apply :item-id comp-id :descriptor :trade-complication-threat})]
+    [(check "Cluster B #11a rejects shadow faction pool; per-character turns leave PC unused (ally turn costs no PC their turn) and block double-act"
+            [[:invalid :conflict/invalid-factions]
+             true :valid [:invalid :conflict/already-acted-this-round] true
+             [:invalid :conflict/not-owned-by-faction]]
+            [bad-shadow-faction
+             (contains? (conflict/unacted-actors (:conflict t-ally) :pc) :pc1)
+             (first (k-res t-ally {:type :conflict/character-turn :spec {:actor-id :pc1}}))
+             t-ally-twice
+             (contains? (conflict/unacted-actors (:conflict t-next-round) :ally) :ally-no)
+             own-rej])
+     (check "Cluster B #11b consent-aware pool access: unconsenting ally rejected w/ zero ledger change; consenting ally & enemy use pools"
+            [[:invalid :pool/no-pool-access] ledger-before 3 4]
+            [uncons-buy-rej
+             (count (:pool-ledger uncons-decl))
+             (get-in cons-buy [:pools :momentum])
+             (get-in enemy-buy [:pools :threat])])
+     (check "Cluster B #11c NPC 3-Threat Determination (+2 auto & reroll via ledger), PC Determination still refused for NPC"
+            [[:invalid :determination/non-pc-actor] 2 2
+             [:invalid :pool/insufficient] [:invalid :pool/no-pool-access] [:invalid :determination/pc-uses-determination]
+             2 2]
+            [foe-pc-det-rej
+             (:successes (:last-skill-test foe-3threat-auto))
+             (get-in foe-3threat-auto [:pools :threat])
+             foe-low-threat-rej
+             ally-3threat-rej
+             pc-3threat-rej
+             (:successes (:last-skill-test foe-3threat-reroll))
+             (get-in foe-3threat-reroll [:pools :threat])])
+     (check "Cluster B #11d warfare commander same-zone -1 (min 1) and warfare-only remote-command 1-cost discount"
+            [1 4 2]
+            [(let [d (get-in cmd-same-move [:pending-test 1 :difficulty])]
+               (:effective (conflict/difficulty-provenance (:base d) (:contributions d))))
+             (get-in w-remote-m2 [:pools :momentum])
+             (get-in s-remote-no-disc [:pools :momentum])])
+     (check "Cluster B #12 visibility projection (GM vs PC), warfare vs espionage search pipeline, GM-discretion reveal"
+            [4 1 [:invalid :conflict/search-out-of-range]
+             true 1 2
+             [:invalid :conflict/search-requires-asset-in-zone] 2]
+            [(count gm-vis-before)
+             (count pc-vis-before)
+             w-search-far-rej
+             (contains? (get-in w-search-ok [:conflict :searched-zones]) :z1)
+             (count pc-vis-after-search)
+             (count pc-vis-after-reveal)
+             esp-adj-rej
+             (let [d (get-in esp-in-decl [:pending-test 1 :difficulty])]
+               (:effective (conflict/difficulty-provenance (:base d) (:contributions d))))])
+     (check "Cluster B #13 ordinary untested move, Fast/Aircraft non-stacking & warfare scope, movement restrictions, opt-in 8-way grid"
+            [:z1 nil 2 [:invalid :conflict/ordinary-move-no-test]
+             :z2 [:invalid :conflict/invalid-path] :z3 [:invalid :conflict/invalid-path]
+             [:invalid :conflict/asset-immobile] [:invalid :conflict/asset-immobile]
+             [:invalid :conflict/espionage-security-blocks-free-move]
+             [:invalid :conflict/asset-immobile] [:invalid :conflict/asset-immobile]
+             true true]
+            [(get-in ord-ok [:conflict :asset-zones :pc-unit])
+             (:pending-test ord-ok)
+             (get-in ord-ok [:conflict :keep-initiative-cost])
+             decl-norm-rej
+             (get-in thopter-2 [:conflict :asset-zones :thopter])
+             thopter-3-nostack
+             (get-in thopter-3-extra [:conflict :asset-zones :thopter])
+             skirm-fast-rej
+             fort-move-rej
+             fort-shift-rej
+             esp-sec-block
+             duel-shield-rej
+             surv-rej
+             (kernel/adjacent? grid-8 :a :b)
+             (true? (:table-divergence? (:a grid-8)))])
+     (check "Cluster B #14 warfare Battle + defensive Quality vs allied-asset attack Difficulty, ties hit + opt-in standstill"
+            [7 4 4 3 3 0 :standstill 0 true]
+            [(get-in w-atk-meet [:conflict :last-attack :defender-defeat-requirement])
+             (get-in w-atk-meet [:conflict :last-attack :attack-difficulty])
+             (get-in w-atk-meet [:conflict :last-attack :rolled-successes])
+             (get-in w-atk-meet [:conflict :last-attack :progress])
+             (get-in w-atk-meet [:conflict :defeat-tracks :foe1 :progress])
+             (get-in w-atk-miss [:conflict :defeat-tracks :foe1 :progress])
+             (get-in w-atk-standstill [:conflict :last-attack :outcome])
+             (get-in w-atk-standstill [:conflict :defeat-tracks :foe1 :progress])
+             (true? (get-in w-atk-standstill [:conflict :last-attack :table-divergence?]))])
+     (check "Cluster B #15 GM-decided cargo fate (no auto drop, zero dangling refs, applied once), opt-in shift immunity, +2 Threat complication trade"
+            [[:invalid :conflict/asset-attached] [:invalid :conflict/shift-immune-carried]
+             0 nil 1 :z1 [:invalid :conflict/no-pending-cargo-fate]
+             7 :traded-for-threat true]
+            [cargo-move-rej
+             cargo-shift-rej
+             (count dangling-refs)
+             (get-in cargo-destroyed [:conflict :asset-zones :harvester])
+             (count (get-in cargo-destroyed [:conflict :pending-cargo-fates]))
+             (get-in cargo-resolved [:conflict :asset-zones :harvester])
+             cargo-resolved-twice
+             (get-in p-traded [:pools :threat])
+             (:resolution (second (first (:banked-items p-traded))))
+             (projections/invariants-hold? cargo-resolved)])]))
+
+(defn- pr23-review-checks
+  "PR #23 review regression checks covering all 8 findings:
+   1. Explicit :side cannot bypass faction :pool-access (including [:pool/none] & disagreement).
+   2. Direct NPC 3-Threat auto-successes fixed at 2 (rejects 5) & honors :replaces-dice policy.
+   3. Threat-paid legacy reroll settles surplus delta on Threat, never PC Momentum.
+   4. NPC 3-Threat Determination enforces aligned statement & active drive.
+   5. Turn limit enforced across character-turn & pc-turn; no unpaid :extra-action?;
+      paid :keep-initiative :mode :extra-action grants exactly one repeat turn.
+   6. Pending cargo fate blocks place/attach/detach; attached-cargo shift rejects without consuming shift flag.
+   7. Allied-faction search succeeds; opposing-faction search rejected.
+   8. Movement defaults to conflict :active-actor, not party :active-id."
+  [dataset]
+  (let [c-res (fn [p ev] (character/step-with-deps {:continuations router/campaign-continuations} dataset p ev))
+        c-ev  (fn [p ev]
+                (let [r (c-res p ev)]
+                  (when (not= :valid (first r))
+                    (throw (ex-info (str "pr23 char-step failed: " (:type ev) " -> " (pr-str r)) {:ev ev :r r})))
+                  (second r)))
+        c-code (fn [p ev]
+                 (let [r (c-res p ev)]
+                   [(first r) (get-in r [1 :code])]))
+        k-res (fn [p ev] (conflict/step dataset p ev))
+        k-ev  (fn [p ev]
+                (let [r (k-res p ev)]
+                  (when (not= :valid (first r))
+                    (throw (ex-info (str "pr23 conflict-step failed: " (:type ev) " -> " (pr-str r)) {:ev ev :r r})))
+                  (second r)))
+        k-code (fn [p ev]
+                 (let [r (k-res p ev)]
+                   [(first r) (get-in r [1 :code])]))
+        mk-char (fn [id opts]
+                  (merge {:id id :name (name id) :status :play-ready
+                          :skills {:battle 6 :move 6 :discipline 6 :understand 6 :communicate 6}
+                          :drives {:duty {:rating 8 :status :active :statement "I serve the House"}
+                                   :faith {:rating 7 :status :crossed-out :statement "Crossed"}
+                                   :power {:rating 5 :status :active}}
+                          :focuses [] :talents [] :determination 2}
+                         opts))
+        base (-> (character/new-party)
+                 (assoc :characters
+                        {:pc1 (mk-char :pc1 {})
+                         :ally-no (mk-char :ally-no {:npc? true :side :ally})
+                         :ally-yes (mk-char :ally-yes {:npc? true :side :ally :party-momentum-agreed? true})
+                         :foe-none (mk-char :foe-none {:npc? true :side :enemy})
+                         :foe-hark (mk-char :foe-hark {:npc? true :side :enemy})}
+                        :order [:pc1 :ally-no :ally-yes :foe-none :foe-hark]
+                        :active-id :pc1
+                        :pools {:momentum 4 :threat 5}))
+        w-zones (conflict/zone-graph :warfare {:z0 #{:z1} :z1 #{:z0 :z2} :z2 #{:z1 :z3} :z3 #{:z2}})
+        w1 (-> (k-ev base
+                     {:type :conflict/start
+                      :spec {:type :warfare
+                             :zones w-zones
+                             :factions {:house {:side :pc :controller :pc :pool-access [:pool/party :momentum]}
+                                        :allies {:side :ally :controller :gm}
+                                        :no-pool-foes {:side :enemy :controller :gm :pool-access [:pool/none]}
+                                        :hark {:side :enemy :controller :gm :pool-access [:pool/party :threat]}}
+                             :asset-zones {:pc-unit :z0 :ally-unit :z1 :foe-unit :z2
+                                           :carryall :z1 :harvester :z1}
+                             :assets {:pc-unit {:owner :pc1 :faction-id :house :quality 1 :label "Infantry"}
+                                      :ally-unit {:owner :ally-yes :faction-id :allies :quality 1 :label "Ally Scout"}
+                                      :foe-unit {:owner :foe-hark :faction-id :hark :quality 1 :label "Hark Troop"}
+                                      :carryall {:owner :ally-yes :faction-id :allies :aircraft? true :label "Carryall"}
+                                      :harvester {:owner :pc1 :faction-id :house :label "Harvester"}}
+                             :combatants {:pc1 {:side :pc :faction-id :house :tier :pc :skill 6 :battle 6 :zone :z0}
+                                          :ally-no {:side :ally :faction-id :allies :tier :notable :skill 5 :zone :z1 :npc? true}
+                                          :ally-yes {:side :ally :faction-id :allies :tier :notable :skill 5 :zone :z1 :npc? true :party-momentum-agreed? true}
+                                          :foe-none {:side :enemy :faction-id :no-pool-foes :tier :notable :skill 5 :zone :z2 :npc? true}
+                                          :foe-hark {:side :enemy :faction-id :hark :tier :notable :skill 5 :battle 5 :zone :z2 :npc? true}}}})
+               (character/ensure-ledger))
+        ;; --- Finding #1: explicit :side cannot bypass faction :pool-access ---
+        f1-ledger-n (count (:pool-ledger w1))
+        f1-extra-move-rej (k-code w1 {:type :conflict/extra-move
+                                      :spec {:actor-id :foe-none :side :enemy :payment :threat}})
+        f1-keep-rej (k-code w1 {:type :conflict/keep-initiative
+                                :spec {:actor-id :foe-none :side :enemy :mode :extra-action :payment :keep-threat}})
+        f1-disagree (character/payer-for w1 :foe-hark :pc)
+        f1-disagree-keep (k-code w1 {:type :conflict/keep-initiative
+                                     :spec {:actor-id :foe-hark :side :pc :mode :extra-action :payment :keep-momentum}})
+        ;; --- Finding #2: NPC 3-Threat auto-successes fixed at 2 + :replaces-dice ---
+        foe-aligned (-> w1
+                        (c-ev {:type :test/declare :actor-id :foe-hark :skill :battle :drive :duty :base-difficulty 2})
+                        (c-ev {:type :test/rule-statement :ruling :applies}))
+        f2-five-rej (c-code foe-aligned {:type :test/add-automatic-successes
+                                         :kind :npc-threat-determination :successes 5})
+        f2-default-ok (c-ev foe-aligned {:type :test/add-automatic-successes
+                                         :kind :npc-threat-determination})
+        f2-replaces (c-ev (assoc foe-aligned :pool-policy {:automatic-successes-replace-dice? true})
+                          {:type :test/add-automatic-successes
+                           :kind :npc-threat-determination :successes 2})
+        ;; --- Finding #3: Threat-paid legacy reroll settles surplus on Threat, never PC Momentum ---
+        f3-legacy-fail (-> (assoc w1 :active-id :foe-hark)
+                           (c-ev {:type :char/skill-test :char-id :foe-hark
+                                  :skill :battle :drive :duty :difficulty 1 :dice [18 19]})
+                           (c-ev {:type :test/clear}))
+        d-ev (fn [p ev]
+               (let [r (drives/spend-determination dataset p ev)]
+                 (when (not= :valid (first r))
+                   (throw (ex-info (str "pr23 drives-spend failed: " (pr-str r)) {:ev ev :r r})))
+                 (second r)))
+        d-code (fn [p ev]
+                 (let [r (drives/spend-determination dataset p ev)]
+                   [(first r) (get-in r [1 :code])]))
+        f3-rerolled (d-ev f3-legacy-fail {:char-id :foe-hark
+                                          :drive :duty :effect :reroll :payment :threat
+                                          :aligned? true :reroll-indices [0 1] :dice [2 3]})
+        ;; --- Finding #4: NPC 3-Threat Determination enforces aligned statement & active drive ---
+        foe-unruled (c-ev w1 {:type :test/declare :actor-id :foe-hark :skill :battle :drive :duty :base-difficulty 2})
+        f4-unruled-auto (c-code foe-unruled {:type :test/add-automatic-successes
+                                             :kind :npc-threat-determination :successes 2})
+        f4-unruled-reroll (c-code (c-ev foe-unruled {:type :test/roll :dice [18 19]})
+                                  {:type :char/spend-determination :effect :reroll :payment :threat
+                                   :reroll-indices [0] :dice [2]})
+        f4-legacy-unaligned (d-code f3-legacy-fail {:char-id :foe-hark
+                                                    :drive :duty :effect :reroll :payment :threat
+                                                    :aligned? false :reroll-indices [0] :dice [2]})
+        f4-legacy-blank (d-code f3-legacy-fail {:char-id :foe-hark
+                                                :drive :power :effect :reroll :payment :threat
+                                                :aligned? true :reroll-indices [0] :dice [2]})
+        f4-legacy-crossed (d-code f3-legacy-fail {:char-id :foe-hark
+                                                  :drive :faith :effect :reroll :payment :threat
+                                                  :aligned? true :reroll-indices [0] :dice [2]})
+        ;; --- Finding #5: Turn limit across character-turn & pc-turn, no unpaid :extra-action?, paid extra turn ---
+        t1 (k-ev w1 {:type :conflict/character-turn :spec {:actor-id :pc1}})
+        f5-pc-turn-rej (k-code t1 {:type :conflict/pc-turn :spec {:actor-id :pc1}})
+        f5-unpaid-extra-rej (k-code t1 {:type :conflict/character-turn :spec {:actor-id :pc1 :extra-action? true}})
+        t1-paid-grant (k-ev t1 {:type :conflict/keep-initiative
+                                :spec {:side :pc :actor-id :pc1 :mode :extra-action :payment :keep-momentum}})
+        t1-second-turn (k-ev t1-paid-grant {:type :conflict/character-turn :spec {:actor-id :pc1}})
+        f5-third-turn-rej (k-code t1-second-turn {:type :conflict/character-turn :spec {:actor-id :pc1}})
+        ;; --- Finding #6: Pending cargo fate blocks place/attach/detach; attached shift preserves flag ---
+        c-attached (k-ev w1 {:type :conflict/attach-asset :spec {:asset-id :harvester :carrier-asset-id :carryall}})
+        c-shift-armed (assoc-in c-attached [:conflict :pending-enemy-shift?] true)
+        f6-shift-res (k-res c-shift-armed {:type :conflict/shift-asset
+                                           :spec {:asset-id :harvester :to-zone :z2 :kind :enemy}})
+        c-destroyed (k-ev c-attached {:type :conflict/destroy-asset :spec {:asset-id :carryall}})
+        f6-place-rej (k-code c-destroyed {:type :conflict/place-asset
+                                          :spec {:asset-id :harvester :placement [:zone :z1]}})
+        f6-detach-rej (k-code c-destroyed {:type :conflict/detach-asset :spec {:asset-id :harvester}})
+        f6-attach-rej (k-code c-destroyed {:type :conflict/attach-asset
+                                           :spec {:asset-id :harvester :carrier-id :pc1}})
+        ;; --- Finding #7: Allied-faction search succeeds; opposing-faction search rejected ---
+        f7-allied-search (k-res w1 {:type :conflict/declare-search
+                                    :spec {:zone :z2 :asset-id :ally-unit
+                                           :test-spec {:char-id :pc1 :skill :understand :drive :duty}}})
+        f7-opposing-search (k-code w1 {:type :conflict/declare-search
+                                       :spec {:zone :z1 :asset-id :foe-unit
+                                              :test-spec {:char-id :pc1 :skill :understand :drive :duty}}})
+        ;; --- Finding #8: Movement defaults to conflict :active-actor, not party :active-id ---
+        t-ally-yes (k-ev w1 {:type :conflict/character-turn :spec {:actor-id :ally-yes}})
+        f8-default-move (k-ev t-ally-yes {:type :conflict/ordinary-move
+                                          :spec {:asset-id :ally-unit :path [:z2]}})
+        t-ally-no (k-ev w1 {:type :conflict/character-turn :spec {:actor-id :ally-no}})
+        f8-uncons-extra-rej (k-code t-ally-no {:type :conflict/ordinary-move
+                                               :spec {:asset-id :ally-unit :path [:z2 :z3] :extra-zone? true}})]
+    [(check "PR23 #1 explicit :side cannot bypass faction :pool-access ([:pool/none] & disagreement, zero ledger change)"
+            [[:invalid :pool/no-pool-access] [:invalid :pool/no-pool-access]
+             [:pool/none] true [:invalid :cmd/side-mismatch] f1-ledger-n]
+            [f1-extra-move-rej f1-keep-rej
+             (:pool-access f1-disagree) (true? (:disagreement? f1-disagree))
+             f1-disagree-keep (count (:pool-ledger w1))])
+     (check "PR23 #2 NPC 3-Threat auto-successes fixed at 2 (rejects 5) and honors :replaces-dice policy"
+            [[:invalid :test/bad-auto] 2 2 1]
+            [f2-five-rej
+             (get-in f2-default-ok [:pending-test 1 :automatic-successes 0 :successes])
+             (get-in f2-default-ok [:pools :threat])
+             (get-in f2-replaces [:pending-test 1 :automatic-successes 0 :replaces-dice])])
+     (check "PR23 #3 Threat-paid legacy reroll settles surplus delta on Threat, never PC Momentum"
+            [4 3 true]
+            [(get-in f3-rerolled [:pools :momentum])
+             (get-in f3-rerolled [:pools :threat])
+             (true? (get-in f3-rerolled [:last-skill-test :passed?]))])
+     (check "PR23 #4 NPC 3-Threat Determination enforces aligned statement and active drive"
+            [[:invalid :test/statement-not-applies]
+             [:invalid :test/statement-not-applies]
+             [:invalid :determination/unaligned]
+             [:invalid :determination/unaligned]
+             [:invalid :drive/locked]]
+            [f4-unruled-auto f4-unruled-reroll f4-legacy-unaligned f4-legacy-blank f4-legacy-crossed])
+     (check "PR23 #5 turn limit across character-turn/pc-turn, no unpaid :extra-action?, paid extra turn grants once"
+            [[:invalid :conflict/already-acted-this-round]
+             [:invalid :conflict/already-acted-this-round]
+             true false
+             [:invalid :conflict/already-acted-this-round]]
+            [f5-pc-turn-rej f5-unpaid-extra-rej
+             (true? (get-in t1-paid-grant [:conflict :extra-action-granted?]))
+             (boolean (get-in t1-second-turn [:conflict :extra-action-granted?]))
+             f5-third-turn-rej])
+     (check "PR23 #6 pending cargo fate blocks place/attach/detach; attached-cargo shift rejects without consuming shift flag"
+            [:invalid :conflict/asset-attached true
+             [:invalid :conflict/pending-cargo-fate]
+             [:invalid :conflict/pending-cargo-fate]
+             [:invalid :conflict/pending-cargo-fate]
+             1]
+            [(first f6-shift-res) (:code (second f6-shift-res))
+             (true? (get-in c-shift-armed [:conflict :pending-enemy-shift?]))
+             f6-place-rej f6-detach-rej f6-attach-rej
+             (count (get-in c-destroyed [:conflict :pending-cargo-fates]))])
+     (check "PR23 #7 allied-faction search succeeds; opposing-faction search rejected"
+            [:valid [:invalid :conflict/search-asset-not-allied]]
+            [(first f7-allied-search) f7-opposing-search])
+     (check "PR23 #8 movement defaults to conflict :active-actor, not party :active-id"
+            [:z2 [:invalid :pool/no-pool-access] 4]
+            [(get-in f8-default-move [:conflict :asset-zones :ally-unit])
+             f8-uncons-extra-rej
+             (get-in t-ally-no [:pools :momentum])])]))
+
+(defn- pr23-round2-review-checks
+  "PR #23 re-review (8479a615) regression checks covering all 6 findings:
+   1. Actor-scoped immediate extra-action grant (blocks other PC, enemy, unrelated turn, next round).
+   2. Paid extra-action +1 Difficulty modifier survives commit-actor-turn into actual test declaration.
+   3. Canonical actor resolution rejects conflicting top-level vs :test-spec IDs atomically & propagates single ID.
+   4. Explicit :side :enemy cannot sidestep active actor in [:pool/none] faction or override :environment actor.
+   5. Determination reroll enforces exact Drive ruled :applies (PC & NPC) plus blank/crossed-out checks.
+   6. Legacy enemy reroll with exactly 3 Threat and worsening surplus succeeds atomically (Threat 0, Momentum untouched)."
+  [dataset]
+  (let [c-res (fn [p ev] (character/step-with-deps {:continuations router/campaign-continuations} dataset p ev))
+        c-ev  (fn [p ev]
+                (let [r (c-res p ev)]
+                  (when (not= :valid (first r))
+                    (throw (ex-info (str "pr23-r2 char-step failed: " (:type ev) " -> " (pr-str r)) {:ev ev :r r})))
+                  (second r)))
+        c-code (fn [p ev]
+                 (let [r (c-res p ev)]
+                   [(first r) (get-in r [1 :code])]))
+        k-res (fn [p ev] (conflict/step dataset p ev))
+        k-ev  (fn [p ev]
+                (let [r (k-res p ev)]
+                  (when (not= :valid (first r))
+                    (throw (ex-info (str "pr23-r2 conflict-step failed: " (:type ev) " -> " (pr-str r)) {:ev ev :r r})))
+                  (second r)))
+        k-code (fn [p ev]
+                 (let [r (k-res p ev)]
+                   [(first r) (get-in r [1 :code])]))
+        mk-char (fn [id opts]
+                  (merge {:id id :name (name id) :status :play-ready
+                          :skills {:battle 6 :move 6 :discipline 6 :understand 6 :communicate 6}
+                          :drives {:duty {:rating 8 :status :active :statement "I serve the House"}
+                                   :justice {:rating 7 :status :active :statement "Balance holds"}
+                                   :faith {:rating 7 :status :crossed-out :statement "Crossed"}
+                                   :power {:rating 5 :status :active}}
+                          :focuses [] :talents [] :determination 2}
+                         opts))
+        base (-> (character/new-party)
+                 (assoc :characters
+                        {:pc1 (mk-char :pc1 {})
+                         :pc2 (mk-char :pc2 {})
+                         :ally-yes (mk-char :ally-yes {:npc? true :side :ally :party-momentum-agreed? true})
+                         :foe-none (mk-char :foe-none {:npc? true :side :enemy})
+                         :foe-hark (mk-char :foe-hark {:npc? true :side :enemy})
+                         :worm (mk-char :worm {:npc? true :side :environment})}
+                        :order [:pc1 :pc2 :ally-yes :foe-none :foe-hark :worm]
+                        :active-id :pc1
+                        :pools {:momentum 4 :threat 5}))
+        w-zones (conflict/zone-graph :warfare {:z0 #{:z1} :z1 #{:z0 :z2} :z2 #{:z1 :z3} :z3 #{:z2}})
+        w1 (-> (k-ev base
+                     {:type :conflict/start
+                      :spec {:type :warfare
+                             :zones w-zones
+                             :factions {:house {:side :pc :controller :pc :pool-access [:pool/party :momentum]}
+                                        :allies {:side :ally :controller :gm}
+                                        :no-pool-foes {:side :enemy :controller :gm :pool-access [:pool/none]}
+                                        :hark {:side :enemy :controller :gm :pool-access [:pool/party :threat]}
+                                        ;; No explicit :pool-access on :env-no-pa to test :side :environment guard!
+                                        :env-no-pa {:side :environment :controller :gm}}
+                             :asset-zones {:pc-unit :z1 :ally-unit :z1 :foe-unit :z2}
+                             :assets {:pc-unit {:owner :pc1 :faction-id :house :quality 1 :label "Infantry"}
+                                      :ally-unit {:owner :ally-yes :faction-id :allies :quality 1 :label "Ally Scout"}
+                                      :foe-unit {:owner :foe-hark :faction-id :hark :quality 1 :label "Hark Troop"}}
+                             :combatants {:pc1 {:side :pc :faction-id :house :tier :pc :skill 6 :battle 6 :zone :z0}
+                                          :pc2 {:side :pc :faction-id :house :tier :pc :skill 6 :battle 6 :zone :z0}
+                                          :ally-yes {:side :ally :faction-id :allies :tier :notable :skill 5 :zone :z1 :npc? true :party-momentum-agreed? true}
+                                          :foe-none {:side :enemy :faction-id :no-pool-foes :tier :notable :skill 5 :zone :z2 :npc? true}
+                                          :foe-hark {:side :enemy :faction-id :hark :tier :notable :skill 5 :battle 5 :zone :z2 :npc? true}
+                                          :worm {:side :environment :faction-id :env-no-pa :tier :major :skill 6 :zone :z3 :npc? true}}}})
+               (character/ensure-ledger))
+        ;; --- R2 #1: Actor-scoped immediate extra-action grant (other PC, enemy, unrelated turn, next round) ---
+        acted3 (-> w1
+                   (k-ev {:type :conflict/character-turn :spec {:actor-id :pc1}})
+                   (k-ev {:type :conflict/character-turn :spec {:actor-id :pc2}})
+                   (k-ev {:type :conflict/character-turn :spec {:actor-id :foe-hark}}))
+        pc1-granted (k-ev acted3 {:type :conflict/keep-initiative
+                                  :spec {:actor-id :pc1 :mode :extra-action :payment :keep-momentum}})
+        r1-other-pc-rej (k-code pc1-granted {:type :conflict/character-turn :spec {:actor-id :pc2}})
+        r1-enemy-rej (k-code pc1-granted {:type :conflict/character-turn :spec {:actor-id :foe-hark}})
+        r1-unrelated-turn (k-ev pc1-granted {:type :conflict/character-turn :spec {:actor-id :ally-yes}})
+        r1-after-unrelated-rej (k-code r1-unrelated-turn {:type :conflict/character-turn :spec {:actor-id :pc1}})
+        r1-next-round (k-ev pc1-granted {:type :conflict/next-round})
+        ;; --- R2 #2: Paid extra-action +1 Difficulty modifier preserved through character-turn into declared test ---
+        r2-extra-turn (k-ev pc1-granted {:type :conflict/character-turn :spec {:actor-id :pc1}})
+        ;; Verify on declare-attack (0 defense successes + 0 defensive assets + 1 init-mod = 1)
+        r2-extra-atk-decl (k-ev r2-extra-turn
+                                {:type :conflict/declare-attack
+                                 :spec {:attacker-id :pc1 :target-id :foe-hark :asset-id :pc-unit
+                                        :defense-dice [18 19] :defense-target 10
+                                        :test-spec {:skill :battle :drive :duty}}})
+        r2-atk-diff (let [d (get-in r2-extra-atk-decl [:pending-test 1 :difficulty])]
+                      (:effective (conflict/difficulty-provenance (:base d) (:contributions d))))
+        r2-after-resolve (c-ev r2-extra-atk-decl {:type :test/resolve :dice [2 3]})
+        ;; Also verify on declare-search (base 0 + 1 init-mod = 1)
+        r2-extra-search-decl (k-ev r2-extra-turn
+                                   {:type :conflict/declare-search
+                                    :spec {:zone :z2 :asset-id :pc-unit
+                                           :test-spec {:skill :understand :drive :duty}}})
+        r2-search-diff (let [d (get-in r2-extra-search-decl [:pending-test 1 :difficulty])]
+                         (:effective (conflict/difficulty-provenance (:base d) (:contributions d))))
+        ;; --- R2 #3: Canonical actor resolution rejects conflicting IDs atomically & propagates single ID ---
+        r3-ledger-n (count (:pool-ledger w1))
+        r3-move-mismatch (k-code w1 {:type :conflict/declare-move
+                                     :spec {:actor-id :pc1 :asset-id :pc-unit :path [:z2] :approach :subtly
+                                            :test-spec {:char-id :ally-yes :skill :move :drive :duty}}})
+        r3-search-mismatch (k-code w1 {:type :conflict/declare-search
+                                       :spec {:actor-id :pc1 :zone :z2 :asset-id :pc-unit
+                                              :test-spec {:char-id :ally-yes :skill :understand :drive :duty}}})
+        r3-atk-mismatch (k-code w1 {:type :conflict/declare-attack
+                                    :spec {:attacker-id :pc1 :target-id :foe-hark :asset-id :pc-unit
+                                           :test-spec {:char-id :ally-yes :skill :battle :drive :duty}}})
+        r3-propagated (k-ev w1 {:type :conflict/declare-move
+                                :spec {:actor-id :ally-yes :asset-id :ally-unit :path [:z2] :approach :subtly
+                                       :test-spec {:skill :move :drive :duty}}})
+        ;; --- R2 #4: Explicit :side :enemy cannot sidestep active [:pool/none] actor or :environment actor ---
+        t-foe-none (k-ev w1 {:type :conflict/character-turn :spec {:actor-id :foe-none}})
+        r4-foe-none-ledger (count (:pool-ledger t-foe-none))
+        r4-foe-none-keep (k-code t-foe-none {:type :conflict/keep-initiative
+                                             :spec {:side :enemy :mode :extra-action :payment :keep-spend-threat}})
+        t-worm (k-ev w1 {:type :conflict/character-turn :spec {:actor-id :worm}})
+        r4-worm-ledger (count (:pool-ledger t-worm))
+        r4-worm-keep (k-code t-worm {:type :conflict/keep-initiative
+                                     :spec {:side :enemy :mode :extra-action :payment :keep-spend-threat}})
+        r4-worm-extra-move (k-code t-worm {:type :conflict/extra-move
+                                           :spec {:actor-id :worm :side :enemy :payment :extra-move-spend-threat}})
+        ;; --- R2 #5: Determination reroll enforces exact Drive ruled :applies (PC & NPC) + blank/crossed ---
+        pc-rolled (-> w1
+                      (c-ev {:type :test/declare :actor-id :pc1 :skill :battle :drive :duty :base-difficulty 2})
+                      (c-ev {:type :test/rule-statement :ruling :applies})
+                      (c-ev {:type :test/roll :dice [18 19]}))
+        r5-pc-diff-drive (c-code pc-rolled {:type :char/spend-determination :drive :justice
+                                            :effect :reroll :reroll-indices [0] :dice [2]})
+        npc-rolled (-> w1
+                       (c-ev {:type :test/declare :actor-id :foe-hark :skill :battle :drive :duty :base-difficulty 2})
+                       (c-ev {:type :test/rule-statement :ruling :applies})
+                       (c-ev {:type :test/roll :dice [18 19]}))
+        r5-npc-diff-drive (c-code npc-rolled {:type :char/spend-determination :drive :justice
+                                              :effect :reroll :payment :threat :reroll-indices [0] :dice [2]})
+        npc-blank-rolled (-> w1
+                             (c-ev {:type :test/declare :actor-id :foe-hark :skill :battle :drive :power :base-difficulty 2})
+                             (assoc-in [:pending-test 1 :statement :ruling] :applies)
+                             (c-ev {:type :test/roll :dice [18 19]}))
+        r5-npc-blank (c-code npc-blank-rolled {:type :char/spend-determination :drive :power
+                                               :effect :reroll :payment :threat :reroll-indices [0] :dice [2]})
+        npc-crossed-rolled (-> npc-rolled
+                               (assoc-in [:characters :foe-hark :drives :duty :status] :crossed-out))
+        r5-npc-crossed (c-code npc-crossed-rolled {:type :char/spend-determination :drive :duty
+                                                   :effect :reroll :payment :threat :reroll-indices [0] :dice [2]})
+        ;; --- R2 #6: Legacy enemy reroll with exactly 3 Threat and worsening surplus succeeds atomically ---
+        r6-prev-win (-> (assoc w1 :active-id :foe-hark :pools {:momentum 4 :threat 2})
+                        (c-ev {:type :char/skill-test :char-id :foe-hark
+                               :skill :battle :drive :duty :difficulty 1 :dice [2 3]})
+                        (c-ev {:type :test/clear})
+                        (assoc-in [:pools :threat] 3))
+        r6-worsened (drives/spend-determination
+                     dataset r6-prev-win
+                     {:char-id :foe-hark :drive :duty :effect :reroll :payment :threat
+                      :aligned? true :reroll-indices [0 1] :dice [18 19]})]
+    [(check "PR23-R2 #1 actor-scoped extra-action grant rejects other PC/enemy and expires on unrelated turn & next-round"
+            [:pc1 [:invalid :conflict/already-acted-this-round]
+             [:invalid :conflict/already-acted-this-round]
+             nil [:invalid :conflict/already-acted-this-round]
+             nil 0]
+            [(get-in pc1-granted [:conflict :extra-action-grant :actor-id])
+             r1-other-pc-rej r1-enemy-rej
+             (get-in r1-unrelated-turn [:conflict :extra-action-grant])
+             r1-after-unrelated-rej
+             (get-in r1-next-round [:conflict :extra-action-grant])
+             (get-in r1-next-round [:conflict :next-action-diff-mod])])
+     (check "PR23-R2 #2 paid extra-action +1 Difficulty survives character-turn into attack & search declarations and clears on commit"
+            ;; attack: 0 def + 1 warfare allied asset (:foe-unit in :z2) + 1 init-mod = 2; search: 0 + 1 init-mod = 1
+            [1 2 0 1]
+            [(get-in r2-extra-turn [:conflict :next-action-diff-mod])
+             r2-atk-diff
+             (get-in r2-after-resolve [:conflict :next-action-diff-mod])
+             r2-search-diff])
+     (check "PR23-R2 #3 canonical actor rejects conflicting explicit IDs atomically (no move/debit) & propagates single ID"
+            [[:invalid :conflict/actor-mismatch]
+             [:invalid :conflict/actor-mismatch]
+             [:invalid :conflict/actor-mismatch]
+             :z1 r3-ledger-n :ally-yes]
+            [r3-move-mismatch r3-search-mismatch r3-atk-mismatch
+             (get-in w1 [:conflict :asset-zones :pc-unit])
+             (count (:pool-ledger w1))
+             (get-in r3-propagated [:pending-test 1 :actor-id])])
+     (check "PR23-R2 #4 explicit :side :enemy cannot sidestep active [:pool/none] faction or override :environment actor"
+            [[:invalid :pool/no-pool-access] r4-foe-none-ledger 5
+             [:invalid :cmd/side-mismatch] [:invalid :cmd/side-mismatch] r4-worm-ledger 5]
+            [r4-foe-none-keep (count (:pool-ledger t-foe-none)) (get-in t-foe-none [:pools :threat])
+             r4-worm-keep r4-worm-extra-move (count (:pool-ledger t-worm)) (get-in t-worm [:pools :threat])])
+     (check "PR23-R2 #5 Determination reroll enforces exact Drive ruled :applies (PC & NPC) + blank/crossed checks"
+            [[:invalid :determination/drive-mismatch]
+             [:invalid :determination/drive-mismatch]
+             [:invalid :determination/unaligned]
+             [:invalid :drive/locked]]
+            [r5-pc-diff-drive r5-npc-diff-drive r5-npc-blank r5-npc-crossed])
+     (check "PR23-R2 #6 legacy enemy reroll with exactly 3 Threat and worsening surplus succeeds atomically (Threat 0, Momentum 4)"
+            [:valid 0 4 false]
+            [(first r6-worsened)
+             (get-in (second r6-worsened) [:pools :threat])
+             (get-in (second r6-worsened) [:pools :momentum])
+             (boolean (get-in (second r6-worsened) [:last-skill-test :passed?]))])]))
+
+(defn- pr23-round3-review-checks
+  "PR #23 re-review (ffa7ba3) regression checks covering all 3 items:
+   1. Combatant-only NPC attacker cannot borrow PC :test-spec :char-id (no synthetic-combatant exemption);
+      engine/run-conflict seeds the active party PC ID so combatant and character IDs agree.
+   2. Paid extra-action +1 Difficulty modifier is preserved on character-turn even when buyer was not yet
+      in :acted-actors (e.g. direct attack -> keep-initiative :extra-action -> character-turn -> declare test).
+   3. Explicit :side override that disagrees with an actor's own side is rejected for every actor
+      (including an enemy combatant without explicit :pool-access or :npc? given :side :pc via keep-initiative)."
+  [dataset]
+  (let [k-res (fn [p ev] (conflict/step dataset p ev))
+        k-ev  (fn [p ev]
+                (let [r (k-res p ev)]
+                  (when (not= :valid (first r))
+                    (throw (ex-info (str "pr23-r3 conflict-step failed: " (:type ev) " -> " (pr-str r)) {:ev ev :r r})))
+                  (second r)))
+        k-code (fn [p ev]
+                 (let [r (k-res p ev)]
+                   [(first r) (get-in r [1 :code])]))
+        mk-char (fn [id opts]
+                  (merge {:id id :name (name id) :status :play-ready
+                          :skills {:battle 6 :move 6 :discipline 6 :understand 6 :communicate 6}
+                          :drives {:duty {:rating 8 :status :active :statement "I serve the House"}}
+                          :focuses [] :talents [] :determination 2}
+                         opts))
+        base (-> (character/new-party)
+                 (assoc :characters {:pc1 (mk-char :pc1 {})}
+                        :order [:pc1]
+                        :active-id :pc1
+                        :pools {:momentum 4 :threat 5}))
+        w-zones (conflict/zone-graph :warfare {:z0 #{:z1} :z1 #{:z0 :z2} :z2 #{:z1}})
+        w1 (-> (k-ev base
+                     {:type :conflict/start
+                      :spec {:type :warfare
+                             :zones w-zones
+                             :asset-zones {:pc-unit :z1 :foe-unit :z2}
+                             :assets {:pc-unit {:owner :pc1 :quality 1 :label "Infantry"}
+                                      :foe-unit {:owner :npc-only :quality 1 :label "Hark Troop"}}
+                             ;; :npc-only and :plain-enemy have NO :characters entry, NO :pool-access, NO :npc?
+                             :combatants {:pc1 {:side :pc :tier :pc :skill 6 :battle 6 :zone :z0}
+                                          :npc-only {:side :enemy :tier :notable :skill 5 :zone :z2}
+                                          :plain-enemy {:side :enemy :tier :notable :skill 5 :zone :z2}}}})
+               (character/ensure-ledger))
+        ;; --- R3 #1: Combatant-only NPC & unseeded top-level ID cannot borrow PC :char-id; engine/run-conflict seeds active PC ID ---
+        r1-ledger-n (count (:pool-ledger w1))
+        r1-npc-borrow-pc (k-code w1 {:type :conflict/declare-attack
+                                     :spec {:attacker-id :npc-only :target-id :pc1 :asset-id :foe-unit
+                                            :test-spec {:char-id :pc1 :skill :battle :drive :duty}}})
+        r1-unseeded-borrow-pc (k-code w1 {:type :conflict/declare-attack
+                                          :spec {:attacker-id :unseeded-id :target-id :pc1 :asset-id :foe-unit
+                                                 :test-spec {:char-id :pc1 :skill :battle :drive :duty}}})
+        session (assoc (engine/initial-state dataset)
+                       :encounter-builder {:title "Patrol" :slots [{:title "Sardaukar" :squad-size "1" :traits ""}]})
+        rc-party (second (engine/run-conflict session base {:source :builder}))
+        rc-atk (k-res rc-party {:type :conflict/declare-attack
+                                :spec {:attacker-id :pc1 :target-id :foe-1 :asset-id :asset-1
+                                       :defense-dice [18 19]
+                                       :test-spec {:char-id :pc1 :skill :battle :drive :duty}}})
+        ;; --- R3 #2: Paid +1 Difficulty preserved when buyer not yet in :acted-actors ---
+        ;; Sequence: PC attacks WITHOUT prior character-turn -> keeps initiative :extra-action -> character-turn -> declare search & move
+        r2-atk-done (k-ev w1 {:type :conflict/attack
+                              :spec {:attacker-id :pc1 :target-id :npc-only :asset-id :pc-unit
+                                     :defense-dice [18 19] :defense-target 10
+                                     :test-spec {:char-id :pc1 :skill :battle :drive :duty :dice [2 3]}}})
+        r2-not-acted-yet (not (contains? (get-in r2-atk-done [:conflict :acted-actors]) :pc1))
+        r2-kept (k-ev r2-atk-done {:type :conflict/keep-initiative
+                                   :spec {:actor-id :pc1 :mode :extra-action :payment :keep-momentum}})
+        r2-turn (k-ev r2-kept {:type :conflict/character-turn :spec {:actor-id :pc1}})
+        r2-search-decl (k-ev r2-turn {:type :conflict/declare-search
+                                      :spec {:zone :z2 :asset-id :pc-unit
+                                             :test-spec {:skill :understand :drive :duty}}})
+        r2-search-diff (let [d (get-in r2-search-decl [:pending-test 1 :difficulty])]
+                         (:effective (conflict/difficulty-provenance (:base d) (:contributions d))))
+        ;; --- R3 #3: Explicit :side override disagreeing with actor's own side rejected with :cmd/side-mismatch ---
+        r3-ledger-n (count (:pool-ledger w1))
+        r3-enemy-as-pc-keep (k-code w1 {:type :conflict/keep-initiative
+                                        :spec {:actor-id :plain-enemy :side :pc :mode :extra-action
+                                               :payment :keep-momentum}})
+        r3-pc-as-enemy-keep (k-code w1 {:type :conflict/keep-initiative
+                                        :spec {:actor-id :pc1 :side :enemy :mode :extra-action
+                                               :payment :keep-spend-threat}})
+        r3-pc-move-as-enemy (k-code w1 {:type :conflict/declare-move
+                                        :spec {:actor-id :pc1 :asset-id :pc-unit :path [:z2]
+                                               :approach :subtly :side :enemy
+                                               :test-spec {:char-id :pc1 :skill :move :drive :duty}}})
+        ;; --- R3 #4: Keep-the-Initiative +1 Difficulty applies to movement tests (2 -> 3) & clears on commit; ordinary-move unaffected ---
+        r4-move-decl (k-ev r2-turn {:type :conflict/declare-move
+                                    :spec {:asset-id :pc-unit :path [:z2] :approach :subtly
+                                           :test-spec {:skill :move :drive :duty}}})
+        r4-move-diff (let [d (get-in r4-move-decl [:pending-test 1 :difficulty])]
+                       (:effective (conflict/difficulty-provenance (:base d) (:contributions d))))
+        r4-move-resolved (second (character/step-with-deps {:continuations router/campaign-continuations}
+                                                           dataset r4-move-decl
+                                                           {:type :test/resolve :dice [2 3 4]}))
+        r4-ord-move (k-ev r2-turn {:type :conflict/ordinary-move
+                                   :spec {:asset-id :pc-unit :path [:z2]}})
+        r4-skip-decl (k-ev (assoc r2-turn :pool-policy {:keep-extra-action-move-diff-mod :skip})
+                           {:type :conflict/declare-move
+                            :spec {:asset-id :pc-unit :path [:z2] :approach :subtly
+                                   :test-spec {:skill :move :drive :duty}}})
+        r4-skip-diff (let [d (get-in r4-skip-decl [:pending-test 1 :difficulty])]
+                       (:effective (conflict/difficulty-provenance (:base d) (:contributions d))))
+        ;; --- R3 #5: NPC 3-Threat Determination always replaces 1 die (2d20 -> 1 rolled), rejects if none left, PC default unchanged ---
+        c-step (fn [p ev] (character/step-with-deps {:continuations router/campaign-continuations} dataset p ev))
+        c-ev!  (fn [p ev]
+                 (let [r (c-step p ev)]
+                   (when (not= :valid (first r))
+                     (throw (ex-info (str "pr23-r3 char-step failed: " (:type ev) " -> " (pr-str r)) {:ev ev :r r})))
+                   (second r)))
+        c-cd   (fn [p ev] (let [r (c-step p ev)] [(first r) (get-in r [1 :code])]))
+        npc-base (-> (assoc base :pools {:momentum 4 :threat 9})
+                     (assoc-in [:characters :foe-det] (mk-char :foe-det {:npc? true :side :enemy}))
+                     (update :order conj :foe-det))
+        r5-decl (-> npc-base
+                    (c-ev! {:type :test/declare :actor-id :foe-det :skill :battle :drive :duty :base-difficulty 2})
+                    (c-ev! {:type :test/rule-statement :ruling :applies}))
+        ;; Default policy (NO :automatic-successes-replace-dice?): NPC 3-Threat still sets :replaces-dice 1 and rolls 1 die!
+        r5-one (c-ev! r5-decl {:type :test/add-automatic-successes :kind :npc-threat-determination})
+        r5-rolled (c-ev! r5-one {:type :test/roll})
+        ;; Second 3-Threat replaces 2nd die (0 left); third is rejected with :test/no-dice-to-replace (Threat stays 3)
+        r5-two (c-ev! r5-one {:type :test/add-automatic-successes :kind :npc-threat-determination})
+        r5-none-left-rej (c-cd r5-two {:type :test/add-automatic-successes :kind :npc-threat-determination})
+        ;; PC default Determination is unchanged (:replaces-dice nil/0 under default policy)
+        r5-pc-det (-> base
+                      (c-ev! {:type :test/declare :actor-id :pc1 :skill :battle :drive :duty :base-difficulty 2})
+                      (c-ev! {:type :test/rule-statement :ruling :applies})
+                      (c-ev! {:type :test/add-automatic-successes :kind :determination :successes 2}))]
+    [(check "PR23-R3 #1 combatant-only NPC & unseeded ID cannot borrow PC :char-id (zero ledger change); engine/run-conflict seeds active PC ID"
+            [[:invalid :conflict/actor-mismatch] [:invalid :conflict/actor-mismatch] r1-ledger-n true :pc1 :valid]
+            [r1-npc-borrow-pc r1-unseeded-borrow-pc (count (:pool-ledger w1))
+             (contains? (get-in rc-party [:conflict :combatants]) :pc1)
+             (get-in rc-party [:conflict :assets :asset-1 :owner])
+             (first rc-atk)])
+     (check "PR23-R3 #2 paid +1 Difficulty preserved through character-turn when buyer not yet in :acted-actors"
+            [true 1 1]
+            [r2-not-acted-yet
+             (get-in r2-turn [:conflict :next-action-diff-mod])
+             r2-search-diff])
+     (check "PR23-R3 #3 explicit :side disagreeing with actor's own side rejected with :cmd/side-mismatch (keep-initiative & declare-move, zero state/ledger change)"
+            [[:invalid :cmd/side-mismatch] [:invalid :cmd/side-mismatch] [:invalid :cmd/side-mismatch]
+             :z1 nil 4 r3-ledger-n]
+            [r3-enemy-as-pc-keep r3-pc-as-enemy-keep r3-pc-move-as-enemy
+             (get-in w1 [:conflict :asset-zones :pc-unit])
+             (:pending-test w1)
+             (get-in w1 [:pools :momentum])
+             (count (:pool-ledger w1))])
+     (check "PR23-R3 #4 Keep-the-Initiative +1 Difficulty applies to movement tests by default (2 -> 3), clears on commit; ordinary-move unaffected; opt-in :skip variant marks table-divergence"
+            [3 0 :z2 true 1 2 true]
+            [r4-move-diff
+             (get-in r4-move-resolved [:conflict :next-action-diff-mod])
+             (get-in r4-ord-move [:conflict :asset-zones :pc-unit])
+             (= (:pending-test r2-turn) (:pending-test r4-ord-move))
+             (get-in r4-ord-move [:conflict :next-action-diff-mod])
+             r4-skip-diff
+             (true? (get-in r4-skip-decl [:pending-test 1 :intent :table-divergence?]))])
+     (check "PR23-R3 #5 NPC 3-Threat Determination always replaces 1 die (2d20 rolls 1 die), rejects if none left, PC default unchanged"
+            [1 1 [:invalid :test/no-dice-to-replace] 3 nil]
+            [(get-in r5-one [:pending-test 1 :automatic-successes 0 :replaces-dice])
+             (count (get-in r5-rolled [:pending-test 1 :result :dice]))
+             r5-none-left-rej
+             (get-in r5-two [:pools :threat])
+             (get-in r5-pc-det [:pending-test 1 :automatic-successes 0 :replaces-dice])])]))
+
 (deftest batch-c-cluster-a-test
   (batch-c-cluster-a-checks (dune-dataset)))
 
@@ -1556,6 +2501,18 @@
 
 (deftest round6-review-test
   (round6-review-checks (dune-dataset)))
+
+(deftest batch-c-cluster-b-test
+  (batch-c-cluster-b-checks (dune-dataset)))
+
+(deftest pr23-review-test
+  (pr23-review-checks (dune-dataset)))
+
+(deftest pr23-round2-review-test
+  (pr23-round2-review-checks (dune-dataset)))
+
+(deftest pr23-round3-review-test
+  (pr23-round3-review-checks (dune-dataset)))
 
 (defn -main [& _args]
   (run-ns-main! 'depthcrawl.batch-c-test))

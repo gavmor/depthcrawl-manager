@@ -193,7 +193,10 @@
                :descriptor id})}))
 
 (def banked-descriptors
-  [(priced-row :manifest-complication-1 "Manifest complication"
+  [(priced-row :trade-complication-threat "Trade complication for Threat"
+               [{:pool :threat :direction :gain :amount 2}]
+               :complication-trade :traded-for-threat)
+   (priced-row :manifest-complication-1 "Manifest complication"
                [{:pool :threat :direction :spend :amount 1}]
                :complication-manifest :manifested)
    (priced-row :manifest-complication-2 "Manifest complication"

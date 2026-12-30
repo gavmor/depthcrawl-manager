@@ -130,7 +130,7 @@
         party0 (second (engine/run-conflict
                         session (:party c2) {:source :pinned}))
         atk {:type :conflict/attack
-             :spec {:attacker-id :hero :target-id :foe-1
+             :spec {:attacker-id (:active-id party0) :target-id :foe-1
                     :asset-id :asset-1
                     :defense-dice [15 16]
                     :test-spec {:char-id (:active-id party0)

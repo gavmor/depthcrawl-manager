@@ -104,18 +104,147 @@
                      :adjacent-ids adjacent-ids})])
              adjacency)))
 
+(defn- abs-int [n] (if (neg? n) (- n) n))
+
+(defn grid-zone-graph
+  "Opt-in grid geometry helper (Gap 75, table variant — core leaves zone
+   adjacency to GM fiat): builds {zone-id ConflictZone} from
+   `{zone-id [x y]}` or `{zone-id {:grid-pos [x y] :edges #{...} :security-measures n}}`.
+   When a zone supplies explicit `:edges` / `:adjacent-ids`, those are used;
+   otherwise derives 8-way Chebyshev adjacency (`diagonal?` true, default) or
+   4-way orthogonal adjacency (`diagonal?` false). Tagged `:table-divergence? true`."
+  ([domain coords] (grid-zone-graph domain coords {}))
+  ([domain coords {:keys [diagonal?] :or {diagonal? true}}]
+   (let [entries (into {}
+                       (map (fn [[id spec]]
+                              (if (map? spec)
+                                [id spec]
+                                [id {:grid-pos spec}]))
+                            coords))
+         adj-pred (if diagonal?
+                    (fn [[x1 y1] [x2 y2]]
+                      (and (or (not= x1 x2) (not= y1 y2))
+                           (= 1 (max (abs-int (- x1 x2))
+                                     (abs-int (- y1 y2))))))
+                    (fn [[x1 y1] [x2 y2]]
+                      (= 1 (+ (abs-int (- x1 x2))
+                              (abs-int (- y1 y2))))))]
+     (into {}
+           (map (fn [[id spec]]
+                  (let [explicit (or (:adjacent-ids spec) (:edges spec))
+                        pos (:grid-pos spec)
+                        adj (if (some? explicit)
+                              (set explicit)
+                              (if (and (vector? pos) (= 2 (count pos)))
+                                (set (keep (fn [[oid ospec]]
+                                             (let [opos (:grid-pos ospec)]
+                                               (when (and (not= id oid)
+                                                          (vector? opos)
+                                                          (= 2 (count opos))
+                                                          (adj-pred pos opos))
+                                                 oid)))
+                                           entries))
+                                #{}))]
+                    [id (make-conflict-zone
+                         (merge spec
+                                {:id id
+                                 :domain domain
+                                 :adjacent-ids adj
+                                 :geometry (if diagonal? :grid-8way :grid-4way)
+                                 :table-divergence? true}))]))
+                entries)))))
+
 (kernel/register-graph-node!
  :conflict-zone
  {:node-id (fn [n] (kernel/declared-field n :id))
   :neighbors (fn [n] (kernel/declared-field n :adjacent-ids))
   :hydrate make-conflict-zone})
 
+(defn asset-speed
+  "Effective movement speed of an asset (Gap 75, RAW p191):
+   - Fast/Aircraft (speed 2, never stacking aircraft + Fast) and Immobile (speed 0)
+     are scoped to `:warfare` rules.
+   - Explicit integer `:speed` (validated in #{0 1 2} unless `:table-divergence? true`).
+   - Normal default: 1."
+  ([asset] (asset-speed {:type :warfare} asset))
+  ([conflict asset]
+   (let [warfare? (= :warfare (:type conflict))]
+     (cond
+       (and warfare? (or (:immobile? asset) (= 0 (:speed asset)))) 0
+       (and warfare? (or (:fast? asset) (:aircraft? asset))) 2
+       (and warfare? (integer? (:speed asset))) (:speed asset)
+       :else 1))))
+
+(defn asset-immobile?
+  "True when an asset cannot move or be shifted:
+   - Immobile (`:immobile?` / `:speed 0`) in `:warfare` (p191)
+   - Installed surveillance devices (`:installed-surveillance?` or `:surveillance?` + `:installed?`)
+   - Worn/personal defensive assets in `:dueling` (`:defensive?` + `:worn?`/`:personal?`)."
+  ([asset] (asset-immobile? {:type :warfare} asset))
+  ([conflict asset]
+   (boolean
+    (or (zero? (asset-speed conflict asset))
+        (:installed-surveillance? asset)
+        (and (:surveillance? asset) (:installed? asset))
+        (and (= :dueling (:type conflict))
+             (:defensive? asset)
+             (or (:worn? asset) (:personal? asset)))))))
+
+(defn- movement-restriction-error
+  "Check domain-specific movement restrictions (Gap 75 Notebook review):
+   - Immobile in warfare, installed surveillance devices, worn/personal defensive
+     assets in duels -> `:conflict/asset-immobile`
+   - Espionage spy ordinary/untested entry into a zone with higher-Quality security
+     -> `:conflict/espionage-security-blocks-free-move`."
+  [conflict asset-id destination ordinary?]
+  (let [asset (get (:assets conflict) asset-id)]
+    (cond
+      (and asset (asset-immobile? conflict asset))
+      {:code :conflict/asset-immobile
+       :asset-id asset-id
+       :msg (cond
+              (or (:installed-surveillance? asset)
+                  (and (:surveillance? asset) (:installed? asset)))
+              "Installed surveillance devices cannot move."
+              (and (= :dueling (:type conflict))
+                   (:defensive? asset)
+                   (or (:worn? asset) (:personal? asset)))
+              "Worn/personal defensive assets cannot move independently in a duel."
+              :else
+              "Immobile assets cannot be moved or shifted.")}
+      (and ordinary?
+           (= :espionage (:type conflict))
+           (some? destination)
+           (let [zone (get (:zones conflict) destination)
+                 sec-q (or (:security-quality zone) 0)
+                 asset-q (or (:quality asset) 0)]
+             (and (pos? sec-q) (> sec-q asset-q))))
+      {:code :conflict/espionage-security-blocks-free-move
+       :asset-id asset-id
+       :zone destination
+       :msg "Espionage spies cannot freely enter a zone with higher-Quality security without a test."}
+      :else nil)))
+
 (defn- normalize-asset [asset]
-  {:owner (:owner asset)
-   :label (:label asset)
-   :quality (or (:quality asset) 0)
-   :defensive? (boolean (:defensive? asset))
-   :wielded? (boolean (:wielded? asset))})
+  (let [vis (if (= :hidden (:visibility asset)) :hidden :revealed)
+        base {:owner (:owner asset)
+              :label (:label asset)
+              :quality (or (:quality asset) 0)
+              :defensive? (boolean (:defensive? asset))
+              :wielded? (boolean (:wielded? asset))
+              :visibility vis
+              :fast? (boolean (:fast? asset))
+              :aircraft? (boolean (:aircraft? asset))
+              :immobile? (boolean (or (:immobile? asset) (= 0 (:speed asset))))}]
+    (cond-> base
+      (:faction-id asset) (assoc :faction-id (:faction-id asset))
+      (some? (:speed asset)) (assoc :speed (:speed asset))
+      (:installed-surveillance? asset) (assoc :installed-surveillance? true)
+      (:surveillance? asset) (assoc :surveillance? true)
+      (:installed? asset) (assoc :installed? true)
+      (:worn? asset) (assoc :worn? true)
+      (:personal? asset) (assoc :personal? true)
+      (:table-divergence? asset) (assoc :table-divergence? true))))
 
 (defn- normalize-combatant [combatant]
   (cond-> {:label (:label combatant)
@@ -123,6 +252,7 @@
            :squad-size (:squad-size combatant)
            :side (or (:side combatant) :enemy)
            :tier (or (:tier combatant) :minor)
+           :unit-kind (or (:unit-kind combatant) :standard)
            :skill (or (:skill combatant) 0)
            :target (:target combatant)
            :zone (:zone combatant)
@@ -130,6 +260,11 @@
            :resisted-defeat? (boolean (:resisted-defeat? combatant))
            :complications (or (:complications combatant) 0)
            :lasting-traits (vec (:lasting-traits combatant))}
+    (:faction-id combatant) (assoc :faction-id (:faction-id combatant))
+    (:pool-access combatant) (assoc :pool-access (:pool-access combatant))
+    (integer? (:battle combatant)) (assoc :battle (:battle combatant))
+    (integer? (:commander-skill combatant)) (assoc :commander-skill (:commander-skill combatant))
+    (:table-divergence? combatant) (assoc :table-divergence? true)
     (:npc? combatant) (assoc :npc? true)
     (:non-pc? combatant) (assoc :non-pc? true)
     (:party-momentum-agreed? combatant) (assoc :party-momentum-agreed? true)
@@ -151,6 +286,27 @@
                    (recur target (conj seen cur)))))))
          (keys placements))))
 
+(defn visible-assets
+  "Pure viewer-filtered asset projection (Gap 74):
+   - `:gm` sees all assets.
+   - Otherwise returns all `:revealed` assets plus any `:hidden` assets owned
+     or controlled by `viewer` (a side keyword `:pc`/`:ally`/`:enemy`/`:environment`
+     or a faction-id present in `(:factions conflict)`)."
+  [conflict viewer]
+  (if (or (nil? conflict) (= :gm viewer))
+    (or (:assets conflict) {})
+    (let [viewer-faction? (contains? (:factions conflict) viewer)]
+      (into {}
+            (filter (fn [[_ asset]]
+                      (or (not= :hidden (:visibility asset))
+                          (if viewer-faction?
+                            (= viewer (:faction-id asset))
+                            (let [owner-side (get-in conflict [:combatants (:owner asset) :side])
+                                  fac-side (when (:faction-id asset)
+                                             (get-in conflict [:factions (:faction-id asset) :side]))]
+                              (= viewer (or fac-side owner-side))))))
+                    (:assets conflict))))))
+
 ;; ---------- carrier placement (RFC section 6) ----------
 ;; Asset placement is a tagged union; the effective zone is
 ;; derived from carrier/attachment, never authored twice.
@@ -167,18 +323,17 @@
 
 (defn effective-zone
   "Derived zone for an asset: its zone, its carrier's zone,
-   its host asset's effective zone, or nil for scene assets."
+   its host asset's effective zone, or nil for scene assets / pending cargo fate."
   ([conflict asset-id] (effective-zone conflict asset-id #{}))
   ([conflict asset-id seen]
    (when-not (contains? seen asset-id)
      (let [[tag target] (placement-of conflict asset-id)]
-       (case tag
-         :zone target
-         :carrier (get-in conflict [:combatants target :zone])
-         :attached (effective-zone conflict target
-                                   (conj seen asset-id))
-         :scene nil
-         nil)))))
+       (cond
+         (= :zone tag) target
+         (= :carrier tag) (get-in conflict [:combatants target :zone])
+         (= :attached tag) (effective-zone conflict target
+                                           (conj seen asset-id))
+         :else nil)))))
 
 (defn sync-asset-zones
   "Re-derive the :asset-zones cache from placements."
@@ -233,13 +388,27 @@
              (:assets conflict))))
 
 (defn defeat-requirement
-  "Extended Test track length for a combatant: most appropriate
-   Skill + Quality of defensive assets in their zone."
+  "Extended Test track length for a combatant (Gap 79, RAW p176/p177/p192):
+   - In warfare or for `:commanded-unit`, defaults to Battle (`:battle`, falling back
+     to `:skill`) + Quality of defensive assets in their zone.
+   - Explicit `:commander-skill` override applies ONLY when opted in with
+     `:table-divergence? true` on the combatant.
+   - Preserves existing non-warfare defeat rules (`:skill` + defensive asset Quality).
+   Note: extra allied assets in the target zone affect attack Difficulty, NOT this requirement."
   [conflict combatant]
-  (+ (or (:skill combatant) 0)
-     (reduce + 0 (map :quality
-                      (defensive-assets conflict
-                                        (:zone combatant))))))
+  (let [base (cond
+               (and (:table-divergence? combatant)
+                    (integer? (:commander-skill combatant)))
+               (:commander-skill combatant)
+               (or (= :warfare (:type conflict))
+                   (= :commanded-unit (:unit-kind combatant)))
+               (or (:battle combatant) (:skill combatant) 0)
+               :else
+               (or (:skill combatant) 0))]
+    (+ base
+       (reduce + 0 (map :quality
+                        (defensive-assets conflict
+                                          (:zone combatant)))))))
 
 (defn- refresh-defeat-tracks [state]
   (let [conflict (:conflict state)]
@@ -253,20 +422,93 @@
                                             id)))])
                          (:defeat-tracks conflict))))))
 
+(defn commander-in-asset-zone?
+  "True in `:warfare` when the acting commander is in the same zone as `asset-id`
+   (RAW p191: -1 Difficulty, min 1, to move or use that asset)."
+  [conflict actor-id asset-id]
+  (and (= :warfare (:type conflict))
+       (some? actor-id)
+       (some? asset-id)
+       (let [cz (get-in conflict [:combatants actor-id :zone])
+             az (effective-zone conflict asset-id)]
+         (and (some? cz) (= cz az)))))
+
+(defn remote-command-active?
+  "True ONLY on movement tests in `:warfare` when the commander is NOT in the
+   asset's zone (RAW p191: extra zone / second asset move costs 1 instead of 2)."
+  [conflict actor-id asset-id spec]
+  (and (= :warfare (:type conflict))
+       (not (commander-in-asset-zone? conflict actor-id asset-id))
+       (boolean (or (:remote-command? spec)
+                    (some? (get-in conflict [:combatants actor-id :zone]))))))
+
+(defn- commander-zone-contribution
+  "Warfare commander-in-zone -1 Difficulty contribution with minimum Difficulty 1
+   (RAW p191). Only reduces when raw difficulty before commander is > 1."
+  [conflict actor-id asset-id raw-before]
+  (when (and (commander-in-asset-zone? conflict actor-id asset-id)
+             (> raw-before 1))
+    {:id :dc-commander-in-zone
+     :delta -1
+     :kind :commander
+     :label "Commander in unit's zone (-1, min 1)"
+     :source {:kind :commander-in-zone
+              :actor-id actor-id
+              :asset-id asset-id
+              :zone (effective-zone conflict asset-id)}}))
+
+(defn- asset-ownership-error
+  "Ownership guard (Gap 73, RAW p175 'assets you control'):
+   when an asset belongs to a `:faction-id` and the acting combatant/spec has a
+   different `:faction-id`, reject with `:conflict/not-owned-by-faction`."
+  [conflict actor-id asset-id spec]
+  (let [asset (get (:assets conflict) asset-id)
+        asset-fid (:faction-id asset)
+        actor-fid (or (:faction-id spec)
+                      (get-in conflict [:combatants actor-id :faction-id]))]
+    (when (and asset-fid actor-fid (not= asset-fid actor-fid))
+      {:code :conflict/not-owned-by-faction
+       :asset-id asset-id
+       :asset-faction asset-fid
+       :actor-faction actor-fid
+       :msg "Cannot move an asset controlled by another faction."})))
+
+(defn- valid-pool-access? [pa]
+  (or (nil? pa)
+      (= [:pool/party :momentum] pa)
+      (= [:pool/party :threat] pa)
+      (= [:pool/none] pa)))
+
+(defn- valid-faction-spec? [[fid f]]
+  (and (keyword? fid)
+       (map? f)
+       (contains? #{:pc :ally :enemy :environment} (or (:side f) :enemy))
+       (valid-pool-access? (:pool-access f))))
+
+(defn- valid-asset-speed? [asset]
+  (let [sp (:speed asset)]
+    (or (nil? sp)
+        (and (integer? sp)
+             (if (:table-divergence? asset)
+               (>= sp 0)
+               (contains? #{0 1 2} sp))))))
+
 (defn start-conflict
   "Initialize a conflict from a domain type, a zone graph
    {zone-id ConflictZone} (ADR-007; build via zone-graph /
-   make-conflict-zone -- plain maps and raw adjacency sets are
+   make-conflict-zone / grid-zone-graph -- plain maps and raw adjacency sets are
    rejected, no fallback), and initial asset positions.
-   Optional :assets (quality / defensive? / wielded? / owner)
-   and :combatants (side / tier / skill / zone) seed section 3.3
-   attacks; assets default to quality 0 from :asset-zones keys.
+   Optional :assets (quality / defensive? / wielded? / owner / faction-id /
+   visibility / fast? / aircraft? / immobile? / speed), :combatants,
+   and :factions seed Cluster B multi-faction warfare.
    Optional :secondary-types is a descriptive set of overlapping
    conflict domains (renamed from :secondary-domains to avoid
    colliding with House fields, Issue #19).
    engine.jank seeds zones straight from crawl DepthNodes.
    [:valid state] / [:invalid {:code :msg}]."
-  [state {:keys [type secondary-types zones asset-zones asset-placements assets combatants zone-traits round asset-move-limit]}]
+  [state {:keys [type secondary-types zones asset-zones asset-placements assets combatants
+                 factions zone-traits round asset-move-limit
+                 carried-shift-immune? tie-outcome]}]
   (let [sec-types (when secondary-types (set secondary-types))]
     (cond
       (not (contains? conflict-domains type))
@@ -283,6 +525,13 @@
                         zones)))
       [:invalid {:code :conflict/invalid-zones
                  :msg "Conflict needs a non-empty {id ConflictZone} graph (zone-graph / make-conflict-zone); plain maps have no fallback."}]
+      (and (some? factions)
+           (not (and (map? factions) (every? valid-faction-spec? factions))))
+      [:invalid {:code :conflict/invalid-factions
+                 :msg "Factions must map keyword ids to valid {:side :pool-access} (no shadow balances)."}]
+      (not (every? valid-asset-speed? (vals (or assets {}))))
+      [:invalid {:code :conflict/invalid-speed
+                 :msg "Asset :speed must be 0, 1, or 2 (higher integer speed requires :table-divergence? true)."}]
       (not (every? (fn [[_ zone]] (contains? zones zone))
                    (or asset-zones {})))
       [:invalid {:code :conflict/invalid-asset-zones
@@ -313,45 +562,58 @@
                              (map (fn [[id combatant]]
                                     [id (normalize-combatant combatant)])
                                   (or combatants {})))
+            norm-factions (when (seq factions)
+                            (into {}
+                                  (map (fn [[fid f]]
+                                         [fid (assoc f :id fid)])
+                                       factions)))
             gen (inc (or (:next-conflict-gen state) 0))
-            conflict {:type type
-                      :secondary-types (disj (or sec-types #{}) type)
-                      :generation gen
-                      :zones (into {}
-                                   (map (fn [[id zone]]
-                                          [id (assoc zone
-                                                     :domain type)])
-                                        zones))
-                      :asset-placements
-                      (merge (into {}
-                                   (map (fn [[id zone]]
-                                          [id [:zone zone]])
-                                        (or asset-zones {})))
-                             (or asset-placements {}))
-                      :asset-zones (or asset-zones {})
-                      ;; seeded zone traits become canonical
-                      ;; named traits below; mirror re-derived
-                      :zone-traits {}
-                      :round (or round 1)
-                      :initiative-holder nil
-                      :assets assets
-                      :combatants combatants
-                      :defeat-tracks {}
-                      :keep-initiative-cost 2
-                      :can-keep-initiative? true
-                      :last-kept-side nil
-                      :next-action-diff-mod 0
-                      :active-actor nil
-                      :last-attack nil
-                      :last-attacking-quality 0
-                      :pending-opposing-shift? false
-                      :pending-enemy-shift? false
-                      :extra-action-granted? false
-                      :asset-moves-this-turn 0
-                      :asset-move-limit (or asset-move-limit 1)
-                      :talent-uses {}
-                      :env-log []
-                      :transition-history []}
+            conflict (cond-> {:type type
+                              :secondary-types (disj (or sec-types #{}) type)
+                              :generation gen
+                              :zones (into {}
+                                           (map (fn [[id zone]]
+                                                  [id (assoc zone
+                                                             :domain type)])
+                                                zones))
+                              :asset-placements
+                              (merge (into {}
+                                           (map (fn [[id zone]]
+                                                  [id [:zone zone]])
+                                                (or asset-zones {})))
+                                     (or asset-placements {}))
+                              :asset-zones (or asset-zones {})
+                              ;; seeded zone traits become canonical
+                              ;; named traits below; mirror re-derived
+                              :zone-traits {}
+                              :round (or round 1)
+                              :initiative-holder nil
+                              :assets assets
+                              :combatants combatants
+                              :acted-actors #{}
+                              :searched-zones #{}
+                              :pending-cargo-fates []
+                              :cargo-fate-log []
+                              :defeated-assets {}
+                              :defeat-tracks {}
+                              :keep-initiative-cost 2
+                              :can-keep-initiative? true
+                              :last-kept-side nil
+                              :next-action-diff-mod 0
+                              :active-actor nil
+                              :last-attack nil
+                              :last-attacking-quality 0
+                              :pending-opposing-shift? false
+                              :pending-enemy-shift? false
+                              :extra-action-granted? false
+                              :asset-moves-this-turn 0
+                              :asset-move-limit (or asset-move-limit 1)
+                              :talent-uses {}
+                              :env-log []
+                              :transition-history []}
+                       norm-factions (assoc :factions norm-factions)
+                       carried-shift-immune? (assoc :carried-shift-immune? true)
+                       tie-outcome (assoc :tie-outcome tie-outcome))
             tracks (into {}
                          (keep (fn [[id combatant]]
                                  (when (not= :minor (:tier combatant))
@@ -407,7 +669,8 @@
 
 (defn next-round
   "Advance the conflict round: close pending fresh Momentum, reset
-   per-turn asset move counter, and expire :next-round traits."
+   per-turn asset move counter and per-round acted actors, and
+   expire :next-round traits."
   [state]
   (if (nil? (:conflict state))
     [:invalid {:code :conflict/none :msg "No active Conflict."}]
@@ -418,7 +681,11 @@
          [:valid (traits/advance-round
                   (-> s0
                       (assoc-in [:conflict :round] round)
-                      (assoc-in [:conflict :asset-moves-this-turn] 0))
+                      (assoc-in [:conflict :asset-moves-this-turn] 0)
+                      (assoc-in [:conflict :acted-actors] #{})
+                      (assoc-in [:conflict :extra-action-grant] nil)
+                      (assoc-in [:conflict :extra-action-granted?] false)
+                      (assoc-in [:conflict :next-action-diff-mod] 0))
                   round)])))))
 
 (defn shortest-path
@@ -457,9 +724,36 @@
      :label "Extra action after Keep the Initiative (+1)"
      :source {:kind :keep-initiative}}))
 
+(defn warfare-allied-assets-in-zone
+  "In `:warfare` (p191), additional non-defensive assets in the target zone add
+   +1 each to attack Difficulty (and do NOT change the defender's defeat requirement).
+   Note: printed wording ('additional allied asset') is ambiguous about whose allies;
+   counting defender-side assets here is a reviewable ruling."
+  [conflict target-id]
+  (if (not= :warfare (:type conflict))
+    []
+    (let [target (get (:combatants conflict) target-id)
+          t-zone (:zone target)
+          t-side (:side target)]
+      (if (or (nil? target) (nil? t-zone) (nil? t-side))
+        []
+        (vec
+         (keep (fn [[asset-id asset]]
+                 (let [a-side (or (when (:faction-id asset)
+                                    (get-in conflict [:factions (:faction-id asset) :side]))
+                                  (get-in conflict [:combatants (:owner asset) :side]))]
+                   (when (and (not (:defensive? asset))
+                              (= t-zone (effective-zone conflict asset-id))
+                              (= t-side a-side))
+                     (assoc asset :id asset-id))))
+               (:assets conflict)))))))
+
 (defn attack-difficulty-contributions
-  "Ordered provenance for an attack's difficulty."
-  [{:keys [defense-successes defensive-assets initiative-mod zone-traits]}]
+  "Ordered provenance for an attack's difficulty.
+   Warfare additional allied assets affect attack Difficulty here, never
+   defeat-requirement."
+  [{:keys [defense-successes defensive-assets warfare-allied-assets
+           commander-contrib initiative-mod zone-traits]}]
   (cond-> []
     (pos? (or defense-successes 0))
     (conj {:id :dc-defence :delta defense-successes :kind :defence
@@ -481,10 +775,24 @@
               :source {:kind :asset :asset-id (:id asset)
                        :carrier-id (:carrier-id asset)}})
            defensive-assets))
+    (seq warfare-allied-assets)
+    (into (map-indexed
+           (fn [idx asset]
+             {:id (keyword (str "dc-warfare-ally-" idx))
+              :delta 1
+              :kind :warfare-allied-asset
+              :label (str (or (:label asset)
+                              (when (:id asset) (name (:id asset)))
+                              "Allied asset")
+                          " in zone (+1)")
+              :source {:kind :warfare-allied-asset :asset-id (:id asset)}})
+           warfare-allied-assets))
     (seq zone-traits)
     (into zone-traits)
     (initiative-contribution initiative-mod)
-    (conj (initiative-contribution initiative-mod))))
+    (conj (initiative-contribution initiative-mod))
+    commander-contrib
+    (conj commander-contrib)))
 
 (defn destination-asset-contributions
   "Dueling only: wielded opposing assets in the destination
@@ -537,23 +845,30 @@
 
 (defn move-difficulty-contributions
   "Move is base Difficulty 2 plus destination-zone asset
-   contributions plus destination zone traits; legacy
-   modifiers append in declare-conflict-test."
-  [{:keys [zone-traits destination-assets]}]
-  (into (vec destination-assets) zone-traits))
+   contributions plus destination zone traits plus optional
+   Keep-the-Initiative extra-action +1 Difficulty and warfare
+   commander-in-zone reduction; legacy modifiers append in
+   declare-conflict-test."
+  [{:keys [zone-traits destination-assets initiative-mod commander-contrib]}]
+  (cond-> (into (vec destination-assets) zone-traits)
+    (initiative-contribution initiative-mod)
+    (conj (initiative-contribution initiative-mod))
+    commander-contrib (conj commander-contrib)))
 
 (defn target-asset-difficulty-contributions
   "Wielded target-asset is a Contest (base 0 + defence);
    unwielded is base 2. Either may carry the initiative
-   modifier, as the atomic form always added it."
-  [{:keys [wielded? defense-successes initiative-mod]}]
+   modifier and optional warfare commander-in-zone reduction."
+  [{:keys [wielded? defense-successes initiative-mod commander-contrib]}]
   (cond-> []
     (and wielded? (pos? (or defense-successes 0)))
     (conj {:id :dc-defence :delta defense-successes :kind :defence
            :label (str "Defence successes (+" defense-successes ")")
            :source {:kind :contest}})
     (initiative-contribution initiative-mod)
-    (conj (initiative-contribution initiative-mod))))
+    (conj (initiative-contribution initiative-mod))
+    commander-contrib
+    (conj commander-contrib)))
 
 (defn modifier-difficulty-contributions
   "Legacy test-spec :modifiers as contributions, translated as
@@ -595,21 +910,26 @@
      :clamped? (neg? raw)}))
 
 (defn- apply-extra-zone-momentum
-  "Spend 2 Momentum (PC) or 2 Threat (enemy) for an extra zone step,
+  "Spend `cost` (default 2, or 1 under warfare remote command on a move test)
+   Momentum (PC/agreed ally) or Threat (enemy) for an extra zone step,
    drawing matching-side :fresh-momentum first then the side's pool.
    Called after a successful test, so failure never charges it (ADR-004)."
-  [state extra-zone? side asset-id actor-id test-id]
-  (if-not extra-zone?
-    [:valid state]
-    (let [side (or side :pc)
-          pool (if (= :enemy side) :threat :momentum)]
-      (character/spend-with-fresh
-       state {:pool pool :amount 2 :side side
-              :reason :extra-zone
-              :label "Move an additional zone"
-              :source {:kind :conflict-move :asset-id asset-id
-                       :side side :test-id test-id}
-              :actor-id actor-id}))))
+  ([state extra-zone? side asset-id actor-id test-id]
+   (apply-extra-zone-momentum state extra-zone? side asset-id actor-id test-id 2))
+  ([state extra-zone? side asset-id actor-id test-id cost]
+   (if-not extra-zone?
+     [:valid state]
+     (let [side (or side :pc)
+           amt (or cost 2)
+           pool (if (= :enemy side) :threat :momentum)]
+       (character/spend-with-fresh
+        state {:pool pool :amount amt :side side
+               :reason :extra-zone
+               :label (str "Move an additional zone"
+                           (when (= 1 amt) " (remote command)"))
+               :source {:kind :conflict-move :asset-id asset-id
+                        :side side :test-id test-id :cost amt}
+               :actor-id actor-id})))))
 
 ;; ---------- declared conflict tests (RFC section 7.2) ----------
 ;; Declare runs every atomic guard, rolls defence dice (attack /
@@ -624,12 +944,42 @@
 
 (defn- id-label [id] (if (keyword? id) (name id) (str id)))
 
+(defn- active-conflict-actor
+  "Resolve acting character consistently: explicit id, else conflict :active-actor,
+   else party :active-id."
+  [state explicit-id]
+  (or explicit-id
+      (get-in state [:conflict :active-actor])
+      (:active-id state)))
+
+(defn- resolve-action-actor
+  "Resolve a single canonical acting character ID from an optional top-level
+   primary ID (`:actor-id` or `:attacker-id`), an optional `:test-spec` (`:char-id`
+   or `:actor-id`), and `active-conflict-actor`. Rejects conflicting explicit IDs
+   with `:conflict/actor-mismatch` so ownership, payment, intent, and rolled test
+   always agree on the acting character."
+  [state primary-id test-spec]
+  (let [spec-id (or (:char-id test-spec) (:actor-id test-spec))]
+    (if (and (some? primary-id) (some? spec-id) (not= primary-id spec-id))
+      [:invalid {:code :conflict/actor-mismatch
+                 :actor-id primary-id
+                 :test-char-id spec-id
+                 :msg "Top-level acting character disagrees with :test-spec :char-id."}]
+      [:valid (active-conflict-actor state (or primary-id spec-id))])))
+
+(defn- side-mismatch-error [payer spec]
+  (when (:disagreement? payer)
+    {:code :cmd/side-mismatch
+     :side (:side spec)
+     :actor-side (:side payer)
+     :msg "Explicit :side disagrees with the acting character's side."}))
+
 (defn- prepaid-bonus-dice [state test-spec]
   (or (:bonus-dice test-spec) (:bonus-dice state) 0))
 
 (defn- prepaid-auto-ones [state test-spec]
   (if (= :applies (:statement-ruling test-spec))
-    (let [char-id (or (:char-id test-spec) (:active-id state))]
+    (let [char-id (active-conflict-actor state (:char-id test-spec))]
       (count (character/matching-auto-one-credits state char-id (:drive test-spec))))
     0))
 
@@ -649,7 +999,7 @@
    consumes nothing."
   [state test-spec]
   (let [ch (get (:characters state)
-                (or (:char-id test-spec) (:active-id state)))
+                (active-conflict-actor state (:char-id test-spec)))
         ruling (:statement-ruling test-spec)]
     (cond
       (contains? test-spec :auto-ones)
@@ -822,23 +1172,75 @@
   (and (some? (:conflict-gen intent))
        (not= (:conflict-gen intent) (:generation conflict))))
 
+(defn- remove-asset-and-defer-cargo
+  "Remove `dead-asset-id` from conflict without automatically dropping cargo safely
+   (Gap 81, RAW p191) and without leaving any dangling `[:attached dead-asset-id]`
+   reference. Every carried asset transitions to a pending GM-decision placement
+   `[:pending-cargo-fate {:drop-zone ... :carrier-label ... :aircraft? ...}]`
+   and is queued in `:pending-cargo-fates` for one-time GM resolution."
+  [party dead-asset-id]
+  (let [conflict (:conflict party)
+        dead-asset (get (:assets conflict) dead-asset-id)
+        drop-zone (effective-zone conflict dead-asset-id)
+        carrier-label (or (:label dead-asset) (id-label dead-asset-id))
+        aircraft? (boolean (:aircraft? dead-asset))
+        ;; Find all assets attached directly or transitively to dead-asset-id
+        attached-ids
+        (loop [frontier #{dead-asset-id} found #{}]
+          (let [children (set (keep (fn [[aid _]]
+                                      (let [[tag target] (placement-of conflict aid)]
+                                        (when (and (= :attached tag)
+                                                   (contains? frontier target)
+                                                   (not (contains? found aid))
+                                                   (not= aid dead-asset-id))
+                                          aid)))
+                                    (:assets conflict)))]
+            (if (empty? children)
+              found
+              (recur children (into found children)))))
+        p1 (-> party
+               (update-in [:conflict :assets] dissoc dead-asset-id)
+               (update-in [:conflict :asset-zones] dissoc dead-asset-id)
+               (update-in [:conflict :asset-placements] dissoc dead-asset-id))
+        p2 (reduce (fn [st cid]
+                     (let [meta {:drop-zone drop-zone
+                                 :carrier-label carrier-label
+                                 :aircraft? aircraft?}]
+                       (-> st
+                           (assoc-in [:conflict :asset-placements cid]
+                                     [:pending-cargo-fate meta])
+                           (update-in [:conflict :pending-cargo-fates]
+                                      (fn [xs]
+                                        (conj (vec xs)
+                                              {:cargo-id cid
+                                               :drop-zone drop-zone
+                                               :carrier-label carrier-label
+                                               :aircraft? aircraft?
+                                               :status :pending}))))))
+                   p1 (sort attached-ids))]
+    (-> p2
+        (sync-asset-zones)
+        (refresh-defeat-tracks))))
+
 (defn continue-move
   "Continuation for {:kind :conflict-move} intents:
    [dataset party resolved-test] -> [:valid party].
    Never fails from :rolled: if the conflict ended, was superseded by a new
    conflict, or the path is no longer valid at commit, commits the roll with
    :continuation-skipped (logged to ledger). If :extra-zone? was declared
-   but cannot be afforded at commit, moves 1 zone (`[(first path)]`) and
+   but cannot be afforded at commit, moves up to base speed steps and
    records the skipped add-on in :skipped-addons and ledger history."
   [_dataset party resolved-test]
   (let [intent (:intent resolved-test)
         result (:result resolved-test)
-        {:keys [asset-id path approach extra-zone? side]} intent
+        {:keys [asset-id path approach extra-zone? side remote-command?]} intent
         approach-fn (get movement-approaches approach)
         conflict (:conflict party)
         payer (character/payer-for party (:actor-id resolved-test) side)
         pside (character/pool-side payer)
-        extra-pool (:pool payer)]
+        extra-pool (:pool payer)
+        extra-cost (if remote-command? 1 2)
+        base-speed (max 1 (asset-speed conflict (get (:assets conflict) asset-id)))]
     (cond
       (nil? conflict)
       [:valid (record-continuation-note
@@ -864,9 +1266,9 @@
                   (update-in [:conflict :asset-moves-this-turn] (fn [n] (inc (or n 0)))))]
       :else
       (let [avail (character/available-for-spend party extra-pool pside)
-            can-extra? (and extra-zone? (some? pside) (>= avail 2))
+            can-extra? (and extra-zone? (some? pside) (>= avail extra-cost))
             skipped-extra? (and extra-zone? (not can-extra?))
-            eff-path (if skipped-extra? [(first path)] path)
+            eff-path (if skipped-extra? (vec (take base-speed path)) path)
             move-res (v/move-token (:zones conflict) (:asset-zones conflict)
                                    asset-id eff-path)]
         (if (not= :valid (first move-res))
@@ -879,7 +1281,8 @@
              (apply-extra-zone-momentum (cleanup-prepaid party)
                                         can-extra? (or pside :pc) asset-id
                                         (:actor-id resolved-test)
-                                        (:id resolved-test))
+                                        (:id resolved-test)
+                                        extra-cost)
              (fn [p]
                (let [carrier (carrier-of (:conflict p) asset-id)
                      p1 (cond-> p
@@ -892,6 +1295,7 @@
                      p2 (-> p1
                             (assoc-in [:conflict :asset-zones] next-asset-zones)
                             (sync-asset-zones)
+                            (assoc-in [:conflict :next-action-diff-mod] 0)
                             (assoc-in [:conflict :can-keep-initiative?] true)
                             (update-in [:conflict :asset-moves-this-turn]
                                        (fn [n] (inc (or n 0))))
@@ -900,19 +1304,22 @@
                           (append-skipped-addon
                            p2 resolved-test
                            {:kind :extra-zone :pool extra-pool
-                            :needed 2 :available avail
-                            :msg "Extra zone (+2) could not be afforded at commit; moved 1 zone instead."})
+                            :needed extra-cost :available avail
+                            :msg (str "Extra zone (+" extra-cost ") could not be afforded at commit; moved "
+                                      (count eff-path) " zone(s) instead.")})
                           p2)]
                  [:valid p3])))))))))
 
 (defn continue-attack
-  "Continuation for {:kind :conflict-attack} intents. Won-ness
-   is passed and successes strictly greater than the
-   snapshotted defence successes. Never fails from :rolled: if the conflict
-   ended, was superseded, or target/asset is gone, commits with
-   :continuation-skipped (logged to ledger); if :bonus-momentum? cannot be
-   afforded on a scoring win, skips the +1 point and records it in
-   :skipped-addons and ledger history."
+  "Continuation for {:kind :conflict-attack} intents (Gap 79).
+   Computes `attack-difficulty`, `defender-defeat-requirement`, `rolled-successes`,
+   and `progress` as distinctly named values.
+   - In `:warfare` or against `:commanded-unit`: meeting Difficulty succeeds
+     (ties hit per RAW p167), unless opt-in `:tie-outcome :standstill` table
+     variant is set on the conflict (exact tie -> `:standstill`, 0 progress).
+   - Preserves existing non-warfare `:standard` attack tie rules.
+   - Only a passed/won attack adds `2 + attacking Quality` (+1 with 2 Momentum)
+     progress (or defeats a `:minor` target immediately)."
   [_dataset party resolved-test]
   (let [intent (:intent resolved-test)
         result (:result resolved-test)
@@ -957,9 +1364,28 @@
                {:reason :conflict/unknown-asset :kind :conflict-attack
                 :msg "Attacking asset no longer in conflict at commit; attack skipped."})]
       :else
-      (let [won? (and (:passed? result)
-                      (> (:successes result)
-                         (or defense-successes 0)))
+      (let [prov (or (:difficulty-provenance result)
+                     {:base 0 :contributions []
+                      :raw (:difficulty result)
+                      :effective (:difficulty result)
+                      :clamped? false})
+            attack-difficulty (:effective prov)
+            defender-defeat-requirement (defeat-requirement conflict target)
+            rolled-successes (:successes result)
+            warfare-or-cmd? (or (= :warfare (:type conflict))
+                                (= :commanded-unit (:unit-kind target)))
+            tie-standstill? (and (= :standstill (:tie-outcome conflict))
+                                 (:passed? result)
+                                 (= rolled-successes (or defense-successes 0)))
+            won? (cond
+                   tie-standstill? false
+                   warfare-or-cmd? (boolean (:passed? result))
+                   :else (and (:passed? result)
+                              (> rolled-successes (or defense-successes 0))))
+            outcome (cond
+                      tie-standstill? :standstill
+                      won? :hit
+                      :else :miss)
             quality (+ (or (:quality asset) 0)
                        (reduce + 0
                                (map :raise
@@ -974,14 +1400,9 @@
             avail (character/available-for-spend party bonus-pool pside)
             can-bonus? (and scoring-win? bonus-momentum? (some? pside) (>= avail 2))
             skipped-bonus? (and scoring-win? bonus-momentum? (not can-bonus?))
-            points (if scoring-win?
-                     (+ 2 quality (if can-bonus? 1 0))
-                     0)
-            prov (or (:difficulty-provenance result)
-                     {:base 0 :contributions []
-                      :raw (:difficulty result)
-                      :effective (:difficulty result)
-                      :clamped? false})
+            progress (if scoring-win?
+                       (+ 2 quality (if can-bonus? 1 0))
+                       0)
             party1 (-> (after-action party action-side won?)
                        (cleanup-prepaid)
                        (assoc-in [:conflict :last-attacking-quality] quality)
@@ -990,18 +1411,24 @@
                                           :target-id target-id
                                           :asset-id asset-id
                                           :quality quality
-                                          :points points
+                                          :points progress
+                                          :progress progress
+                                          :attack-difficulty attack-difficulty
+                                          :defender-defeat-requirement defender-defeat-requirement
+                                          :rolled-successes rolled-successes
+                                          :outcome outcome
                                           :won? won?
                                           :defense-successes defense-successes
                                           :defense-dice defense-dice
                                           :difficulty (:raw prov)
                                           :difficulty-provenance prov}
+                                   tie-standstill? (assoc :table-divergence? true)
                                    skipped-bonus? (assoc :bonus-skipped? true))))]
         (if won?
           (let [r ((get attack-outcomes (if minor? :minor :track))
                    party1
                    (assoc intent :bonus-momentum? can-bonus? :side (or pside :pc))
-                   points quality (:id resolved-test))]
+                   progress quality (:id resolved-test))]
             (if (= :valid (first r))
               (let [p-out (if (= :defeated
                                  (get-in (second r)
@@ -1022,9 +1449,8 @@
 (defn continue-target-asset
   "Continuation for {:kind :conflict-target-asset} intents.
    Won-ness uses the wielded?/defence snapshot from declaration; a win
-   removes the asset and refreshes defeat tracks. Never fails from :rolled:
-   if conflict ended, was superseded, or target asset is gone, commits with
-   :continuation-skipped (logged to ledger)."
+   removes the asset, defers any carried cargo (`[:attached id]`) to explicit
+   GM fate resolution with zero dangling references, and refreshes defeat tracks."
   [_dataset party resolved-test]
   (let [intent (:intent resolved-test)
         result (:result resolved-test)
@@ -1055,20 +1481,82 @@
       :else
       (let [won? (and (:passed? result)
                       (or (not wielded?)
-                          (> (:successes result)
-                             (or defense-successes 0))))
+                          (if (= :warfare (:type conflict))
+                            true
+                            (> (:successes result)
+                               (or defense-successes 0)))))
             party1 (cleanup-prepaid
                     (after-action party action-side won?))]
         [:valid (if won?
-                  (refresh-defeat-tracks
-                   (-> party1
-                       (update-in [:conflict :assets]
-                                  dissoc target-asset-id)
-                       (update-in [:conflict :asset-zones]
-                                  dissoc target-asset-id)
-                       (update-in [:conflict :asset-placements]
-                                  dissoc target-asset-id)))
+                  (remove-asset-and-defer-cargo party1 target-asset-id)
                   party1)]))))
+
+(defn continue-search
+  "Continuation for {:kind :conflict-search} intents (Gap 74).
+   Marks the target zone in `:searched-zones` on success. Does NOT automatically
+   reveal hidden assets: GM chooses which hidden assets to reveal via explicit
+   `:conflict/reveal-asset` (or explicit `:reveal-asset-ids` / opt-in
+   `:reveal-all? true` table variant)."
+  [_dataset party resolved-test]
+  (let [intent (:intent resolved-test)
+        result (:result resolved-test)
+        {:keys [zone asset-id side reveal-asset-ids reveal-all?]} intent
+        conflict (:conflict party)
+        payer (character/payer-for party (:actor-id resolved-test) side)
+        action-side (if (= :enemy (:side payer)) :enemy :pc)]
+    (cond
+      (nil? conflict)
+      [:valid (record-continuation-note
+               (cleanup-prepaid party) resolved-test
+               {:reason :conflict/ended :kind :conflict-search
+                :msg "Conflict ended before search roll was committed; search skipped."})]
+      (conflict-superseded? intent conflict)
+      [:valid (record-continuation-note
+               (cleanup-prepaid party) resolved-test
+               {:reason :conflict/superseded :kind :conflict-search
+                :declared-gen (:conflict-gen intent)
+                :current-gen (:generation conflict)
+                :msg "Conflict ended and a new conflict started before commit; search skipped."})]
+      (not (contains? (:zones conflict) zone))
+      [:valid (record-continuation-note
+               (cleanup-prepaid party) resolved-test
+               {:reason :conflict/unknown-zone :kind :conflict-search
+                :msg "Target zone no longer in conflict; search skipped."})]
+      :else
+      (let [passed? (boolean (:passed? result))
+            p0 (cleanup-prepaid (after-action party action-side passed?))
+            hidden-in-zone (vec (keep (fn [[aid a]]
+                                        (when (and (= :hidden (:visibility a))
+                                                   (= zone (effective-zone (:conflict p0) aid)))
+                                          aid))
+                                      (get-in p0 [:conflict :assets])))
+            to-reveal (cond
+                        (not passed?) []
+                        reveal-all? hidden-in-zone
+                        (seq reveal-asset-ids)
+                        (vec (filter (fn [aid]
+                                       (some #(= % aid) hidden-in-zone))
+                                     reveal-asset-ids))
+                        :else [])
+            p1 (cond-> p0
+                 passed?
+                 (update-in [:conflict :searched-zones] (fn [s] (conj (set s) zone)))
+                 true
+                 (assoc-in [:conflict :last-search]
+                           (cond-> {:zone zone
+                                    :asset-id asset-id
+                                    :actor-id (:actor-id resolved-test)
+                                    :domain (:type conflict)
+                                    :passed? passed?
+                                    :successes (:successes result)
+                                    :difficulty (:difficulty result)
+                                    :hidden-in-zone hidden-in-zone
+                                    :revealed-ids to-reveal}
+                             reveal-all? (assoc :table-divergence? true))))
+            p2 (reduce (fn [st aid]
+                         (assoc-in st [:conflict :assets aid :visibility] :revealed))
+                       p1 to-reveal)]
+        [:valid p2]))))
 
 (def continuations
   "Conflict continuations by intent kind, for the composition
@@ -1076,7 +1564,8 @@
    character/step-with-deps."
   {:conflict-attack continue-attack
    :conflict-move continue-move
-   :conflict-target-asset continue-target-asset})
+   :conflict-target-asset continue-target-asset
+   :conflict-search continue-search})
 
 (defn- resolve-deps []
   {:continuations (merge character/default-continuations
@@ -1111,7 +1600,7 @@
    contributions, feasibility from :enable modifiers, prepaid
    bonus dice / auto-ones / allies carried in uncharged."
   [dataset state {:keys [base contributions intent test-spec bonus-sources]}]
-  (let [char-id (or (:char-id test-spec) (:active-id state))
+  (let [char-id (active-conflict-actor state (:char-id test-spec))
         all-bonus-sources (into (vec bonus-sources)
                                 (vec (:bonus-sources test-spec)))
         result (character/step-with-deps
@@ -1176,42 +1665,233 @@
       {:pool :threat :direction :gain :amount amt}
       :else nil)))
 
+(defn- path-length-valid? [conflict asset-id path extra-zone?]
+  (let [asset (get (:assets conflict) asset-id)
+        spd (asset-speed conflict asset)
+        n (count path)]
+    (if extra-zone?
+      (= n (inc spd))
+      (and (pos? spd) (<= 1 n spd)))))
+
 (defn declare-move
   "Declare a Difficulty 2 movement test (Phase 2 form of
-   move-asset). spec as move-asset. Guards (conflict, approach,
-   move limit + priced extra-move payment, path length, graph path,
-   test gate) all run before the pending test opens.
-   RAW: base :subtly only zeroes Keep Initiative cost; Subtle Step's
-   free first extra d20 is applied explicitly via :test/apply-talent.
-   A second asset move in the same turn requires :extra-move-payment
-   (:momentum for PC, or :threat; 2 Momentum, or 1 if :remote-command? true).
-   Payment metadata is attached to the declared test so :test/cancel refunds it.
+   move-asset) for `:subtly` or `:boldly`.
+   Ordinary movement (`:normally`) does not open a test (provisional
+   interpretation of detailed movement text p175/p184/p187 over Quick
+   Reference p335) — use `ordinary-move` / `:conflict/ordinary-move`.
+   Enforces faction ownership, movement restrictions (Immobile in warfare,
+   installed surveillance, worn/personal defensive in dueling), asset speed
+   (Fast/Aircraft = 2 in warfare, never stacking), and warfare commander
+   positioning (same-zone -1 Difficulty min 1; remote command 1-cost
+   discount on movement tests in warfare only).
    [:valid state] / [:invalid {:code :msg}]."
   [dataset state {:keys [asset-id path approach extra-zone?
-                         extra-move-payment remote-command?
+                         extra-move-payment
                          test-spec]
                   :as spec}]
+  (v/result-bind
+   (resolve-action-actor state (:actor-id spec) test-spec)
+   (fn [char-id]
+     (let [conflict (:conflict state)
+           approach-fn (get movement-approaches approach)
+           t-spec (assoc (or test-spec {}) :char-id char-id)
+           payer (character/payer-for state char-id (:side spec))
+           side (:side payer)
+           pside (character/pool-side payer)
+           moves-used (or (:asset-moves-this-turn conflict) 0)
+           move-limit (or (:asset-move-limit conflict) 1)
+           over-limit? (>= moves-used move-limit)
+           remote? (and conflict (remote-command-active? conflict char-id asset-id spec))
+           extra-price (when (and over-limit? (some? pside))
+                         (extra-move-price-for pside extra-move-payment remote?))
+           own-err (when conflict (asset-ownership-error conflict char-id asset-id spec))
+           restr-err (when conflict (movement-restriction-error conflict asset-id (last path) false))
+           attached? (and conflict (= :attached (first (placement-of conflict asset-id))))]
+       (-> [:valid state]
+           (v/result-bind
+            (v/require-pred (fn [_] (some? conflict))
+                            {:code :conflict/none
+                             :msg "No active Conflict."}))
+           (v/result-bind
+            (v/require-pred (fn [_] (nil? (side-mismatch-error payer spec)))
+                            (or (side-mismatch-error payer spec) {:code :cmd/side-mismatch})))
+           (v/result-bind
+            (v/require-pred (fn [_] (not= :normally approach))
+                            {:code :conflict/ordinary-move-no-test
+                             :msg "Ordinary movement does not use a skill test (provisional ruling); use :conflict/ordinary-move."}))
+           (v/result-bind
+            (v/require-pred (fn [_] (some? approach-fn))
+                            {:code :conflict/unknown-approach
+                             :msg "Choose :subtly or :boldly."}))
+           (v/result-bind
+            (v/require-pred (fn [_] (nil? own-err))
+                            (or own-err {:code :conflict/not-owned-by-faction})))
+           (v/result-bind
+            (v/require-pred (fn [_] (not attached?))
+                            {:code :conflict/asset-attached
+                             :msg "Detach carried cargo before moving it independently (or move its carrier)."}))
+           (v/result-bind
+            (v/require-pred (fn [_] (nil? restr-err))
+                            (or restr-err {:code :conflict/asset-immobile})))
+           (v/result-bind
+            (v/require-pred (fn [_] (not (and over-limit? (character/pool-access-none? payer)
+                                              (some? extra-move-payment))))
+                            {:code :pool/no-pool-access
+                             :msg "Allied NPC has no pool access without player agreement."}))
+           (v/result-bind
+            (v/require-pred (fn [_] (not (and over-limit? (= :enemy side)
+                                              (= :momentum extra-move-payment))))
+                            {:code :conflict/enemy-cannot-spend-momentum
+                             :msg "Enemy actors cannot spend PC Momentum for an extra move."}))
+           (v/result-bind
+            (v/require-pred (fn [_] (or (not over-limit?) (some? extra-price)))
+                            {:code :conflict/asset-move-limit
+                             :msg "One Asset move per turn (pay 2 Momentum, or 1 if commanding remotely in warfare, or Threat for an extra move)."}))
+           (v/result-bind
+            (v/require-pred (fn [_] (path-length-valid? conflict asset-id path extra-zone?))
+                            {:code :conflict/invalid-path
+                             :msg "Path length must match asset speed (or speed + 1 with extra-zone)."}))
+           (v/result-bind
+            (fn [s]
+              (v/result-bind
+               (v/move-token (:zones conflict)
+                             (:asset-zones conflict)
+                             asset-id path)
+               (fn [_next-asset-zones]
+                 (let [blocker (test-guard s t-spec)]
+                   (if blocker
+                     [:invalid blocker]
+                     (let [pay-res
+                           (if (nil? extra-price)
+                             [:valid s]
+                             (if (= :spend (:direction extra-price))
+                               (character/spend-with-fresh
+                                s {:pool (:pool extra-price)
+                                   :amount (:amount extra-price)
+                                   :side pside
+                                   :reason :extra-move
+                                   :label (str "Extra asset move"
+                                               (when remote? " (remote command)"))
+                                   :source {:kind :extra-move :asset-id asset-id
+                                            :side pside :remote-command? remote?}
+                                   :actor-id char-id})
+                               (character/ledger-apply
+                                s {:pool (:pool extra-price)
+                                   :delta (:amount extra-price)
+                                   :reason :extra-move
+                                   :label (str "Extra asset move"
+                                               (when remote? " (remote command)"))
+                                   :source {:kind :extra-move :asset-id asset-id
+                                            :side pside :remote-command? remote?}
+                                   :actor-id char-id})))]
+                       (v/result-bind
+                        pay-res
+                        (fn [s-paid]
+                          (let [ledger-added? (and extra-price
+                                                   (> (count (:pool-ledger s-paid))
+                                                      (count (:pool-ledger s))))
+                                extra-seq (when ledger-added?
+                                            (:seq (peek (:pool-ledger s-paid))))
+                                extra-fresh (if (and extra-price (= :spend (:direction extra-price)))
+                                              (max 0 (- (character/fresh-for-side s pside)
+                                                        (character/fresh-for-side s-paid pside)))
+                                              0)
+                                extra-rec (when extra-price
+                                            (cond-> {:side pside :pool (:pool extra-price)
+                                                     :actor-id char-id}
+                                              extra-seq (assoc :ledger-seq extra-seq)
+                                              (pos? extra-fresh) (assoc :fresh-used extra-fresh)))
+                                z-traits (zone-trait-contributions conflict (last path))
+                                d-assets (destination-asset-contributions conflict asset-id (last path))
+                                raw-init-mod (or (:next-action-diff-mod conflict) 0)
+                                skip-move-init? (= :skip (get-in state [:pool-policy :keep-extra-action-move-diff-mod]))
+                                init-mod (if skip-move-init? 0 raw-init-mod)
+                                raw-before (+ 2
+                                              (reduce + 0 (map :delta d-assets))
+                                              (reduce + 0 (map :delta z-traits))
+                                              init-mod)
+                                cmd-contrib (commander-zone-contribution
+                                             conflict char-id asset-id raw-before)]
+                            (v/result-bind
+                             (declare-conflict-test
+                              dataset s-paid
+                              {:base 2
+                               :contributions
+                               (move-difficulty-contributions
+                                (assoc spec :zone-traits z-traits
+                                       :destination-assets d-assets
+                                       :initiative-mod init-mod
+                                       :commander-contrib cmd-contrib))
+                               :intent (cond-> {:kind :conflict-move
+                                                :conflict-gen (:generation conflict)
+                                                :label (str "Move asset "
+                                                            (id-label asset-id))
+                                                :asset-id asset-id
+                                                :path (vec path)
+                                                :approach approach
+                                                :extra-zone? (boolean extra-zone?)
+                                                :remote-command? remote?
+                                                :side side
+                                                :destination-zone (last path)
+                                                :actor-id char-id}
+                                         (and skip-move-init? (pos? raw-init-mod))
+                                         (assoc :table-divergence? true
+                                                :table-divergence :keep-extra-action-move-diff-mod-skip))
+                               :test-spec t-spec})
+                             (fn [s-decl]
+                               [:valid (if extra-rec
+                                         (character/configure-pending-test
+                                          s-decl {:extra-move-payment extra-rec})
+                                         s-decl)])))))))))))))))))
+
+(defn ordinary-move
+  "Ordinary untested asset movement (Gap 75 — provisional interpretation favoring
+   detailed movement text p175/p184/p187 over Quick Reference p335).
+   Does NOT open `:pending-test` or touch RNG; grants no free Keep Initiative
+   and cannot trigger a failed-move enemy shift. Enforces ownership, movement
+   restrictions (Immobile in warfare, installed surveillance, worn/personal
+   defensive in dueling, espionage higher-Quality security), move-per-turn
+   budget, asset speed, and optional extra-zone spend (2 Momentum/Threat;
+   remote-command discounts apply only to movement skill tests in warfare).
+   [:valid state] / [:invalid {:code :msg}]."
+  [state {:keys [asset-id path extra-zone? extra-move-payment actor-id]
+          :as spec}]
   (let [conflict (:conflict state)
-        approach-fn (get movement-approaches approach)
-        steps (if extra-zone? 2 1)
-        char-id (or (:char-id test-spec) (:active-id state))
+        char-id (active-conflict-actor state (or actor-id (:char-id (:test-spec spec))))
         payer (character/payer-for state char-id (:side spec))
         side (:side payer)
         pside (character/pool-side payer)
         moves-used (or (:asset-moves-this-turn conflict) 0)
         move-limit (or (:asset-move-limit conflict) 1)
         over-limit? (>= moves-used move-limit)
-        extra-price (when (and over-limit? (some? pside))
-                      (extra-move-price-for pside extra-move-payment remote-command?))]
+        extra-move-price (when (and over-limit? (some? pside))
+                           (extra-move-price-for pside extra-move-payment false))
+        own-err (when conflict (asset-ownership-error conflict char-id asset-id spec))
+        restr-err (when conflict (movement-restriction-error conflict asset-id (last path) true))
+        attached? (and conflict (= :attached (first (placement-of conflict asset-id))))
+        from-zone (when conflict (effective-zone conflict asset-id))]
     (-> [:valid state]
         (v/result-bind
          (v/require-pred (fn [_] (some? conflict))
                          {:code :conflict/none
                           :msg "No active Conflict."}))
         (v/result-bind
-         (v/require-pred (fn [_] (some? approach-fn))
-                         {:code :conflict/unknown-approach
-                          :msg "Choose :subtly or :boldly."}))
+         (v/require-pred (fn [_] (nil? (side-mismatch-error payer spec)))
+                         (or (side-mismatch-error payer spec) {:code :cmd/side-mismatch})))
+        (v/result-bind
+         (v/require-pred (fn [_] (some? (get (:assets conflict) asset-id)))
+                         {:code :conflict/unknown-asset
+                          :msg "No such Asset in the Conflict."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (nil? own-err))
+                         (or own-err {:code :conflict/not-owned-by-faction})))
+        (v/result-bind
+         (v/require-pred (fn [_] (not attached?))
+                         {:code :conflict/asset-attached
+                          :msg "Detach carried cargo before moving it independently (or move its carrier)."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (nil? restr-err))
+                         (or restr-err {:code :conflict/asset-immobile})))
         (v/result-bind
          (v/require-pred (fn [_] (not (and over-limit? (character/pool-access-none? payer)
                                            (some? extra-move-payment))))
@@ -1223,128 +1903,118 @@
                          {:code :conflict/enemy-cannot-spend-momentum
                           :msg "Enemy actors cannot spend PC Momentum for an extra move."}))
         (v/result-bind
-         (v/require-pred (fn [_] (or (not over-limit?) (some? extra-price)))
+         (v/require-pred (fn [_] (or (not over-limit?) (some? extra-move-price)))
                          {:code :conflict/asset-move-limit
-                          :msg "One Asset move per turn (pay 2 Momentum, or 1 if commanding remotely, or Threat for an extra move)."}))
+                          :msg "One Asset move per turn (pay 2 Momentum or Threat for an extra move)."}))
         (v/result-bind
-         (v/require-pred (fn [_] (= steps (count path)))
+         (v/require-pred (fn [_] (not (and extra-zone? (character/pool-access-none? payer))))
+                         {:code :pool/no-pool-access
+                          :msg "Actor has no pool access for an extra zone."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (path-length-valid? conflict asset-id path extra-zone?))
                          {:code :conflict/invalid-path
-                          :msg "Path length must match 1 Zone (or 2 with Momentum)."}))
+                          :msg "Path length must match asset speed (or speed + 1 with extra-zone)."}))
         (v/result-bind
          (fn [s]
            (v/result-bind
             (v/move-token (:zones conflict)
                           (:asset-zones conflict)
                           asset-id path)
-            (fn [_next-asset-zones]
-              (let [blocker (test-guard s test-spec)]
-                (if blocker
-                  [:invalid blocker]
-                  (let [pay-res
-                        (if (nil? extra-price)
-                          [:valid s]
-                          (if (= :spend (:direction extra-price))
-                            (character/spend-with-fresh
-                             s {:pool (:pool extra-price)
-                                :amount (:amount extra-price)
-                                :side pside
-                                :reason :extra-move
-                                :label (str "Extra asset move"
-                                            (when remote-command? " (remote command)"))
-                                :source {:kind :extra-move :asset-id asset-id
-                                         :side pside :remote-command? (boolean remote-command?)}
-                                :actor-id char-id})
-                            (character/ledger-apply
-                             s {:pool (:pool extra-price)
-                                :delta (:amount extra-price)
-                                :reason :extra-move
-                                :label (str "Extra asset move"
-                                            (when remote-command? " (remote command)"))
-                                :source {:kind :extra-move :asset-id asset-id
-                                         :side pside :remote-command? (boolean remote-command?)}
-                                :actor-id char-id})))]
-                    (v/result-bind
-                     pay-res
-                     (fn [s-paid]
-                       (let [ledger-added? (and extra-price
-                                                (> (count (:pool-ledger s-paid))
-                                                   (count (:pool-ledger s))))
-                             extra-seq (when ledger-added?
-                                         (:seq (peek (:pool-ledger s-paid))))
-                             extra-fresh (if (and extra-price (= :spend (:direction extra-price)))
-                                           (max 0 (- (character/fresh-for-side s pside)
-                                                     (character/fresh-for-side s-paid pside)))
-                                           0)
-                             extra-rec (when extra-price
-                                         (cond-> {:side pside :pool (:pool extra-price)
-                                                  :actor-id char-id}
-                                           extra-seq (assoc :ledger-seq extra-seq)
-                                           (pos? extra-fresh) (assoc :fresh-used extra-fresh)))]
-                         (v/result-bind
-                          (declare-conflict-test
-                           dataset s-paid
-                           {:base 2
-                            :contributions
-                            (move-difficulty-contributions
-                             (assoc spec :zone-traits
-                                    (zone-trait-contributions
-                                     conflict (last path))
-                                    :destination-assets
-                                    (destination-asset-contributions
-                                     conflict asset-id (last path))))
-                            :intent {:kind :conflict-move
-                                     :conflict-gen (:generation conflict)
-                                     :label (str "Move asset "
-                                                 (id-label asset-id))
-                                     :asset-id asset-id
-                                     :path (vec path)
-                                     :approach approach
-                                     :extra-zone? (boolean extra-zone?)
-                                     :side side
-                                     :destination-zone (last path)
-                                     :actor-id char-id}
-                            :test-spec test-spec})
-                          (fn [s-decl]
-                            [:valid (if extra-rec
-                                      (character/configure-pending-test
-                                       s-decl {:extra-move-payment extra-rec})
-                                      s-decl)])))))))))))))))
+            (fn [next-asset-zones]
+              (let [pay-move
+                    (if (nil? extra-move-price)
+                      [:valid s]
+                      (if (= :spend (:direction extra-move-price))
+                        (character/spend-with-fresh
+                         s {:pool (:pool extra-move-price)
+                            :amount (:amount extra-move-price)
+                            :side pside
+                            :reason :extra-move
+                            :label "Extra asset move"
+                            :source {:kind :ordinary-move :asset-id asset-id :side pside}
+                            :actor-id char-id})
+                        (character/ledger-apply
+                         s {:pool (:pool extra-move-price)
+                            :delta (:amount extra-move-price)
+                            :reason :extra-move
+                            :label "Extra asset move"
+                            :source {:kind :ordinary-move :asset-id asset-id :side pside}
+                            :actor-id char-id})))]
+                (v/result-bind
+                 pay-move
+                 (fn [s1]
+                   (v/result-bind
+                    (apply-extra-zone-momentum s1 extra-zone? pside asset-id char-id nil 2)
+                    (fn [s2]
+                      (let [carrier (carrier-of (:conflict s2) asset-id)
+                            dest (last path)]
+                        [:valid (-> s2
+                                    (cond-> carrier
+                                      (assoc-in [:conflict :combatants carrier :zone] dest)
+                                      (= :zone (first (placement-of (:conflict s2) asset-id)))
+                                      (assoc-in [:conflict :asset-placements asset-id]
+                                                [:zone dest]))
+                                    (assoc-in [:conflict :asset-zones] next-asset-zones)
+                                    (sync-asset-zones)
+                                    (update-in [:conflict :asset-moves-this-turn]
+                                               (fn [n] (inc (or n 0))))
+                                    (assoc-in [:conflict :last-ordinary-move]
+                                              {:asset-id asset-id
+                                               :from from-zone
+                                               :to dest
+                                               :path (vec path)
+                                               :extra-zone? (boolean extra-zone?)
+                                               :side side
+                                               :actor-id char-id
+                                               :provisional-untested? true}))])))))))))))))
 
 (defn move-asset
-  "Resolve a Difficulty 2 skill test to move asset-id across
-   zones (ADR-004 mechanics, ADR-005 placement), as
-   declare-move composed with :test/resolve through
-   kernel/result-bind, so atomic and negotiated movement share
-   guards, provenance, surplus banking, and the extra-zone
-   ledger spend. spec {:asset-id :path [zone ...]
-   :approach :subtly|:boldly :extra-zone? bool
-   :test-spec {:char-id :skill :drive :focus? :comp-level
-               :modifiers :impossible? :bonus-dice
-               :dice [explicit d20]}}.
-   Path length is 1 zone, or 2 with :extra-zone? (+2 Momentum
-   ledgered :extra-zone, charged only on success; if it cannot
-   be afforded after surplus banking the whole command is
-   invalid, preserving atomic semantics). Illegal path or
-   blocked test consumes no RNG, Momentum, or ledger entries.
-   Without explicit :dice, dice draw from state :rng.
-   Success: asset moves, approach effect applies, surplus
-   banks (:surplus-banked). Failure: asset stays, extra-zone
-   Momentum untouched, cannot Keep the Initiative, enemy shift
-   pending. :last-skill-test carries :difficulty-provenance;
-   the resolved pending test remains for post-roll spends.
+  "Move an asset across zones:
+   - `:approach :normally` -> untested `ordinary-move` (provisional ruling).
+   - `:approach :subtly|:boldly` -> `declare-move` composed with `:test/resolve`.
    [:valid state] / [:invalid {:code :msg}]."
   [dataset state spec]
-  (v/result-bind (declare-move dataset state spec)
-                 (fn [s] (resolve-declared dataset s
-                                           (:test-spec spec)))))
+  (if (= :normally (:approach spec))
+    (ordinary-move state spec)
+    (v/result-bind (declare-move dataset state spec)
+                   (fn [s] (resolve-declared dataset s
+                                             (:test-spec spec))))))
+
+(defn- carried-by-other-faction?
+  "True when `asset-id` is placed via `[:attached host-id]` or `[:carrier actor-id]`
+   whose host/carrier belongs to a different faction/side than the asset itself."
+  [conflict asset-id]
+  (let [asset (get (:assets conflict) asset-id)
+        [tag target] (placement-of conflict asset-id)
+        a-fid (:faction-id asset)
+        a-side (or (when a-fid (get-in conflict [:factions a-fid :side]))
+                   (get-in conflict [:combatants (:owner asset) :side]))]
+    (case tag
+      :attached
+      (let [host (get (:assets conflict) target)
+            h-fid (:faction-id host)
+            h-side (or (when h-fid (get-in conflict [:factions h-fid :side]))
+                       (get-in conflict [:combatants (:owner host) :side]))]
+        (if (and a-fid h-fid)
+          (not= a-fid h-fid)
+          (and (some? a-side) (some? h-side) (not= a-side h-side))))
+      :carrier
+      (let [c (get (:combatants conflict) target)
+            c-fid (:faction-id c)
+            c-side (:side c)]
+        (if (and a-fid c-fid)
+          (not= a-fid c-fid)
+          (and (some? a-side) (some? c-side) (not= a-side c-side))))
+      false)))
 
 (defn shift-asset-one-zone
   "Resolve a pending 1-zone asset shift (ADR-004): :opposing from
    a successful boldly move, :enemy from a failed movement test.
-   spec {:asset-id :to-zone :kind :opposing|:enemy} (:kind may be
-   omitted when exactly one shift is pending). Adjacency is
-   validated via kernel/move-token; the pending flag clears
-   only on a legal shift. [:valid state] / [:invalid err]."
+   Immobile assets (and installed surveillance / dueling worn defensive)
+   cannot be shifted (`:conflict/asset-immobile`). Opt-in table flag
+   `:carried-shift-immune?` on conflict rejects shifting assets carried by
+   another faction (`:conflict/shift-immune-carried`).
+   [:valid state] / [:invalid err]."
   [state {:keys [asset-id to-zone kind]}]
   (let [conflict (:conflict state)
         kind (or kind
@@ -1354,13 +2024,28 @@
         flag (case kind
                :opposing :pending-opposing-shift?
                :enemy :pending-enemy-shift?
-               nil)]
+               nil)
+        asset (when conflict (get (:assets conflict) asset-id))]
     (cond
       (nil? conflict)
       [:invalid {:code :conflict/none :msg "No active Conflict."}]
       (or (nil? flag) (not (get conflict flag)))
       [:invalid {:code :conflict/no-pending-shift
                  :msg "No pending asset shift of that kind."}]
+      (and asset (asset-immobile? conflict asset))
+      [:invalid {:code :conflict/asset-immobile
+                 :asset-id asset-id
+                 :msg "Immobile assets cannot be shifted."}]
+      (and (:carried-shift-immune? conflict)
+           (carried-by-other-faction? conflict asset-id))
+      [:invalid {:code :conflict/shift-immune-carried
+                 :asset-id asset-id
+                 :table-divergence? true
+                 :msg "Carried asset is shift-immune under table variant (:carried-shift-immune?)."}]
+      (= :attached (first (placement-of conflict asset-id)))
+      [:invalid {:code :conflict/asset-attached
+                 :asset-id asset-id
+                 :msg "Cannot shift attached cargo independently without detaching it (or shift its carrier)."}]
       :else
       (v/result-bind
        (v/move-token (:zones conflict) (:asset-zones conflict)
@@ -1390,99 +2075,92 @@
 
 (defn declare-attack
   "Declare a section 3.3 opposed Contest attack (Phase 2 form
-   of attack). spec as attack. Every atomic guard runs first
-   (active conflict, known/active target, known asset,
-   bonus-Momentum affordability, test gate), then defence dice
-   roll (explicit :defense-dice supported) and the pending
-   test opens at base 0 plus defence/zone/initiative/modifier
-   contributions, intent {:kind :conflict-attack ...} carrying
-   the defence snapshot. No track, initiative, pool, or ledger
-   movement at declaration. [:valid state] / [:invalid err]."
+   of attack). In `:warfare`, additional defender-allied assets in the
+   target zone add +1 each to attack Difficulty (NOT defeat-requirement),
+   and a commander in the attacking asset's zone reduces Difficulty by 1
+   (minimum 1). [:valid state] / [:invalid err]."
   [dataset state {:keys [attacker-id target-id asset-id
                          bonus-momentum? test-spec]
                   :as spec}]
-  (let [conflict (:conflict state)
-        target (get (:combatants conflict) target-id)
-        attacker (get (:combatants conflict) attacker-id)
-        asset (get (:assets conflict) asset-id)
-        char-id (or (:char-id test-spec) (:active-id state))
-        payer (character/payer-for state char-id (or (:side attacker) (:side spec)))
-        side (:side payer)]
-    (-> [:valid state]
-        (v/result-bind
-         (v/require-pred (fn [_] (some? conflict))
-                         {:code :conflict/none
-                          :msg "No active Conflict."}))
-        (v/result-bind
-         (v/require-pred (fn [_] (some? target))
-                         {:code :conflict/unknown-target
-                          :msg "Attack needs a known target combatant."}))
-        (v/result-bind
-         (v/require-pred (fn [_] (= :active (:status target)))
-                         {:code :conflict/target-not-active
-                          :msg "Target is not active in the Conflict."}))
-        (v/result-bind
-         (v/require-pred (fn [_] (some? asset))
-                         {:code :conflict/unknown-asset
-                          :msg "Attack needs a known Asset."}))
-        (v/result-bind
-         (v/require-pred (fn [_] (nil? (test-guard state
-                                                   test-spec)))
-                         (or (test-guard state test-spec)
-                             {:code :conflict/blocked
-                              :msg "Action test is blocked."})))
-        (v/result-bind
-         (fn [s]
-           (let [defense (defensive-assets conflict
-                                           (:zone target))
-                 [def-succ def-dice s1]
-                 (defense-successes s spec target)]
-             (declare-conflict-test
-              dataset s1
-              {:base 0
-               :contributions
-               (attack-difficulty-contributions
-                {:defense-successes def-succ
-                 :defensive-assets defense
-                 :zone-traits (zone-trait-contributions
-                               conflict (:zone target))
-                 :initiative-mod
-                 (or (:next-action-diff-mod conflict) 0)})
-               :intent {:kind :conflict-attack
-                        :conflict-gen (:generation conflict)
-                        :label (str "Attack "
-                                    (id-label target-id))
-                        :attacker-id attacker-id
-                        :target-id target-id
-                        :asset-id asset-id
-                        :side side
-                        :actor-id char-id
-                        :bonus-momentum?
-                        (boolean bonus-momentum?)
-                        :defense-successes def-succ
-                        :defense-dice def-dice}
-               :test-spec test-spec})))))))
+  (v/result-bind
+   (resolve-action-actor state attacker-id test-spec)
+   (fn [char-id]
+     (let [conflict (:conflict state)
+           target (get (:combatants conflict) target-id)
+           asset (get (:assets conflict) asset-id)
+           t-spec (assoc (or test-spec {}) :char-id char-id)
+           payer (character/payer-for state char-id (:side spec))
+           side (:side payer)]
+       (-> [:valid state]
+           (v/result-bind
+            (v/require-pred (fn [_] (some? conflict))
+                            {:code :conflict/none
+                             :msg "No active Conflict."}))
+           (v/result-bind
+            (v/require-pred (fn [_] (nil? (side-mismatch-error payer spec)))
+                            (or (side-mismatch-error payer spec) {:code :cmd/side-mismatch})))
+           (v/result-bind
+            (v/require-pred (fn [_] (some? target))
+                            {:code :conflict/unknown-target
+                             :msg "Attack needs a known target combatant."}))
+           (v/result-bind
+            (v/require-pred (fn [_] (= :active (:status target)))
+                            {:code :conflict/target-not-active
+                             :msg "Target is not active in the Conflict."}))
+           (v/result-bind
+            (v/require-pred (fn [_] (some? asset))
+                            {:code :conflict/unknown-asset
+                             :msg "Attack needs a known Asset."}))
+           (v/result-bind
+            (v/require-pred (fn [_] (nil? (test-guard state t-spec)))
+                            (or (test-guard state t-spec)
+                                {:code :conflict/blocked
+                                 :msg "Action test is blocked."})))
+           (v/result-bind
+            (fn [s]
+              (let [defense (defensive-assets conflict (:zone target))
+                    w-allies (warfare-allied-assets-in-zone conflict target-id)
+                    z-traits (zone-trait-contributions conflict (:zone target))
+                    init-mod (or (:next-action-diff-mod conflict) 0)
+                    [def-succ def-dice s1]
+                    (defense-successes s spec target)
+                    raw-before (+ def-succ
+                                  (count defense)
+                                  (count w-allies)
+                                  (reduce + 0 (map :delta z-traits))
+                                  init-mod)
+                    cmd-contrib (commander-zone-contribution
+                                 conflict char-id asset-id raw-before)]
+                (declare-conflict-test
+                 dataset s1
+                 {:base 0
+                  :contributions
+                  (attack-difficulty-contributions
+                   {:defense-successes def-succ
+                    :defensive-assets defense
+                    :warfare-allied-assets w-allies
+                    :zone-traits z-traits
+                    :initiative-mod init-mod
+                    :commander-contrib cmd-contrib})
+                  :intent {:kind :conflict-attack
+                           :conflict-gen (:generation conflict)
+                           :label (str "Attack "
+                                       (id-label target-id))
+                           :attacker-id char-id
+                           :target-id target-id
+                           :asset-id asset-id
+                           :side side
+                           :actor-id char-id
+                           :bonus-momentum?
+                           (boolean bonus-momentum?)
+                           :defense-successes def-succ
+                           :defense-dice def-dice}
+                  :test-spec t-spec})))))))))
 
 (defn attack
   "Section 3.3 opposed Contest attack, as declare-attack
    composed with :test/resolve through kernel/result-bind.
-   spec {:attacker-id :target-id :asset-id :bonus-momentum?
-         :defense-dice [d d] :defense-target n :defense-focus?
-         :test-spec {:char-id :skill :drive :focus? :dice ...}}.
-   Difficulty = defender successes + 1 per defensive asset in
-   the target zone + next-action modifier + legacy modifiers,
-   recorded as :difficulty-provenance on :last-skill-test and
-   :last-attack (:difficulty = raw total, never clamped above;
-   floor 0 only). Win needs successes >= Difficulty and
-   strictly more than the defender (ties do not win). Minor
-   NPC: defeated immediately. Notable/Major/PC: 2 + attacking
-   Asset Quality points toward the defeat track (Skill +
-   defensive Quality), +1 more for 2 Momentum ledgered
-   :attack-bonus when :bonus-momentum? (charged only on a
-   scoring win). Surplus banks :surplus-banked. Track full:
-   :pending-defeat when the target may Resist Defeat, else
-   :defeated. Defence dice draw before attacker dice, as
-   before. [:valid state] / [:invalid err]; guards consume no
+   [:valid state] / [:invalid err]; guards consume no
    RNG, pools, or ledger entries."
   [dataset state spec]
   (v/result-bind (declare-attack dataset state spec)
@@ -1494,61 +2172,72 @@
    target-asset). spec as target-asset. Guards run first;
    wielded assets roll defence dice at declaration (snapshotted
    into intent), unwielded declare at base Difficulty 2, both
-   plus initiative/modifier contributions.
+   plus initiative/modifier contributions (and warfare commander
+   same-zone -1 min 1 when using `:asset-id`).
    [:valid state] / [:invalid err]."
-  [dataset state {:keys [attacker-id target-asset-id test-spec]
+  [dataset state {:keys [attacker-id target-asset-id asset-id test-spec]
                   :as spec}]
-  (let [conflict (:conflict state)
-        asset (get (:assets conflict) target-asset-id)
-        attacker (get (:combatants conflict) attacker-id)
-        char-id (or (:char-id test-spec) (:active-id state))
-        side (:side (character/payer-for state char-id
-                                         (or (:side attacker) (:side spec))))]
-    (-> [:valid state]
-        (v/result-bind
-         (v/require-pred (fn [_] (some? conflict))
-                         {:code :conflict/none
-                          :msg "No active Conflict."}))
-        (v/result-bind
-         (v/require-pred (fn [_] (some? asset))
-                         {:code :conflict/unknown-asset
-                          :msg "No such Asset in the Conflict."}))
-        (v/result-bind
-         (v/require-pred (fn [_] (nil? (test-guard state
-                                                   test-spec)))
-                         (or (test-guard state test-spec)
-                             {:code :conflict/blocked
-                              :msg "Action test is blocked."})))
-        (v/result-bind
-         (fn [s]
-           (let [owner (get (:combatants conflict)
-                            (:owner asset))
-                 wielded? (boolean (:wielded? asset))
-                 [def-succ def-dice s1]
-                 (if wielded?
-                   (defense-successes s spec (or owner {}))
-                   [0 [] s])]
-             (declare-conflict-test
-              dataset s1
-              {:base (if wielded? 0 2)
-               :contributions
-               (target-asset-difficulty-contributions
-                {:wielded? wielded?
-                 :defense-successes def-succ
-                 :initiative-mod
-                 (or (:next-action-diff-mod conflict) 0)})
-               :intent {:kind :conflict-target-asset
-                        :conflict-gen (:generation conflict)
-                        :label (str "Target asset "
-                                    (id-label target-asset-id))
-                        :attacker-id attacker-id
-                        :target-asset-id target-asset-id
-                        :side side
-                        :actor-id char-id
-                        :wielded? wielded?
-                        :defense-successes def-succ
-                        :defense-dice def-dice}
-               :test-spec test-spec})))))))
+  (v/result-bind
+   (resolve-action-actor state attacker-id test-spec)
+   (fn [char-id]
+     (let [conflict (:conflict state)
+           asset (get (:assets conflict) target-asset-id)
+           t-spec (assoc (or test-spec {}) :char-id char-id)
+           payer (character/payer-for state char-id (:side spec))
+           side (:side payer)]
+       (-> [:valid state]
+           (v/result-bind
+            (v/require-pred (fn [_] (some? conflict))
+                            {:code :conflict/none
+                             :msg "No active Conflict."}))
+           (v/result-bind
+            (v/require-pred (fn [_] (nil? (side-mismatch-error payer spec)))
+                            (or (side-mismatch-error payer spec) {:code :cmd/side-mismatch})))
+           (v/result-bind
+            (v/require-pred (fn [_] (some? asset))
+                            {:code :conflict/unknown-asset
+                             :msg "No such Asset in the Conflict."}))
+           (v/result-bind
+            (v/require-pred (fn [_] (nil? (test-guard state t-spec)))
+                            (or (test-guard state t-spec)
+                                {:code :conflict/blocked
+                                 :msg "Action test is blocked."})))
+           (v/result-bind
+            (fn [s]
+              (let [owner (get (:combatants conflict)
+                               (:owner asset))
+                    wielded? (boolean (:wielded? asset))
+                    init-mod (or (:next-action-diff-mod conflict) 0)
+                    [def-succ def-dice s1]
+                    (if wielded?
+                      (defense-successes s spec (or owner {}))
+                      [0 [] s])
+                    base (if wielded? 0 2)
+                    raw-before (+ base def-succ init-mod)
+                    cmd-contrib (when asset-id
+                                  (commander-zone-contribution
+                                   conflict char-id asset-id raw-before))]
+                (declare-conflict-test
+                 dataset s1
+                 {:base base
+                  :contributions
+                  (target-asset-difficulty-contributions
+                   {:wielded? wielded?
+                    :defense-successes def-succ
+                    :initiative-mod init-mod
+                    :commander-contrib cmd-contrib})
+                  :intent {:kind :conflict-target-asset
+                           :conflict-gen (:generation conflict)
+                           :label (str "Target asset "
+                                       (id-label target-asset-id))
+                           :attacker-id char-id
+                           :target-asset-id target-asset-id
+                           :side side
+                           :actor-id char-id
+                           :wielded? wielded?
+                           :defense-successes def-succ
+                           :defense-dice def-dice}
+                  :test-spec t-spec})))))))))
 
 (defn target-asset
   "Section 3.3 Target Assets directly, as
@@ -1816,7 +2505,8 @@
 
 (defn end-turn
   "Mark a side's turn over. Closes pending fresh Momentum, resets
-   per-turn move counter, and clears opposing initiative lock."
+   per-turn move counter, expires any unconsumed extra-action grant,
+   and clears opposing initiative lock."
   [state {:keys [side] :or {side :enemy}}]
   (if (nil? (:conflict state))
     [:invalid {:code :conflict/none :msg "No active Conflict."}]
@@ -1826,13 +2516,109 @@
        [:valid (-> s0
                    (assoc-in [:conflict :active-actor] nil)
                    (assoc-in [:conflict :asset-moves-this-turn] 0)
+                   (assoc-in [:conflict :extra-action-grant] nil)
+                   (assoc-in [:conflict :extra-action-granted?] false)
                    (clear-opposing-initiative-lock side))]))))
+
+(defn unacted-actors
+  "Active combatant IDs that have not yet taken a turn this round (RAW p174).
+   Optionally filter by side keyword (`:pc`/`:ally`/`:enemy`/`:environment`) or faction-id."
+  ([conflict]
+   (let [acted (or (:acted-actors conflict) #{})]
+     (set (keep (fn [[id c]]
+                  (when (and (= :active (:status c))
+                             (not (contains? acted id)))
+                    id))
+                (:combatants conflict)))))
+  ([conflict side-or-faction]
+   (let [acted (or (:acted-actors conflict) #{})
+         is-faction? (contains? (:factions conflict) side-or-faction)]
+     (set (keep (fn [[id c]]
+                  (when (and (= :active (:status c))
+                             (not (contains? acted id))
+                             (if is-faction?
+                               (= side-or-faction (:faction-id c))
+                               (= side-or-faction (:side c))))
+                    id))
+                (:combatants conflict))))))
+
+(defn- extra-action-grant-valid?
+  "True when an active paid `:extra-action-grant` belongs to `actor-id`
+   in the current conflict round."
+  [conflict actor-id]
+  (let [g (:extra-action-grant conflict)]
+    (and (map? g)
+         (some? actor-id)
+         (= actor-id (:actor-id g))
+         (= (or (:round conflict) 1) (:round g)))))
+
+(defn- actor-turn-allowed?
+  "True when `actor-id` has not acted this round, OR an active paid
+   `:extra-action-grant` bound to `actor-id` in this round is available."
+  [conflict actor-id]
+  (or (not (contains? (or (:acted-actors conflict) #{}) actor-id))
+      (extra-action-grant-valid? conflict actor-id)))
+
+(defn- commit-actor-turn
+  "Shared turn transition: mark `actor-id` in `:acted-actors`, consume or
+   expire any `:extra-action-grant` (preserving its `:diff-mod`, e.g. +1
+   Difficulty from Keep Initiative `:extra-action`, into the new action's
+   context when consumed), reset per-turn move counter, set `:active-actor`,
+   and clear opposing initiative lock."
+  [state actor-id side]
+  (let [conflict (:conflict state)
+        using-grant? (extra-action-grant-valid? conflict actor-id)
+        grant-diff-mod (if using-grant?
+                         (or (get-in conflict [:extra-action-grant :diff-mod]) 0)
+                         0)]
+    (-> state
+        (assoc-in [:conflict :active-actor] actor-id)
+        (assoc-in [:conflict :asset-moves-this-turn] 0)
+        (cond-> (some? actor-id)
+          (update-in [:conflict :acted-actors] (fn [a] (conj (set a) actor-id))))
+        ;; Always consume (when used) or expire (on any unrelated turn) the immediate grant
+        (assoc-in [:conflict :extra-action-grant] nil)
+        (assoc-in [:conflict :extra-action-granted?] false)
+        (clear-opposing-initiative-lock side)
+        ;; Preserve the paid extra-action +1 Difficulty modifier into the new action's context
+        (cond-> (and using-grant? (pos? grant-diff-mod))
+          (assoc-in [:conflict :next-action-diff-mod] grant-diff-mod)))))
+
+(defn character-turn
+  "Per-character turn handoff (Gap 73, RAW p174): each character acts once per
+   round unless an actual paid `:extra-action-grant` bound to that character in
+   the current round is active (from Keep Initiative `:extra-action` or
+   Determination `:extra-action`), consumed once and expired on any unrelated turn
+   or round advance. Unpaid `:extra-action?` flags on command input are ignored.
+   Ally NPC turns mark only that ally in `:acted-actors`, leaving PC turns unused."
+  [state {:keys [actor-id action-fn]}]
+  (let [conflict (:conflict state)
+        actor (get (:combatants conflict) actor-id)]
+    (-> [:valid state]
+        (v/result-bind
+         (v/require-pred (fn [_] (some? conflict))
+                         {:code :conflict/none
+                          :msg "No active Conflict."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (and (some? actor) (= :active (:status actor))))
+                         {:code :conflict/inactive-actor
+                          :msg "Actor is not an active combatant."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (actor-turn-allowed? conflict actor-id))
+                         {:code :conflict/already-acted-this-round
+                          :actor-id actor-id
+                          :msg "That character has already taken their turn this round."}))
+        (v/result-bind character/close-fresh-momentum)
+        (v/result-bind
+         (fn [s]
+           (let [s1 (if action-fn (action-fn s actor-id) s)]
+             [:valid (commit-actor-turn s1 actor-id (:side actor))]))))))
 
 (defn side-turn
   "ADR-009 symmetric turn: validate the acting combatant when
-   :actor-id is given (must be active and on `side`), close pending
-   fresh Momentum, run optional :action-fn, set :active-actor, reset
-   move counter, and clear the opposing initiative lock."
+   :actor-id is given (must be active, on `side`, and allowed under
+   `:acted-actors` / `:extra-action-grant`), close pending fresh
+   Momentum, run optional :action-fn, and commit the actor turn."
   [state side {:keys [actor-id action-fn]}]
   (let [conflict (:conflict state)
         actor (get (:combatants conflict) actor-id)]
@@ -1848,26 +2634,36 @@
                            (= :active (:status actor)))))
           {:code :conflict/inactive-actor
            :msg "Actor is not an active combatant on that side."}))
+        (v/result-bind
+         (v/require-pred
+          (fn [_] (or (nil? actor-id) (actor-turn-allowed? conflict actor-id)))
+          {:code :conflict/already-acted-this-round
+           :actor-id actor-id
+           :msg "That character has already taken their turn this round."}))
         (v/result-bind character/close-fresh-momentum)
         (v/result-bind
          (fn [s]
            (let [s1 (if action-fn (action-fn s actor-id) s)]
-             [:valid (-> s1
-                         (assoc-in [:conflict :active-actor]
-                                   actor-id)
-                         (assoc-in [:conflict :asset-moves-this-turn] 0)
-                         (clear-opposing-initiative-lock
-                          side))]))))))
+             [:valid (commit-actor-turn s1 actor-id side)]))))))
 
 (def ^:private initiative-modes
   "Closed dispatch: Keep-the-Initiative mode effects."
-  {:extra-action (fn [state _spec]
-                   (-> state
-                       (assoc-in [:conflict :next-action-diff-mod] 1)
-                       (assoc-in [:conflict :active-actor] nil)))
+  {:extra-action (fn [state {:keys [actor-id source]}]
+                   (let [round (or (get-in state [:conflict :round]) 1)]
+                     (-> state
+                         (assoc-in [:conflict :next-action-diff-mod] 1)
+                         (assoc-in [:conflict :extra-action-grant]
+                                   {:actor-id actor-id
+                                    :source (or source :keep-initiative)
+                                    :round round
+                                    :diff-mod 1})
+                         (assoc-in [:conflict :extra-action-granted?] true)
+                         (assoc-in [:conflict :active-actor] nil))))
    :pass-to-ally (fn [state {:keys [ally-id]}]
                    (-> state
                        (assoc-in [:conflict :next-action-diff-mod] 0)
+                       (assoc-in [:conflict :extra-action-grant] nil)
+                       (assoc-in [:conflict :extra-action-granted?] false)
                        (assoc-in [:conflict :active-actor]
                                  ally-id)))})
 
@@ -2188,22 +2984,26 @@
 
 (defn- resolve-action-payer
   "Resolve payer for keep-initiative, seize-initiative, and extra-move:
-   derives side & pool-access from :actor-id (or conflict :active-actor when
-   :side is omitted) via character/payer-for instead of blindly defaulting to :pc."
+   always resolves the acting character (`:actor-id` or conflict `:active-actor`)
+   so faction/actor `:pool-access` restrictions cannot be bypassed by passing
+   `:side` without `:actor-id`, and validates any explicit `:side` against it."
   [state spec]
   (let [actor-id (or (:actor-id spec)
-                     (when (nil? (:side spec))
-                       (get-in state [:conflict :active-actor])))]
+                     (get-in state [:conflict :active-actor]))]
     (character/payer-for state actor-id (:side spec))))
 
 (defn- initiative-transition
   [state spec descriptor-id reason _verb]
-  (let [payer (resolve-action-payer state spec)
+  (let [actor-id (or (:actor-id spec)
+                     (get-in state [:conflict :active-actor]))
+        payer (resolve-action-payer state spec)
         side (character/pool-side payer)
         mode (or (:mode spec) :extra-action)
-        ctx (assoc spec :side side :mode mode)
+        ctx (assoc spec :side side :mode mode :actor-id actor-id)
         desc (initiative-descriptor descriptor-id)]
     (cond
+      (side-mismatch-error payer spec)
+      [:invalid (side-mismatch-error payer spec)]
       (or (character/pool-access-none? payer) (nil? side))
       [:invalid {:code :pool/no-pool-access
                  :msg "Allied NPC has no pool access without player agreement."}]
@@ -2233,7 +3033,7 @@
                             :reason reason
                             :label (descriptors/label-of desc state ctx)
                             :source source
-                            :actor-id (:actor-id spec)})
+                            :actor-id actor-id})
              (fn [paid]
                [:valid (cond-> (-> paid
                                    (assoc-in [:conflict :keep-initiative-cost] 2)
@@ -2242,7 +3042,7 @@
                                              (when (= :keep-initiative reason) side))
                                    (assoc-in [:conflict :initiative-holder] side)
                                    (assoc-in [:conflict :asset-moves-this-turn] 0)
-                                   (mode-fn spec))
+                                   (mode-fn (assoc spec :actor-id actor-id :source reason)))
                          (= :keep-initiative reason)
                          (assoc-in [:conflict :last-keep-payment]
                                    {:payment descriptor-id :prices prices}))]))))))))
@@ -2274,8 +3074,9 @@
                             :seize-initiative "Seize Initiative"))))
 
 (defn extra-move
-  "Extra move for 2 Momentum/Threat (1 if :remote-command? true),
-   routed through the single `apply-prices` pipeline."
+  "Extra move for 2 Momentum/Threat (1 only when commanding remotely in warfare),
+   routed through the single `apply-prices` pipeline. Enforces ownership,
+   immobile/movement restrictions, and attached-asset guards."
   [state spec]
   (let [payer (resolve-action-payer state spec)
         side (character/pool-side payer)
@@ -2285,10 +3086,24 @@
         desc (initiative-descriptor payment)
         conflict (:conflict state)
         {:keys [asset-id to-zone]} spec
-        ctx (assoc spec :side side)]
+        char-id (active-conflict-actor state (:actor-id spec))
+        remote? (and conflict (remote-command-active? conflict char-id asset-id spec))
+        ctx (assoc spec :side side :remote-command? remote?)
+        own-err (when conflict (asset-ownership-error conflict char-id asset-id spec))
+        restr-err (when conflict (movement-restriction-error conflict asset-id to-zone false))
+        attached? (and conflict (= :attached (first (placement-of conflict asset-id))))]
     (cond
       (nil? conflict)
       [:invalid {:code :conflict/none :msg "No active Conflict."}]
+      (side-mismatch-error payer spec)
+      [:invalid (side-mismatch-error payer spec)]
+      own-err
+      [:invalid own-err]
+      attached?
+      [:invalid {:code :conflict/asset-attached
+                 :msg "Detach carried cargo before moving it independently (or move its carrier)."}]
+      restr-err
+      [:invalid restr-err]
       (or (character/pool-access-none? payer) (nil? side))
       [:invalid {:code :pool/no-pool-access
                  :msg "Allied NPC has no pool access without player agreement."}]
@@ -2313,7 +3128,7 @@
                                :source {:kind :extra-move
                                         :asset-id asset-id :side side
                                         :payment payment
-                                        :remote-command? (boolean (:remote-command? spec))}
+                                        :remote-command? remote?}
                                :actor-id (:actor-id spec)})
                 (fn [paid]
                   (let [carrier (carrier-of conflict asset-id)]
@@ -2332,22 +3147,250 @@
                                           next-asset-zones)
                                 (sync-asset-zones))])))))))))))
 
+;; ---------- search pipeline: validate -> calculate -> apply (Gap 74) ----------
+
+(defn- asset-allied-to-actor?
+  "Distinguish allied allegiance (same faction, same side, or both in `#{:pc :ally}`)
+   from identical-faction ownership so a PC can scout using an allied NPC faction's
+   asset in warfare (p192 'allied') while still rejecting opposing/enemy assets.
+   Explicit table/implementation ruling: the same allied-faction check is applied in
+   espionage (p188 says 'where you have' an asset; whether that includes a separate
+   allied faction is ambiguous rather than unambiguous RAW)."
+  [conflict actor-id asset-id spec]
+  (let [asset (get (:assets conflict) asset-id)
+        a-fid (:faction-id asset)
+        actor-fid (or (:faction-id spec)
+                      (get-in conflict [:combatants actor-id :faction-id]))
+        a-side (or (when a-fid (get-in conflict [:factions a-fid :side]))
+                   (get-in conflict [:combatants (:owner asset) :side]))
+        actor-side (or (:side spec)
+                       (when actor-fid (get-in conflict [:factions actor-fid :side]))
+                       (get-in conflict [:combatants actor-id :side])
+                       :pc)]
+    (cond
+      (and a-fid actor-fid (= a-fid actor-fid)) true
+      (or (nil? a-side) (nil? actor-side)) true
+      (= a-side actor-side) true
+      (and (contains? #{:pc :ally} actor-side)
+           (contains? #{:pc :ally} a-side)) true
+      :else false)))
+
+(defn validate-search
+  "Domain-specific search eligibility guard (Gap 74, RAW p178/p188/p192):
+   - `:warfare` (p192): requires an allied/controlled asset in the target zone
+     or an adjacent zone.
+   - `:espionage` (p188): requires an asset in the target zone (explicit table
+     ruling: uses `asset-allied-to-actor?` rather than strict identical-faction
+     ownership; rulebook phrasing 'where you have' is ambiguous on allied factions).
+   - Other domains: requires an allied/controlled asset in the target zone or adjacent.
+   Returns nil when valid, or an error map."
+  [conflict actor-id {:keys [zone asset-id] :as spec}]
+  (let [domain (:type conflict)
+        asset (get (:assets conflict) asset-id)
+        az (when asset (effective-zone conflict asset-id))]
+    (cond
+      (nil? conflict)
+      {:code :conflict/none :msg "No active Conflict."}
+      (not (contains? (:zones conflict) zone))
+      {:code :conflict/unknown-zone :msg "Target zone does not exist in this Conflict."}
+      (nil? asset)
+      {:code :conflict/unknown-asset :msg "Search requires a known Asset."}
+      (not (asset-allied-to-actor? conflict actor-id asset-id spec))
+      {:code :conflict/search-asset-not-allied
+       :msg "Search requires an allied or controlled Asset."}
+      (= :espionage domain)
+      (when (not= az zone)
+        {:code :conflict/search-requires-asset-in-zone
+         :asset-id asset-id :zone zone :asset-zone az
+         :msg "Espionage search requires an allied/controlled Asset in the target zone."})
+      :else
+      (when-not (or (= az zone)
+                    (and (some? az) (kernel/adjacent? (:zones conflict) az zone)))
+        {:code :conflict/search-out-of-range
+         :asset-id asset-id :zone zone :asset-zone az
+         :msg "Search requires an allied Asset in the target zone or an adjacent zone."}))))
+
+(defn search-difficulty-contributions
+  "Domain-specific search Difficulty calculation (Gap 74):
+   - Base Gain Information is Difficulty 0 (p178).
+   - `:espionage` (p188) adds +1 Difficulty per opposing security measure in the
+     zone (`:security-measures` on zone or spec, plus any zone traits marked
+     `:security-measure? true`).
+   - Includes any active `:next-action-diff-mod` (e.g. +1 from Keep Initiative extra action).
+   - `:warfare` applies commander-in-zone -1 (min 1) when raw > 1."
+  [conflict actor-id {:keys [zone asset-id security-measures]}]
+  (let [domain (:type conflict)
+        z-node (get (:zones conflict) zone)
+        sec-count (if (= :espionage domain)
+                    (+ (or security-measures (:security-measures z-node) 0)
+                       (count (filter :security-measure?
+                                      (get (:zone-traits conflict) zone))))
+                    0)
+        init-mod (or (:next-action-diff-mod conflict) 0)
+        init-contrib (initiative-contribution init-mod)
+        sec-contribs (if (pos? sec-count)
+                       [{:id :dc-security-measures
+                         :delta sec-count
+                         :kind :security-measure
+                         :label (str "Security measures (+" sec-count ")")
+                         :source {:kind :espionage-security :zone zone :count sec-count}}]
+                       [])
+        raw-before (+ sec-count init-mod)
+        cmd-contrib (commander-zone-contribution conflict actor-id asset-id raw-before)]
+    (cond-> sec-contribs
+      init-contrib (conj init-contrib)
+      cmd-contrib (conj cmd-contrib))))
+
+(defn declare-search
+  "Declare a Gain Information search test (Gap 74, RAW p178/p188/p192):
+   validate -> calculate -> declare pending test with `:conflict-search` intent.
+   On commit, marks `:zone` searched; GM reveals hidden assets explicitly via
+   `:conflict/reveal-asset` (no automatic reveal-all unless explicitly opted in).
+   [:valid state] / [:invalid err]."
+  [dataset state {:keys [zone asset-id test-spec reveal-asset-ids reveal-all?] :as spec}]
+  (v/result-bind
+   (resolve-action-actor state (:actor-id spec) test-spec)
+   (fn [char-id]
+     (let [conflict (:conflict state)
+           t-spec (assoc (or test-spec {}) :char-id char-id)
+           payer (character/payer-for state char-id (:side spec))
+           side (:side payer)
+           err (validate-search conflict char-id spec)]
+       (cond
+         (side-mismatch-error payer spec) [:invalid (side-mismatch-error payer spec)]
+         err [:invalid err]
+         (test-guard state t-spec) [:invalid (test-guard state t-spec)]
+         :else
+         (let [base (or (:base-difficulty spec) 0)
+               contribs (search-difficulty-contributions conflict char-id spec)]
+           (declare-conflict-test
+            dataset state
+            {:base base
+             :contributions contribs
+             :intent (cond-> {:kind :conflict-search
+                              :conflict-gen (:generation conflict)
+                              :label (str "Search " (id-label zone))
+                              :zone zone
+                              :asset-id asset-id
+                              :side side
+                              :actor-id char-id}
+                       (seq reveal-asset-ids) (assoc :reveal-asset-ids (vec reveal-asset-ids))
+                       reveal-all? (assoc :reveal-all? true))
+             :test-spec t-spec})))))))
+
+(defn search-zone
+  "Atomic Gain Information search test: `declare-search` composed with `:test/resolve`."
+  [dataset state spec]
+  (v/result-bind (declare-search dataset state spec)
+                 (fn [s] (resolve-declared dataset s (:test-spec spec)))))
+
+(defn reveal-asset
+  "GM-discretion reveal (Gap 74): explicitly flip a `:hidden` asset to `:revealed`."
+  [state {:keys [asset-id]}]
+  (let [conflict (:conflict state)
+        asset (get (:assets conflict) asset-id)]
+    (cond
+      (nil? conflict)
+      [:invalid {:code :conflict/none :msg "No active Conflict."}]
+      (nil? asset)
+      [:invalid {:code :conflict/unknown-asset :msg "No such Asset in the Conflict."}]
+      :else
+      [:valid (assoc-in state [:conflict :assets asset-id :visibility] :revealed)])))
+
+;; ---------- cargo destruction & GM-selected fate (Gap 81) ----------
+
+(defn destroy-asset
+  "Destroy/remove an asset directly (GM or combat resolution), deferring any
+   carried cargo (`[:attached asset-id]`) to explicit GM fate resolution with
+   zero dangling references to the removed carrier."
+  [state {:keys [asset-id]}]
+  (let [conflict (:conflict state)]
+    (cond
+      (nil? conflict)
+      [:invalid {:code :conflict/none :msg "No active Conflict."}]
+      (nil? (get (:assets conflict) asset-id))
+      [:invalid {:code :conflict/unknown-asset :msg "No such Asset in the Conflict."}]
+      :else
+      [:valid (remove-asset-and-defer-cargo state asset-id)])))
+
+(defn resolve-cargo-fate
+  "GM resolves a pending cargo fate after carrier destruction (Gap 81, RAW p191):
+   `fate` must be `:dropped`, `:defeated`, or `:lost`. Applied exactly once —
+   re-resolving an already-resolved cargo returns `:conflict/no-pending-cargo-fate`."
+  [state {:keys [cargo-id fate]}]
+  (let [conflict (:conflict state)
+        pending (vec (:pending-cargo-fates conflict))
+        entry (first (filter #(and (= cargo-id (:cargo-id %))
+                                   (= :pending (:status %)))
+                             pending))]
+    (cond
+      (nil? conflict)
+      [:invalid {:code :conflict/none :msg "No active Conflict."}]
+      (not (contains? #{:dropped :defeated :lost} fate))
+      [:invalid {:code :conflict/invalid-cargo-fate
+                 :msg "Cargo fate must be :dropped, :defeated, or :lost."}]
+      (nil? entry)
+      [:invalid {:code :conflict/no-pending-cargo-fate
+                 :cargo-id cargo-id
+                 :msg "No pending cargo fate for that asset (already resolved or not pending)."}]
+      :else
+      (let [drop-zone (:drop-zone entry)
+            remaining (vec (remove #(= cargo-id (:cargo-id %)) pending))
+            log-entry (assoc entry :status :resolved :fate fate)
+            s1 (-> state
+                   (assoc-in [:conflict :pending-cargo-fates] remaining)
+                   (update-in [:conflict :cargo-fate-log]
+                              (fn [xs] (conj (vec xs) log-entry))))
+            s2 (case fate
+                 :dropped
+                 (-> s1
+                     (assoc-in [:conflict :asset-placements cargo-id]
+                               (if (and drop-zone (contains? (:zones conflict) drop-zone))
+                                 [:zone drop-zone]
+                                 [:scene]))
+                     (sync-asset-zones)
+                     (refresh-defeat-tracks))
+                 :defeated
+                 (let [asset (get-in s1 [:conflict :assets cargo-id])]
+                   (-> s1
+                       (assoc-in [:conflict :defeated-assets cargo-id]
+                                 (assoc asset :status :defeated :fate :defeated))
+                       (update-in [:conflict :assets] dissoc cargo-id)
+                       (update-in [:conflict :asset-zones] dissoc cargo-id)
+                       (update-in [:conflict :asset-placements] dissoc cargo-id)
+                       (sync-asset-zones)
+                       (refresh-defeat-tracks)))
+                 :lost
+                 (-> s1
+                     (update-in [:conflict :assets] dissoc cargo-id)
+                     (update-in [:conflict :asset-zones] dissoc cargo-id)
+                     (update-in [:conflict :asset-placements] dissoc cargo-id)
+                     (sync-asset-zones)
+                     (refresh-defeat-tracks)))]
+        [:valid s2]))))
+
 ;; ---------- carrier attach/detach + zone traits ----------
 (def asset-descriptors
   "Phase :conflict-asset rows for the selected asset."
   [{:id :attach-asset :phase :conflict-asset
     :label "Attach to carrier (free, same zone)"
     :relevant? (fn [_ party ctx]
-                 (boolean (and (:asset-id ctx) (:carrier-id ctx)
-                               (not= :carrier
-                                     (first (placement-of
-                                             (:conflict party)
-                                             (:asset-id ctx)))))))
+                 (boolean (and (:asset-id ctx)
+                               (or (:carrier-id ctx) (:carrier-asset-id ctx))
+                               (not (contains? #{:carrier :attached}
+                                               (first (placement-of
+                                                       (:conflict party)
+                                                       (:asset-id ctx))))))))
     :guard-fn (fn [_ party ctx]
                 (let [conflict (:conflict party)]
                   (cond (nil? conflict)
                         {:code :conflict/none
                          :msg "No active Conflict."}
+                        (:carrier-asset-id ctx)
+                        (when (not= (effective-zone conflict (:asset-id ctx))
+                                    (effective-zone conflict (:carrier-asset-id ctx)))
+                          {:code :conflict/not-same-zone
+                           :msg "Attach is free only in the same zone."})
                         (not= (effective-zone conflict (:asset-id ctx))
                               (get-in conflict [:combatants
                                                 (:carrier-id ctx)
@@ -2361,10 +3404,10 @@
     :label "Detach from carrier (free)"
     :relevant? (fn [_ party ctx]
                  (boolean (and (:asset-id ctx)
-                               (= :carrier
-                                  (first (placement-of
-                                          (:conflict party)
-                                          (:asset-id ctx)))))))
+                               (contains? #{:carrier :attached}
+                                          (first (placement-of
+                                                  (:conflict party)
+                                                  (:asset-id ctx)))))))
     :guard-fn (fn [_ _ _] nil)
     :to-cmd (fn [_ ctx]
               {:type :conflict/detach-asset :spec ctx})}])
@@ -2373,9 +3416,27 @@
   (descriptors/rows-for-phase asset-descriptors :conflict-asset
                               nil party ctx))
 
+(defn- creates-attach-cycle? [conflict asset-id host-id]
+  (loop [cur host-id seen #{asset-id}]
+    (cond
+      (nil? cur) false
+      (contains? seen cur) true
+      :else
+      (let [[tag target] (placement-of conflict cur)]
+        (if (= :attached tag)
+          (recur target (conj seen cur))
+          false)))))
+
+(defn- pending-cargo-fate? [conflict asset-id]
+  (or (= :pending-cargo-fate (first (placement-of conflict asset-id)))
+      (boolean (some #(and (= asset-id (:cargo-id %))
+                           (= :pending (:status %)))
+                     (:pending-cargo-fates conflict)))))
+
 (defn place-asset
-  "Set an asset's tagged placement, validating the target.
-   Attach/detach are the free same-zone forms of this."
+  "Set an asset's tagged placement, validating the target (with cycle prevention
+   on `[:attached host-asset-id]`). Attach/detach are the free same-zone forms of this.
+   Rejects assets awaiting explicit GM cargo-fate resolution."
   [state {:keys [asset-id placement]}]
   (let [conflict (:conflict state)
         [tag target] placement]
@@ -2385,27 +3446,49 @@
       (nil? (get (:assets conflict) asset-id))
       [:invalid {:code :conflict/unknown-asset
                  :msg "No such Asset in the Conflict."}]
+      (pending-cargo-fate? conflict asset-id)
+      [:invalid {:code :conflict/pending-cargo-fate
+                 :asset-id asset-id
+                 :msg "Resolve pending cargo fate via :conflict/resolve-cargo-fate before changing placement."}]
       (not (case tag
              :zone (contains? (:zones conflict) target)
              :carrier (contains? (:combatants conflict) target)
              :attached (and (contains? (:assets conflict) target)
-                            (not= target asset-id))
+                            (not= target asset-id)
+                            (not (creates-attach-cycle? conflict asset-id target)))
              :scene true
              false))
       [:invalid {:code :conflict/invalid-placement
-                 :msg "Placement must name a known zone, carrier, host asset, or scene."}]
+                 :msg "Placement must name a known zone, carrier, non-cyclic host asset, or scene."}]
       :else
       [:valid (sync-asset-zones
                (assoc-in state [:conflict :asset-placements asset-id]
                          placement))])))
 
 (defn attach-asset
-  "Attach an asset to a carrier in the same zone, free."
-  [state {:keys [asset-id carrier-id]}]
+  "Attach an asset to a combatant (`:carrier-id` -> `[:carrier id]`) or to a
+   carrier asset (`:carrier-asset-id` -> `[:attached id]`) in the same zone, free."
+  [state {:keys [asset-id carrier-id carrier-asset-id]}]
   (let [conflict (:conflict state)]
     (cond
       (nil? conflict)
       [:invalid {:code :conflict/none :msg "No active Conflict."}]
+      (pending-cargo-fate? conflict asset-id)
+      [:invalid {:code :conflict/pending-cargo-fate
+                 :asset-id asset-id
+                 :msg "Resolve pending cargo fate via :conflict/resolve-cargo-fate before attaching."}]
+      carrier-asset-id
+      (cond
+        (nil? (get (:assets conflict) carrier-asset-id))
+        [:invalid {:code :conflict/unknown-asset
+                   :msg "No such carrier Asset in the Conflict."}]
+        (not= (effective-zone conflict asset-id)
+              (effective-zone conflict carrier-asset-id))
+        [:invalid {:code :conflict/not-same-zone
+                   :msg "Attach is free only in the same zone."}]
+        :else
+        (place-asset state {:asset-id asset-id
+                            :placement [:attached carrier-asset-id]}))
       (not= (effective-zone conflict asset-id)
             (get-in conflict [:combatants carrier-id :zone]))
       [:invalid {:code :conflict/not-same-zone
@@ -2415,7 +3498,7 @@
                           :placement [:carrier carrier-id]}))))
 
 (defn detach-asset
-  "Detach a carried asset into its carrier's zone, free."
+  "Detach a carried (`:carrier` or `:attached`) asset into its carrier's zone, free."
   [state {:keys [asset-id]}]
   (let [zone (effective-zone (:conflict state) asset-id)]
     (place-asset state {:asset-id asset-id
@@ -2715,6 +3798,7 @@
                                             :pending-opposing-shift? false
                                             :pending-enemy-shift? false
                                             :extra-action-granted? false
+                                            :extra-action-grant nil
                                             :asset-moves-this-turn 0)
                                      (update :transition-history
                                              (fn [hs]
@@ -2749,15 +3833,15 @@
   "ADR-006 unified contract over party/conflict state.
    Commands: :conflict/start, :conflict/end, :conflict/transition,
    :conflict/env-effect, :conflict/move-asset,
-   :conflict/declare-move, :conflict/shift-asset,
-   :conflict/keep-initiative, :conflict/attack,
-   :conflict/declare-attack, :conflict/target-asset,
-   :conflict/declare-target-asset, :conflict/resist-defeat,
-   :conflict/inflict-lasting-defeat, :conflict/end-turn,
-   :conflict/enemy-turn, :conflict/pc-turn. Declared forms open
-   a pending test completed by :test/resolve through the
-   continue-* continuations. Specs ride in :spec; unknown
-   commands are :invalid."
+   :conflict/declare-move, :conflict/ordinary-move, :conflict/shift-asset,
+   :conflict/keep-initiative, :conflict/seize-initiative, :conflict/extra-move,
+   :conflict/attack, :conflict/declare-attack, :conflict/target-asset,
+   :conflict/declare-target-asset, :conflict/declare-search, :conflict/search-zone,
+   :conflict/reveal-asset, :conflict/destroy-asset, :conflict/resolve-cargo-fate,
+   :conflict/resist-defeat, :conflict/inflict-lasting-defeat, :conflict/end-turn,
+   :conflict/enemy-turn, :conflict/pc-turn, :conflict/character-turn.
+   Declared forms open a pending test completed by :test/resolve through the
+   continue-* continuations. Specs ride in :spec; unknown commands are :invalid."
   #'step-dispatch)
 
 (defmethod step :conflict/start [_dataset state cmd]
@@ -2777,6 +3861,9 @@
 
 (defmethod step :conflict/declare-move [dataset state cmd]
   (declare-move dataset state (:spec cmd)))
+
+(defmethod step :conflict/ordinary-move [_dataset state cmd]
+  (ordinary-move state (:spec cmd)))
 
 (defmethod step :conflict/shift-asset [_dataset state cmd]
   (shift-asset-one-zone state (:spec cmd)))
@@ -2818,6 +3905,21 @@
   [dataset state cmd]
   (declare-target-asset dataset state (:spec cmd)))
 
+(defmethod step :conflict/declare-search [dataset state cmd]
+  (declare-search dataset state (:spec cmd)))
+
+(defmethod step :conflict/search-zone [dataset state cmd]
+  (search-zone dataset state (:spec cmd)))
+
+(defmethod step :conflict/reveal-asset [_dataset state cmd]
+  (reveal-asset state (:spec cmd)))
+
+(defmethod step :conflict/destroy-asset [_dataset state cmd]
+  (destroy-asset state (:spec cmd)))
+
+(defmethod step :conflict/resolve-cargo-fate [_dataset state cmd]
+  (resolve-cargo-fate state (:spec cmd)))
+
 (defmethod step :conflict/resist-defeat [_dataset state cmd]
   (resist-defeat state (:spec cmd)))
 
@@ -2833,6 +3935,9 @@
 
 (defmethod step :conflict/pc-turn [_dataset state cmd]
   (side-turn state :pc (:spec cmd)))
+
+(defmethod step :conflict/character-turn [_dataset state cmd]
+  (character-turn state (:spec cmd)))
 
 (defmethod step :default [_dataset state cmd]
   [:invalid {:code :conflict/unknown-command :state state

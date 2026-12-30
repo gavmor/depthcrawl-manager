@@ -327,22 +327,24 @@
                              (:modifiers
                               (projections/skill-roller party app))}})
                :asset-moved)
-        :attack (let [d (roll-dice!)]
+        :attack (let [d (roll-dice!)
+                      hero-id (or (:active-id party) :hero)]
                   (party-result!
                    (conflict/attack
                     (:dataset app) party
-                    {:attacker-id :hero
+                    {:attacker-id hero-id
                      :target-id (:target-id cmd)
                      :asset-id :asset-1
                      :bonus-momentum? (:bonus-momentum? cmd)
                      :defense-dice (:enc d)
                      :test-spec (conflict-test-spec app party)})
                    :attack-resolved))
-        :target-asset (let [d (roll-dice!)]
+        :target-asset (let [d (roll-dice!)
+                            hero-id (or (:active-id party) :hero)]
                         (party-result!
                          (conflict/target-asset
                           (:dataset app) party
-                          {:attacker-id :hero
+                          {:attacker-id hero-id
                            :target-asset-id (:target-asset-id cmd)
                            :defense-dice (:enc d)
                            :test-spec (conflict-test-spec
@@ -355,7 +357,7 @@
                         :defeat-resisted)
         :lasting-defeat (party-result!
                          (conflict/inflict-lasting-defeat
-                          party {:victor-id :hero
+                          party {:victor-id (or (:active-id party) :hero)
                                  :target-id (:target-id cmd)
                                  :trait "Lasting defeat"})
                          :lasting-defeat)
@@ -369,32 +371,33 @@
                           :kept-initiative)
         :end (party-result! (conflict/end-conflict party)
                             :conflict-ended)
-        :start (party-result!
-                (conflict/start-conflict
-                 party {:type (:domain cmd)
-                        :zones (conflict/zone-graph
-                                (:domain cmd)
-                                {:guard #{:mid}
-                                 :mid #{:guard :core}
-                                 :core #{:mid}})
-                        :asset-zones {:asset-1 :guard
-                                      :opposing-asset :mid}
-                        :assets {:asset-1 {:owner :hero
-                                           :quality 1
-                                           :wielded? true}
-                                 :opposing-asset
-                                 {:owner :notable-foe :quality 1
-                                  :defensive? true
-                                  :wielded? true}}
-                        :combatants
-                        {:hero {:side :pc :tier :pc :skill 6
-                                :zone :guard}
-                         :minor-foe {:side :enemy :tier :minor
-                                     :skill 6 :zone :mid}
-                         :notable-foe {:side :enemy
-                                       :tier :notable
-                                       :skill 6 :zone :mid}}})
-                :conflict-started)))
+        :start (let [hero-id (or (:active-id party) :hero)]
+                 (party-result!
+                  (conflict/start-conflict
+                   party {:type (:domain cmd)
+                          :zones (conflict/zone-graph
+                                  (:domain cmd)
+                                  {:guard #{:mid}
+                                   :mid #{:guard :core}
+                                   :core #{:mid}})
+                          :asset-zones {:asset-1 :guard
+                                        :opposing-asset :mid}
+                          :assets {:asset-1 {:owner hero-id
+                                             :quality 1
+                                             :wielded? true}
+                                   :opposing-asset
+                                   {:owner :notable-foe :quality 1
+                                    :defensive? true
+                                    :wielded? true}}
+                          :combatants
+                          {hero-id {:side :pc :tier :pc :skill 6
+                                    :zone :guard}
+                           :minor-foe {:side :enemy :tier :minor
+                                       :skill 6 :zone :mid}
+                           :notable-foe {:side :enemy
+                                         :tier :notable
+                                         :skill 6 :zone :mid}}})
+                  :conflict-started))))
     :conflict-cmd
     (let [app @app-state
           r (conflict/step (:dataset app) (:party app)

@@ -35,7 +35,8 @@
   (merge character/default-continuations
          {:conflict-attack conflict/continue-attack
           :conflict-move conflict/continue-move
-          :conflict-target-asset conflict/continue-target-asset}))
+          :conflict-target-asset conflict/continue-target-asset
+          :conflict-search conflict/continue-search}))
 
 (def ^:private character-step*
   (partial character/step-with-deps

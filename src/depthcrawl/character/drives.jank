@@ -100,47 +100,91 @@
                      :allow-crossed-drive? true})
             delta (- (:excess-successes result)
                      (:excess-successes last-test))
-            momentum (v/clamp (+ (get-in party [:pools :momentum] 0)
-                                 delta)
-                              0 pools/momentum-cap)
-            ledgered (pools/ledger-apply
-                      party {:pool :momentum
-                             :delta (- momentum
-                                       (get-in party [:pools :momentum] 0))
-                             :reason :reroll :label "Re-roll surplus adjustment"
-                             :source {:kind :determination :char-id (:id ch)}
-                             :actor-id (:id ch) :clamp? true})
-            party (if (= :valid (first ledgered)) (second ledgered) party)]
-        [:valid (-> party
-                    (assoc :rng rng
-                           :last-skill-test
-                           (assoc result
-                                  :rerolled? true
-                                  :reroll-indices indices
-                                  :momentum-after momentum
-                                  :momentum-generated
-                                  (- momentum
-                                     (:momentum-before last-test))))
-                    )]))))
+            payer (pools/payer-for party (:id ch))
+            pside (pools/pool-side payer)
+            ;; Actor-aware settlement: enemy rerolls never mutate PC Momentum
+            settle-pool (cond
+                          (= :enemy pside) :threat
+                          (= :pc pside) :momentum
+                          :else nil)
+            ;; Benefit cost is charged BEFORE surplus settlement in spend-determination
+            ;; so an affordable 3-Threat reroll cannot fail on a worsening delta, and
+            ;; negative delta clamps safely at 0 without removing unrelated/already-spent pools.
+            charge-res (if (= :threat (:payment spec))
+                         (pools/ledger-apply party {:pool :threat :delta -3
+                                                    :actor-id (:id ch)
+                                                    :reason :determination-spend
+                                                    :label "NPC Determination (3 Threat): reroll"
+                                                    :source {:kind :npc-threat-determination
+                                                             :effect :reroll}})
+                         (pools/ledger-apply party {:pool :determination :delta -1
+                                                    :actor-id (:id ch)
+                                                    :reason :determination-spend
+                                                    :label "Determination: reroll"
+                                                    :source {:kind :determination
+                                                             :effect :reroll}}))]
+        (v/result-bind
+         charge-res
+         (fn [charged-party]
+           (let [[p-final momentum]
+                 (if (and settle-pool (not (zero? delta)))
+                   (let [before (get-in charged-party [:pools settle-pool] 0)
+                         ;; Only claw back up to what the previous test itself generated,
+                         ;; and never below 0 or unrelated pool balance.
+                         eff-delta (if (neg? delta)
+                                     (max delta (- (max 0 (or (:excess-successes last-test) 0))))
+                                     delta)
+                         target-val (if (= :momentum settle-pool)
+                                      (v/clamp (+ before eff-delta) 0 pools/momentum-cap)
+                                      (max 0 (+ before eff-delta)))
+                         applied-delta (- target-val before)
+                         p2 (if (zero? applied-delta)
+                              charged-party
+                              (let [ledgered (pools/ledger-apply
+                                              charged-party
+                                              {:pool settle-pool
+                                               :delta applied-delta
+                                               :reason :reroll
+                                               :label "Re-roll surplus adjustment"
+                                               :source {:kind (if (= :enemy pside)
+                                                                :npc-threat-determination
+                                                                :determination)
+                                                        :char-id (:id ch)}
+                                               :actor-id (:id ch) :clamp? true})]
+                                (if (= :valid (first ledgered)) (second ledgered) charged-party)))]
+                     [p2 (get-in p2 [:pools :momentum] 0)])
+                   [charged-party (get-in charged-party [:pools :momentum] 0)])]
+             [:valid (assoc p-final
+                            :rng rng
+                            :last-skill-test
+                            (assoc result
+                                   :rerolled? true
+                                   :reroll-indices indices
+                                   :momentum-after momentum
+                                   :momentum-generated
+                                   (if (= :pc pside)
+                                     (- momentum (or (:momentum-before last-test) 0))
+                                     0)))])))))))
 
 (defn spend-determination
-  "Spend 1 Determination on an aligned drive statement (ADR-003).
+  "Spend 1 Determination on an aligned drive statement (ADR-003), or 3 Threat
+   for Threat-backed NPCs (`:payment :threat`, also requiring an aligned drive
+   statement per agreed table ruling — rulebook text is ambiguous on NPC
+   alignment and ally payment).
    spec {:drive :aligned? true :effect
          :automatic-1 | :reroll | :declaration | :extra-action
+         :payment :determination|:threat
          :char-id (default active) :reroll-indices [] :dice []
          :declaration {...}}.
-   Preconditions: Determination >= 1, drive :active, aligned?
-   with a non-empty statement. Effects: :automatic-1 increments
-   :auto-ones on :skill-test-setup (prepended 1s at roll time);
-   :reroll redraws selected dice and re-folds Momentum;
-   :declaration adds/edits/removes a trait; :extra-action sets
-   [:conflict :extra-action-granted?] (conflict-owned key,
-   ADR-005). [:valid party] / [:invalid {:code :msg}]."
+   [:valid party] / [:invalid {:code :msg}]."
   [dataset party spec]
   (let [char-id (or (:char-id spec) (:active-id party))
         ch (get (:characters party) char-id)
         drive (or (:drive spec) (get-in party [:skill-test-setup :drive]))
         effect (:effect spec)
+        threat-det? (= :threat (:payment spec))
+        payer (pools/payer-for party char-id)
+        non-pc? (not= :pc (:side payer))
         invalid (fn [code msg] [:invalid {:code code :msg msg}])]
     (cond
       (nil? ch)
@@ -149,7 +193,19 @@
                       effect))
       (invalid :determination/unknown-effect
                "Effect must be :automatic-1, :reroll, :declaration, or :extra-action.")
-      (< (or (:determination ch) 0) 1)
+      (and threat-det? (not non-pc?))
+      (invalid :determination/pc-uses-determination
+               "PCs spend Determination, not 3 Threat.")
+      (and threat-det? (not= [:pool/party :threat] (:pool-access payer)))
+      (invalid :pool/no-pool-access
+               "Only Threat-backed NPCs can spend 3 Threat for a Determination benefit.")
+      (and threat-det? (< (get-in party [:pools :threat] 0) 3))
+      (invalid :pool/insufficient
+               "NPC Determination benefit requires 3 Threat.")
+      (and (not threat-det?) non-pc?)
+      (invalid :determination/non-pc-actor
+               "Determination can only be spent for a PC (Threat-backed NPCs may spend 3 Threat).")
+      (and (not threat-det?) (< (or (:determination ch) 0) 1))
       (invalid :determination/insufficient
                "Determination spend needs at least 1 Determination.")
       (nil? (get (:drives ch) drive))
@@ -161,16 +217,17 @@
           (creation/blank? (get-in ch [:drives drive :statement])))
       (invalid :determination/unaligned
                "Spend needs an aligned, non-empty drive statement.")
+      (= :reroll effect)
+      ;; reroll-effect validates first, charges benefit cost, then settles surplus delta atomically
+      (reroll-effect dataset party ch spec)
       :else
-      (let [setup (or (:skill-test-setup party) {:auto-ones 0})
-            applied
+      (let [applied
             (case effect
               :automatic-1
               (if (>= (count (pools/matching-auto-one-credits party char-id drive)) 5)
                 (invalid :determination/auto-ones-cap
                          "Automatic 1s already fill the pool.")
                 [:valid (pools/add-auto-one-credit party char-id drive)])
-              :reroll (reroll-effect dataset party ch spec)
               :declaration
               (let [r (apply-trait-declaration ch (:declaration spec))]
                 (if (= :valid (first r))
@@ -179,20 +236,31 @@
                   r))
               :extra-action
               (if (map? (:conflict party))
-                [:valid (assoc-in party
-                                  [:conflict :extra-action-granted?]
-                                  true)]
+                [:valid (-> party
+                            (assoc-in [:conflict :extra-action-grant]
+                                      {:actor-id char-id
+                                       :source :determination
+                                       :round (or (get-in party [:conflict :round]) 1)
+                                       :diff-mod 0})
+                            (assoc-in [:conflict :extra-action-granted?] true))]
                 (invalid :conflict/none
                          "Extra Action needs an active conflict.")))]
         (v/result-bind
          applied
          (fn [party]
-           (pools/ledger-apply party {:pool :determination :delta -1
-                                      :actor-id char-id
-                                      :reason :determination-spend
-                                      :label (str "Determination: " (name effect))
-                                      :source {:kind :determination
-                                               :effect effect}})))))))
+           (if threat-det?
+             (pools/ledger-apply party {:pool :threat :delta -3
+                                        :actor-id char-id
+                                        :reason :determination-spend
+                                        :label (str "NPC Determination (3 Threat): " (name effect))
+                                        :source {:kind :npc-threat-determination
+                                                 :effect effect}})
+             (pools/ledger-apply party {:pool :determination :delta -1
+                                        :actor-id char-id
+                                        :reason :determination-spend
+                                        :label (str "Determination: " (name effect))
+                                        :source {:kind :determination
+                                                 :effect effect}}))))))))
 
 ;; ---------- contradiction + recovery (ADR-003) ----------
 

@@ -434,6 +434,51 @@
                 {:type :test/add-automatic-successes
                  :successes (:successes strat)
                  :kind :determination :label (:ledger-label strat)}))}
+   {:id :auto-npc-threat-determination :phase :declared
+    :label "NPC Determination (+2 successes, -3 Threat)"
+    :teach-key :teach/auto-npc-threat-determination
+    :teach-copy "Threat-backed NPCs may spend 3 Threat for a Determination benefit (+2 automatic successes; requires an aligned Drive statement per table ruling)."
+    :relevant? (fn [_ party t]
+                 (and (non-pc-actor? party t)
+                      (= [:pool/party :threat] (:pool-access (actor-payer party t)))))
+    :price-fn (fn [_ _] {:pool :threat :direction :spend :amount 3})
+    :guard-fn (fn [_ party t]
+                (let [a (actor party t)
+                      payer (actor-payer party t)
+                      pool-size (v/clamp (+ 2 (total-extra-dice t)) 2 5)
+                      remaining-dice (- pool-size
+                                        (get-in t [:dice :auto-ones] 0)
+                                        (replaced-dice t))]
+                  (cond
+                    (not (non-pc-actor? party t))
+                    {:code :determination/pc-uses-determination
+                     :msg "PCs spend Determination, not 3 Threat."}
+                    (not= [:pool/party :threat] (:pool-access payer))
+                    {:code :pool/no-pool-access
+                     :msg "Only Threat-backed NPCs can spend 3 Threat for a Determination benefit."}
+                    (not= :applies (get-in t [:statement :ruling]))
+                    {:code :test/statement-not-applies
+                     :msg "Statement must be ruled Applies first."}
+                    (nil? (get (:drives a) (:drive t)))
+                    {:code :drive/unknown :msg "Choose a drive on the character."}
+                    (= :crossed-out (creation/drive-status a (:drive t)))
+                    {:code :drive/locked :msg "Drive is crossed out."}
+                    (creation/blank? (get-in a [:drives (:drive t) :statement]))
+                    {:code :determination/unaligned :msg "No drive statement."}
+                    (< remaining-dice 1)
+                    {:code :test/no-dice-to-replace
+                     :msg "No die left in the pool to replace with NPC Determination."}
+                    (< (get-in party [:pools :threat] 0) 3)
+                    {:code :pool/insufficient
+                     :msg "Need 3 Threat for NPC Determination."}
+                    (> (+ (auto-total t) 2) 5)
+                    {:code :test/auto-cap :msg "Automatic successes capped at 5."}
+                    :else nil)))
+    :to-cmd (fn [_ _]
+              {:type :test/add-automatic-successes
+               :successes 2
+               :kind :npc-threat-determination
+               :label "NPC Determination (3 Threat)"})}
    {:id :auto-voice :phase :declared :label "Voice (automatic Communicate successes)"
     :teach-key :teach/auto-voice
     :teach-copy "Add 1-3 Threat for that many automatic Communicate successes."
@@ -1897,9 +1942,13 @@
 (defn handle-add-auto [dataset party t cmd]
   (let [kind (:kind cmd)
         det-strat (when (= kind :determination) (determination-strategy party))
-        successes (if (and (= kind :determination) (nil? (:successes cmd)))
+        npc-det? (= kind :npc-threat-determination)
+        successes (cond
+                    (and (= kind :determination) (nil? (:successes cmd)))
                     (:successes det-strat)
-                    (:successes cmd))
+                    (and npc-det? (nil? (:successes cmd)))
+                    2
+                    :else (:successes cmd))
         source-id (or (:source-actor-id cmd) (:actor-id t))
         beneficiary-id (or (:beneficiary-id cmd) (:actor-id t))
         direction (or (:direction cmd) :gain)
@@ -1911,6 +1960,16 @@
       (invalid :test/bad-auto "Automatic successes must be a positive integer.")
       (and (= kind :determination) ((:validate-cmd-fn det-strat) cmd))
       [:invalid ((:validate-cmd-fn det-strat) cmd)]
+      (and npc-det? (not= 2 successes))
+      (invalid :test/bad-auto
+               "NPC Threat Determination grants exactly 2 automatic successes (one die treated as 1).")
+      (and npc-det?
+           (< (- (v/clamp (+ 2 (total-extra-dice t)) 2 5)
+                 (get-in t [:dice :auto-ones] 0)
+                 (replaced-dice t))
+              1))
+      (invalid :test/no-dice-to-replace
+               "No die left in the pool to replace with NPC Determination.")
       (and (not= kind :determination)
            (> (+ (auto-total t) successes) 5))
       (invalid :test/auto-cap "Automatic successes capped at 5.")
@@ -1926,10 +1985,11 @@
       (and (= kind :voice) (= :spend direction)
            (< (get-in party [:pools :threat] 0) successes))
       (invalid :pool/insufficient (str "Need " successes " Threat."))
-      (and (:price cmd) (not (contains? #{:determination :voice} kind)))
+      (and (:price cmd) (not (contains? #{:determination :voice :npc-threat-determination} kind)))
       (invalid :test/unknown-price "Priced automatic successes must match a descriptor.")
       :else
       (let [desc (cond (= kind :determination) (descriptor :auto-determination)
+                       npc-det?                (descriptor :auto-npc-threat-determination)
                        (= kind :voice)         (descriptor :auto-voice)
                        :else                   nil)
             block (when desc ((:guard-fn desc) dataset party t))]
@@ -1945,6 +2005,13 @@
                                              :determination-form (:form det-strat)}
                                       (:table-divergence? det-strat)
                                       (assoc :table-divergence? true))}
+                           npc-det?
+                           {:pool :threat :delta -3
+                            :actor-id (:actor-id t)
+                            :reason :determination-spend
+                            :label "NPC Determination (3 Threat)"
+                            :source {:kind :npc-threat-determination
+                                     :test-id (:id t)}}
                            (= kind :voice)
                            {:pool :threat
                             :delta (if (= :spend direction)
@@ -1970,14 +2037,16 @@
                                       :timing :pre-roll
                                       :source-actor-id source-id
                                       :beneficiary-id beneficiary-id
-                                      :direction direction
+                                      :direction (if npc-det? :spend direction)
                                       :source (or (:source cmd)
                                                   {:kind kind
                                                    :char-id source-id
                                                    :source-actor-id source-id
                                                    :beneficiary-id beneficiary-id
-                                                   :direction direction})}
-                               replace?
+                                                   :direction (if npc-det? :spend direction)})}
+                               npc-det?
+                               (assoc :replaces-dice 1)
+                               (and (not npc-det?) replace?)
                                (assoc :replaces-dice
                                       (if (= kind :voice) successes 0))
                                movement (assoc :price {:pool (:pool movement)
@@ -1995,7 +2064,9 @@
                                             (conj (vec ds)
                                                   {:ledger-seq seq-n
                                                    :pool (:pool movement)
-                                                   :side (if (= :spend direction) :enemy :pc)
+                                                   :side (if (or npc-det?
+                                                                 (= :spend direction))
+                                                           :enemy :pc)
                                                    :actor-id source-id
                                                    :reason :automatic-successes
                                                    :fresh-used 0
@@ -3396,12 +3467,19 @@
   "Determination :reroll routed through the :rolled pipeline via shared
    `evaluate-test`, keeping difficulty raises, automatic successes,
    assistants, widening, `:conversion`, and `:history` intact.
-   Uses the test's recorded aligned statement ruling (`[:statement :ruling] = :applies`),
+   Enforces that the reroll uses the exact Drive whose statement was ruled
+   `:applies` (`[:statement :ruling] = :applies`) for both PCs and NPCs
+   (table ruling for NPC alignment; rulebook text is ambiguous on NPC alignment),
    allows multiple Determination spends on one test (Ruling 1), and enforces
    Dune's per-die reroll lock (`:rerolled-dice`)."
   [dataset party t cmd]
   (let [ch (actor party t)
-        drive (or (:drive cmd) (:drive t))
+        test-drive (:drive t)
+        cmd-drive (:drive cmd)
+        drive test-drive
+        threat-det? (= :threat (:payment cmd))
+        payer (actor-payer party t)
+        non-pc? (non-pc-actor? party t)
         prev-input (or (:rolled-input t) {:ally-dice [] :participant-dice []})
         cur-drawn (vec (or (:drawn prev-input) (get-in t [:result :dice])))
         indices (vec (:reroll-indices cmd))
@@ -3411,10 +3489,21 @@
     (cond
       (nil? ch)
       (invalid :party/no-active-character "No actor.")
-      (non-pc-actor? party t)
+      (and threat-det? (not non-pc?))
+      (invalid :determination/pc-uses-determination
+               "PCs spend Determination, not 3 Threat.")
+      (and threat-det? (not= [:pool/party :threat] (:pool-access payer)))
+      (invalid :pool/no-pool-access
+               "Only Threat-backed NPCs can spend 3 Threat for a Determination benefit.")
+      (and threat-det? (< (get-in party [:pools :threat] 0) 3))
+      (invalid :pool/insufficient "Need 3 Threat for NPC Determination reroll.")
+      (and (not threat-det?) non-pc?)
       (invalid :determination/non-pc-actor "Determination can only be spent for a PC.")
-      (< (or (:determination ch) 0) 1)
+      (and (not threat-det?) (< (or (:determination ch) 0) 1))
       (invalid :determination/insufficient "Determination spend needs at least 1 Determination.")
+      (and (some? cmd-drive) (not= cmd-drive test-drive))
+      (invalid :determination/drive-mismatch
+               "Determination reroll must use the Drive whose statement was ruled Applies for this test.")
       (nil? (get (:drives ch) drive))
       (invalid :drive/unknown "Choose a drive for the spend.")
       (= :crossed-out (creation/drive-status ch drive))
@@ -3448,27 +3537,38 @@
                                   [(vec (:dice cmd)) (:rng party)]
                                   ((v/draw-n-d20 (count indices)) (:rng party)))
             new-drawn (reduce (fn [ds [i d]] (assoc ds i d))
-                              cur-drawn (map vector indices replacements))]
+                              cur-drawn (map vector indices replacements))
+            movement (if threat-det?
+                       {:pool :threat :delta -3
+                        :actor-id (:actor-id t)
+                        :reason :determination-spend
+                        :label "NPC Determination (3 Threat reroll)"
+                        :source {:kind :npc-threat-determination :effect :reroll
+                                 :test-id (:id t) :reroll-indices indices}}
+                       {:pool :determination :delta -1
+                        :actor-id (:actor-id t)
+                        :reason :determination-spend
+                        :label "Determination (reroll)"
+                        :source {:kind :determination :effect :reroll
+                                 :drive drive :test-id (:id t)
+                                 :reroll-indices indices}})]
         (apply-priced-op
          (assoc party :rng rng')
-         {:pool :determination :delta -1
-          :actor-id (:actor-id t)
-          :reason :determination-spend
-          :label "Determination (reroll)"
-          :source {:kind :determination :effect :reroll
-                   :drive drive :test-id (:id t)
-                   :reroll-indices indices}}
+         movement
          (fn [p1 seq-n]
            (let [input (assoc prev-input
                               :drawn new-drawn
                               :reroll-meta (merge (:reroll-meta prev-input)
                                                   {:rerolled? true
                                                    :reroll-indices indices
-                                                   :reroll-source :determination})
+                                                   :reroll-source (if threat-det?
+                                                                    :npc-threat-determination
+                                                                    :determination)})
                               :history (if old
                                          (conj (vec (:history old)) old)
                                          (vec (:history prev-input))))
                  det-rec (cond-> {:drive drive :indices indices}
+                           threat-det? (assoc :payment :threat :cost 3)
                            seq-n (assoc :ledger-seq seq-n))
                  t1 (cond-> (-> t
                                 (assoc :rolled-input input
@@ -3479,8 +3579,8 @@
                                     (fn [ds]
                                       (conj (vec ds)
                                             {:ledger-seq seq-n
-                                             :pool :determination
-                                             :side :pc
+                                             :pool (:pool movement)
+                                             :side (if threat-det? :enemy :pc)
                                              :actor-id (:actor-id t)
                                              :reason :determination-spend
                                              :fresh-used 0}))))]

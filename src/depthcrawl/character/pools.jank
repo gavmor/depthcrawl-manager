@@ -9,7 +9,7 @@
   #{:opening-balance :bonus-die :difficulty-raise :automatic-successes
     :surplus-banked :surplus-overflow :obtain-information :create-asset
     :create-trait :remove-trait :narrative-purchase :award :complication-buyoff
-    :complication-manifest :env-effect :extended-task-progress
+    :complication-manifest :complication-trade :env-effect :extended-task-progress
     :distributed-successes
     :keep-initiative :seize-initiative :resist-defeat :lasting-defeat
     :extra-zone :extra-move :attack-bonus :talent-effect
@@ -51,10 +51,6 @@
                          :pool-ledger (vec (:pool-ledger party))
                          :next-ledger-seq (or (:next-ledger-seq party) 1)
                          :next-test-id (or (:next-test-id party) 1)))
-        has-stream? (fn [pool actor-id]
-                      (boolean (some #(and (= pool (:pool %))
-                                           (= actor-id (:actor-id %)))
-                                     (:pool-ledger party))))
         mk (fn [p pool actor-id]
              (if (boolean (some #(and (= pool (:pool %))
                                       (= actor-id (:actor-id %)))
@@ -184,12 +180,24 @@
         (+ fresh (pool-value party pool nil))))))
 
 (defn payer-for
-  "Resolve allegiance (`:side`) separately from typed spending access (`:pool-access`):
+  "Resolve allegiance (`:side`) separately from typed spending access (`:pool-access`),
+   using the single existing ledger (no second/shadow faction balance).
+   Always enforces actor/faction `:pool-access` authority even when `explicit-side`
+   is supplied, rejecting side/authority disagreement as `[:pool/none]`:
+   - Faction or combatant marked `[:pool/none]`: always `[:pool/none]` regardless of `explicit-side`.
+   - Faction marked `[:pool/party :threat]`: `[:pool/party :threat]` unless `explicit-side`
+     disagrees (`:pc`), in which case `[:pool/none]`.
+   - Faction marked `[:pool/party :momentum]`: `[:pool/party :momentum]` unless `explicit-side`
+     disagrees (`:enemy`), in which case `[:pool/none]`.
    - PCs: `{:side :pc :pool-access [:pool/party :momentum] :pool :momentum}`
    - Allied NPCs with player agreement (`:party-momentum-agreed?` or
-     `:use-party-momentum?`): `{:side :ally :pool-access [:pool/party :momentum] :pool :momentum}`
+     `:use-party-momentum?` on character, combatant, or faction):
+     `{:side :ally :pool-access [:pool/party :momentum] :pool :momentum}`
    - Allied NPCs without player agreement: `{:side :ally :pool-access [:pool/none] :pool nil}`
-     (cannot spend PC Momentum or GM Threat; surplus is lost per provisional ruling)
+     (cannot spend PC Momentum or GM Threat; unspent surplus is lost per provisional
+     table ruling, not described as RAW)
+   - Environment actors (`:side :environment`):
+     `{:side :environment :pool-access [:pool/none] :pool nil}`
    - Opposing/enemy NPCs (including `:npc?` characters with no explicit `:side` and
      no player agreement, matching `conflict/normalize-combatant`):
      `{:side :enemy :pool-access [:pool/party :threat] :pool :threat}`"
@@ -197,31 +205,84 @@
   ([party actor-id explicit-side]
    (let [ch (get (:characters party) actor-id)
          combatant (get-in party [:conflict :combatants actor-id])
+         fid (or (:faction-id combatant) (:faction-id ch))
+         faction (when fid (get-in party [:conflict :factions fid]))
+         f-side (:side faction)
          c-side (:side combatant)
-         raw-side (or explicit-side c-side (:side ch))
+         actor-side (or c-side f-side (:side ch))
+         raw-side (or explicit-side actor-side)
          agreed? (boolean (or (:party-momentum-agreed? ch)
                               (:use-party-momentum? ch)
                               (:party-momentum-agreed? combatant)
-                              (:use-party-momentum? combatant)))
-         explicit-none? (or (= [:pool/none] (:pool-access combatant))
-                            (= [:pool/none] (:pool-access ch)))
+                              (:use-party-momentum? combatant)
+                              (:party-momentum-agreed? faction)
+                              (:use-party-momentum? faction)))
          npc? (boolean (or (:npc? ch) (:non-pc? ch)
                            (:npc? combatant) (:non-pc? combatant)
-                           (= :ally raw-side)))]
+                           (= :ally raw-side)
+                           (= :environment actor-side)
+                           (= :environment raw-side)
+                           (and faction (= :gm (:controller faction)))))
+         explicit-access (or (:pool-access combatant) (:pool-access ch) (:pool-access faction))]
      (cond
-       explicit-none?
-       {:side (or raw-side (if npc? :enemy :pc))
-        :pool-access [:pool/none] :pool nil}
+       ;; Reject any explicit :side override that disagrees with the actor's own side
+       (and (some? actor-side) (some? explicit-side) (not= actor-side explicit-side))
+       (cond-> {:side actor-side
+                :pool-access [:pool/none]
+                :pool nil
+                :disagreement? true}
+         fid (assoc :faction-id fid))
+       ;; Always enforce explicit actor/character/faction :pool-access even when explicit-side is passed
+       (= [:pool/none] explicit-access)
+       (cond-> {:side (or actor-side raw-side (if npc? :enemy :pc))
+                :pool-access [:pool/none]
+                :pool nil}
+         fid (assoc :faction-id fid))
+       (= [:pool/party :threat] explicit-access)
+       (if (= :pc explicit-side)
+         (cond-> {:side (or actor-side :enemy)
+                  :pool-access [:pool/none]
+                  :pool nil
+                  :disagreement? true}
+           fid (assoc :faction-id fid))
+         (cond-> {:side (or actor-side :enemy)
+                  :pool-access [:pool/party :threat]
+                  :pool :threat}
+           fid (assoc :faction-id fid)))
+       (= [:pool/party :momentum] explicit-access)
+       (if (= :enemy explicit-side)
+         (cond-> {:side (or actor-side :pc)
+                  :pool-access [:pool/none]
+                  :pool nil
+                  :disagreement? true}
+           fid (assoc :faction-id fid))
+         (cond-> {:side (or actor-side :pc)
+                  :pool-access [:pool/party :momentum]
+                  :pool :momentum}
+           fid (assoc :faction-id fid)))
+       ;; Environment actors have no pool access even when explicit :side :enemy/:pc is passed
+       (= :environment actor-side)
+       (cond-> {:side :environment :pool-access [:pool/none] :pool nil}
+         fid (assoc :faction-id fid)
+         (and explicit-side (not= :environment explicit-side)) (assoc :disagreement? true))
+       (= :environment raw-side)
+       (cond-> {:side :environment :pool-access [:pool/none] :pool nil}
+         fid (assoc :faction-id fid))
        (= :enemy raw-side)
-       {:side :enemy :pool-access [:pool/party :threat] :pool :threat}
+       (cond-> {:side :enemy :pool-access [:pool/party :threat] :pool :threat}
+         fid (assoc :faction-id fid))
        (and npc? (nil? raw-side) (not agreed?))
-       {:side :enemy :pool-access [:pool/party :threat] :pool :threat}
+       (cond-> {:side :enemy :pool-access [:pool/party :threat] :pool :threat}
+         fid (assoc :faction-id fid))
        npc?
        (if agreed?
-         {:side :ally :pool-access [:pool/party :momentum] :pool :momentum}
-         {:side :ally :pool-access [:pool/none] :pool nil})
+         (cond-> {:side :ally :pool-access [:pool/party :momentum] :pool :momentum}
+           fid (assoc :faction-id fid))
+         (cond-> {:side :ally :pool-access [:pool/none] :pool nil}
+           fid (assoc :faction-id fid)))
        :else
-       {:side :pc :pool-access [:pool/party :momentum] :pool :momentum}))))
+       (cond-> {:side :pc :pool-access [:pool/party :momentum] :pool :momentum}
+         fid (assoc :faction-id fid))))))
 
 (defn pool-access-none?
   "True when payer has no pool spending access (`[:pool/none]`)."
@@ -232,7 +293,7 @@
   "Map a payer map, typed `:pool-access` vector, or legacy pool-side keyword
    (`:pc`/`:enemy`) to the fresh-momentum/spend pool side (`:pc` for
    `[:pool/party :momentum]`, `:enemy` for `[:pool/party :threat]`, `nil` for
-   `[:pool/none]`, `:ally`, or `nil`). Never defaults `nil` to `:pc`."
+   `[:pool/none]`, `:ally`, `:environment`, or `nil`). Never defaults `nil` to `:pc`."
   [payer-or-access]
   (let [access (if (map? payer-or-access)
                  (:pool-access payer-or-access)

@@ -2776,7 +2776,12 @@
     :init [ds (campaign-fixture
              ds {}
              (ss-started
-              (assoc (ss-party {:pools {:momentum 2 :threat 4}})
+              ;; Table divergence: provenance marks dice and pools as stated; the stated total
+              ;; of 5 Momentum is only reachable if the second move was Difficulty 2 (inferred
+              ;; from the stated pool total), so this table did not apply the Keep-the-Initiative
+              ;; +1 Difficulty modifier to the extra-action move.
+              (assoc (ss-party {:pools {:momentum 2 :threat 4}
+                                :pool-policy {:keep-extra-action-move-diff-mod :skip}})
                      :active-id :saba)
               {:type :skirmish
                :zones (conflict/zone-graph
@@ -3832,13 +3837,15 @@
    {:name "ap/its-ep5-dresden-seizes-subtle-body-keep"
     :context :campaign
     :provenance {:source :batch-b-ep5 :dice :stated
-                 :prices :stated :pools :reconstructed}
+                 :prices :stated :pools :reconstructed
+                 :table-divergence :keep-extra-action-move-diff-mod-skip}
     :init [ds (campaign-fixture
              ds {}
              (ss-started
               (-> (its-party {:active-id :corrin
                               :pools {:momentum 0
-                                      :threat 2}})
+                                      :threat 2}
+                              :pool-policy {:keep-extra-action-move-diff-mod :skip}})
                   (assoc-in [:characters :dresden]
                             (its-char :dresden
                                       {:battle 7}
@@ -3920,12 +3927,14 @@
    {:name "ap/its-ep5-corrin-keep-quality-subtle"
     :context :campaign
     :provenance {:source :batch-b-ep5 :dice :stated
-                 :prices :stated :pools :stated}
+                 :prices :stated :pools :stated
+                 :table-divergence :keep-extra-action-move-diff-mod-skip}
     :init [ds (campaign-fixture
              ds {}
              (ss-started
               (its-party {:active-id :corrin
-                          :pools {:momentum 6 :threat 0}})
+                          :pools {:momentum 6 :threat 0}
+                          :pool-policy {:keep-extra-action-move-diff-mod :skip}})
               {:type :dueling
                :zones (conflict/zone-graph
                        :dueling
@@ -4792,8 +4801,12 @@
     :init [ds (campaign-fixture
              ds {}
              (ss-started
-              (assoc (ss-party {:pools {:momentum 0 :threat 1}})
-                     :active-id :saba)
+              (-> (ss-party {:pools {:momentum 0 :threat 1}})
+                  (assoc :active-id :saba)
+                  (assoc-in [:characters :guard]
+                            (assoc (ap-char :guard {:move 6} :duty {})
+                                   :npc? true :side :enemy :determination 0))
+                  (update :order conj :guard))
               {:type :skirmish
                :zones (conflict/zone-graph
                        :skirmish {:z0 #{:z1} :z1 #{:z0}})
@@ -4808,7 +4821,7 @@
     :cmds [{:type :conflict/declare-move
             :spec {:asset-id :fremen-asset :path [:z1]
                    :approach :subtly :side :enemy
-                   :test-spec {:char-id :saba :skill :move
+                   :test-spec {:char-id :guard :skill :move
                                :drive :duty :focus? false}}}
            {:type :test/resolve :dice [1 3]}
            ;; GAP 80 closed: enemy's 1 surplus lands in side-scoped
