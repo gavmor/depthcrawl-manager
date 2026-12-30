@@ -10,6 +10,8 @@ archetype/faction entries are still **placeholders**.
 
 ![Depthcrawl studio](docs/depthcrawl-gm.png)
 
+**[Rules rulings](docs/rules-rulings.md)** — what the engine does where a rule was in question.
+
 **[User guide](docs/user-guide.md)** — install, depthcrawl loop,
 macro pointcrawl, Abstract Pivot, characters, conflict,
 advancement, CLI, dataset authoring, troubleshooting.
