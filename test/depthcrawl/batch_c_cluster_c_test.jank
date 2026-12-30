@@ -1,0 +1,1226 @@
+(ns depthcrawl.batch-c-cluster-c-test
+  "Unit tests for Batch C Cluster C (issues #16-#22), PR #24 review regressions,
+   and Issue #15 / #26 rulings + pinning checks."
+  (:require [clojure.test :refer [deftest]]
+            [depthcrawl.core :as router]
+            [depthcrawl.character :as character]
+            [depthcrawl.character.traits :as traits]
+            [depthcrawl.conflict :as conflict]
+            [studio.projections :as projections]
+            [depthcrawl.test-support :refer [check dune-dataset run-ns-main!]]))
+
+(defn batch-c-cluster-c-checks [dataset]
+  (let [ev (fn [p cmd] (second (character/step dataset p cmd)))
+        code-of (fn [p cmd]
+                  (let [r (character/step dataset p cmd)]
+                    [(first r) (:code (second r))]))
+        k-ev (fn [p cmd] (second (conflict/step dataset p cmd)))
+        k-code (fn [p cmd]
+                 (let [r (conflict/step dataset p cmd)]
+                   [(first r) (:code (second r))]))
+        hero {:id :hero :name "Hero" :mode :planned :complete? true
+              :determination 1
+              :skills {:battle 6 :communicate 6 :discipline 6 :move 6 :understand 6}
+              :drives {:duty {:rating 6 :statement "I serve my House." :status :active}
+                       :faith {:rating 5 :statement "" :status :active}
+                       :justice {:rating 5 :statement "" :status :active}
+                       :power {:rating 4 :statement "" :status :active}
+                       :truth {:rating 4 :statement "" :status :active}}
+              :focuses [{:skill :discipline :label "Observation"}]
+              :talents [{:id :passive-scrutiny} {:id :deliberate-motion} {:id :rapid-recovery}]
+              :assets [{:id :crysknife :label "Crysknife" :tangible? true :quality 1}
+                       {:id :favor :label "Owed Favor" :tangible? false :quality 0}]}
+        ally {:id :ally :name "Ally" :mode :planned :complete? true
+              :determination 1
+              :skills {:battle 5 :communicate 5 :discipline 5 :move 5 :understand 5}
+              :drives {:duty {:rating 5 :statement "Stand together." :status :active}
+                       :faith {:rating 4 :statement "" :status :active}
+                       :justice {:rating 4 :statement "" :status :active}
+                       :power {:rating 4 :statement "" :status :active}
+                       :truth {:rating 4 :statement "" :status :active}}
+              :focuses [] :talents [] :assets []}
+        foe {:id :foe :name "Foe" :mode :planned :complete? true :npc? true :side :enemy
+             :determination 0
+             :skills {:battle 5 :communicate 5 :discipline 5 :move 5 :understand 5}
+             :drives {:duty {:rating 5 :statement "" :status :active}
+                      :faith {:rating 4 :statement "" :status :active}
+                      :justice {:rating 4 :statement "" :status :active}
+                      :power {:rating 4 :statement "" :status :active}
+                      :truth {:rating 4 :statement "" :status :active}}
+             :focuses [] :talents [] :assets []}
+        base (-> (character/new-party)
+                 (assoc :characters {:hero hero :ally ally :foe foe}
+                        :order [:hero :ally :foe]
+                        :active-id :hero
+                        :pools {:momentum 4 :threat 4})
+                 (character/normalize-party))
+
+        ;; ---- Issue #16 (Gap 76): Passive Scrutiny scene entry, buy-off vs trait removal, talent exceptions ----
+        ps1 (ev base {:type :scene/free-question :talent-id :passive-scrutiny :label "Survey hall"})
+        ps-dup (code-of ps1 {:type :scene/free-question :talent-id :passive-scrutiny})
+        ;; Ordinary action does NOT reset Passive Scrutiny
+        ps-after-test (-> ps1
+                          (ev {:type :test/declare :skill :discipline :drive :duty :base-difficulty 1})
+                          (ev {:type :test/resolve :dice [5 6]}))
+        ps-still-dup (code-of ps-after-test {:type :scene/free-question :talent-id :passive-scrutiny})
+        ;; Explicit :scene/enter supports another scene-entry trigger
+        ps-reenter (-> ps-after-test
+                       (ev {:type :scene/enter :scene-label "Council Chamber"})
+                       (ev {:type :scene/free-question :talent-id :passive-scrutiny :label "Survey chamber"}))
+        ps-nonholder (code-of base {:type :scene/free-question :actor-id :ally :talent-id :passive-scrutiny})
+
+        ;; Complication buy-off: PC adds +2 Threat, NPC spends 2 Threat, Momentum buy-off rejected
+        pc-comp (ev base {:type :banked/add :kind :complication :actor-id :hero :label "Jammed blade"})
+        pc-buyoff-ok (ev pc-comp {:type :banked/apply :item-id :item-1 :descriptor :buyoff-complication-pc})
+        pc-buyoff-wrong-side (code-of pc-comp {:type :banked/apply :item-id :item-1 :descriptor :buyoff-complication-npc})
+        pc-buyoff-mom-gone (code-of pc-comp {:type :banked/apply :item-id :item-1 :descriptor :buyoff-complication-momentum})
+        npc-comp (ev base {:type :banked/add :kind :complication :actor-id :foe :label "Guard slips"})
+        npc-buyoff-ok (ev npc-comp {:type :banked/apply :item-id :item-1 :descriptor :buyoff-complication-npc})
+        npc-buyoff-wrong-side (code-of npc-comp {:type :banked/apply :item-id :item-1 :descriptor :buyoff-complication-pc})
+        ;; Talent exception on buy-off using shipped :deliberate-motion (Move test only)
+        move-comp (ev base {:type :banked/add :kind :complication :actor-id :hero
+                            :label "Loose gravel" :source {:kind :pending-test :skill :move}})
+        pc-buyoff-talent (ev move-comp
+                             {:type :banked/apply :item-id :item-1
+                              :descriptor :buyoff-complication-pc
+                              :talent-id :deliberate-motion})
+        move-comp-ally (ev base {:type :banked/add :kind :complication :actor-id :ally
+                                 :label "Loose gravel" :source {:kind :pending-test :skill :move}})
+        pc-buyoff-talent-not-held (code-of move-comp-ally
+                                           {:type :banked/apply :item-id :item-1
+                                            :descriptor :buyoff-complication-pc
+                                            :actor-id :ally
+                                            :talent-id :deliberate-motion})
+
+        ;; Trait removal: 2 Momentum, GM 2 Threat, D2 test with assist, and shipped :rapid-recovery
+        with-tr (ev base {:type :trait/create :spec {:label "Overclocked" :scope :scene :delta 1 :route :declared}})
+        tr-id (get-in with-tr [:last-trait :id])
+        with-inj (ev base {:type :trait/create :spec {:label "Bruised ribs" :scope :character
+                                                      :target-id :hero :delta 1 :route :declared
+                                                      :injury? true}})
+        inj-id (get-in with-inj [:last-trait :id])
+        tr-rem-mom (ev with-tr {:type :trait/remove :trait-id tr-id :route :momentum-spend})
+        tr-rem-gm (ev with-tr {:type :trait/remove :trait-id tr-id :route :gm-threat-spend})
+        tr-rem-talent (ev with-inj {:type :trait/remove :trait-id inj-id
+                                    :route :momentum-spend :timing :turn-start
+                                    :gm-attested-turn-start? true
+                                    :talent-id :rapid-recovery})
+        tr-rem-d2-fail (-> with-tr
+                           (ev {:type :test/declare :actor-id :hero :skill :understand :drive :duty
+                                :intent {:kind :remove-trait :trait-id tr-id}})
+                           (ev {:type :test/resolve :dice [18 19]}))
+        tr-rem-d2-assist (-> with-tr
+                             (ev {:type :test/declare :actor-id :hero :skill :understand :drive :duty
+                                  :intent {:kind :remove-trait :trait-id tr-id}})
+                             (ev {:type :test/add-ally :ally-id :ally})
+                             (ev {:type :test/resolve :dice [5 18] :ally-dice {:ally 4}}))
+
+        ;; ---- Issue #17 (Gap 77): GM-driven environmental effects without invented costs or round-advance firing ----
+        conf-env (k-ev base {:type :conflict/start
+                             :spec {:type :skirmish
+                                    :zones (conflict/zone-graph :skirmish {:dune #{:rock} :rock #{:dune}})
+                                    :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :dune}
+                                                 :foe {:side :enemy :tier :notable :skill 5 :zone :rock}}}})
+        env-after-round (k-ev conf-env {:type :conflict/next-round})
+        env-free (k-ev conf-env {:type :conflict/env-effect
+                                 :spec {:label "Wormsign tremors" :kind :hazard :zone :dune}})
+        env-priced (k-ev conf-env {:type :conflict/env-effect
+                                   :spec {:label "Sandstorm squall" :kind :hazard :zone :dune
+                                          :threat-amount 2
+                                          :trait-spec {:label "Blinding Sandstorm" :delta 1}}})
+        env-insuff (k-code (assoc-in conf-env [:pools :threat] 1)
+                           {:type :conflict/env-effect
+                            :spec {:label "Too costly" :threat-amount 3
+                                   :trait-spec {:label "Should not exist" :delta 1}}})
+        env-override (k-ev conf-env {:type :conflict/env-effect
+                                     :spec {:label "Thumper lure (GM override)" :kind :redirect
+                                            :gm-override? true :note "GM fiat redirect"}})
+
+        ;; ---- Issue #18 (Gap 84): Off-conflict opposed tests, extended tasks, tangible asset transfer ----
+        opposed-off (-> base
+                        (ev {:type :test/declare :actor-id :hero :skill :battle :drive :duty
+                             :base-difficulty 0})
+                        (ev {:type :test/add-participant :actor-id :foe :skill :battle :drive :duty
+                             :opponent? true})
+                        (ev {:type :test/resolve :dice [4 5] :participant-dice {:foe [4 19]}}))
+        ext-start (ev base {:type :extended/start :id :infiltrate :label "Infiltrate Vault" :requirement 5})
+        ;; Pass with quality 1 and 1 complication, no GM penalty -> 2 + 1 = 3 points (no invented fixed penalty)
+        ext-pass (-> ext-start
+                     (ev {:type :test/declare :actor-id :hero :skill :move :drive :duty
+                          :base-difficulty 1 :extended-task-id :infiltrate :asset-quality 1})
+                     (ev {:type :test/resolve :dice [4 20]}))
+        ;; Spend 2 Momentum to finish extended task (3 + 2 = 5 -> :complete)
+        ext-done (ev ext-pass {:type :test/spend-surplus :on :extended-task-progress
+                               :extended-task-id :infiltrate :amount 2})
+        xfer-ok (ev base {:type :asset/transfer :from :hero :to :ally :asset-id :crysknife
+                          :provenance "Handed off before raid"})
+        xfer-intang (code-of base {:type :asset/transfer :from :hero :to :ally :asset-id :favor})
+        xfer-same (code-of base {:type :asset/transfer :from :hero :to :hero :asset-id :crysknife})
+
+        ;; ---- Issue #19 (Gap 85): GM-invoked conflict-type transition + stale generation guard ----
+        conf-esp (k-ev base {:type :conflict/start
+                             :spec {:type :espionage
+                                    :secondary-types #{:skirmish :intrigue}
+                                    :zones (conflict/zone-graph :espionage {:court #{:vault} :vault #{:court}})
+                                    :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :court}
+                                                 :foe {:side :enemy :tier :notable :skill 5 :zone :vault}}
+                                    :assets {:agent {:owner :hero :quality 1 :label "Informant"}}
+                                    :asset-zones {:agent :court}}})
+        ;; Unresolved combatants/placements rejected (no silent carry or delete)
+        tr-unres-c (k-code conf-esp
+                           {:type :conflict/transition
+                            :spec {:to-type :skirmish
+                                   :zones (conflict/zone-graph :skirmish {:alley #{:roof} :roof #{:alley}})}})
+        tr-unres-a (k-code conf-esp
+                           {:type :conflict/transition
+                            :spec {:to-type :skirmish
+                                   :zones (conflict/zone-graph :skirmish {:alley #{:roof} :roof #{:alley}})
+                                   :combatant-zones {:hero :alley :foe :roof}}})
+        ;; Declare a pending conflict move BEFORE transition, then transition, then resolve stale test
+        stale-camp (let [c0 {:campaign/active? true :session {} :party conf-esp}
+                         c1 (second (router/campaign-step
+                                     dataset c0
+                                     {:type :conflict/declare-move
+                                      :spec {:asset-id :agent :path [:vault] :approach :subtly
+                                             :test-spec {:char-id :hero :skill :move :drive :duty}}}))
+                         c2 (second (router/campaign-step
+                                     dataset c1
+                                     {:type :conflict/transition
+                                      :spec {:to-type :skirmish
+                                             :zones (conflict/zone-graph :skirmish {:alley #{:roof} :roof #{:alley}})
+                                             :combatant-zones {:hero :alley :foe :roof}
+                                             :asset-zones {:agent :alley}
+                                             :reason "Cover blown"}}))
+                         c3 (second (router/campaign-step
+                                     dataset c2
+                                     {:type :test/resolve :dice [2 3]}))]
+                     (:party c3))
+
+        ;; ---- Issue #20 (Gap 86): Post-roll die opt-in variant + complication/surplus invariant ----
+        pr-disabled (-> base
+                        (ev {:type :test/declare :skill :discipline :drive :duty :base-difficulty 3})
+                        (ev {:type :test/roll :dice [4 19]}))
+        pr-disabled-code (code-of pr-disabled {:type :test/buy-postroll-die :payment :threat :die 5})
+        pr-opt (assoc base :pool-policy {:allow-postroll-die? true})
+        ;; Pre-commit (:rolled): initial 20 + post-roll 20 -> BOTH complications banked on commit
+        pr-rolled-comp (-> pr-opt
+                           (ev {:type :test/declare :skill :discipline :drive :duty :base-difficulty 3})
+                           (ev {:type :test/roll :dice [20 19]})
+                           (ev {:type :test/buy-postroll-die :payment :threat :die 20})
+                           (ev {:type :test/commit}))
+        ;; Post-commit (:resolved): 1 die already bought pre-roll (slot 1 -> costs 2 Threat!),
+        ;; failed roll with 1 complication, post-roll die 2 (crit with Observation focus = +2 succ -> pass with surplus!)
+        pr-resolved-pass (-> pr-opt
+                             (ev {:type :test/declare :skill :discipline :drive :duty
+                                  :base-difficulty 3 :focus? true :focus-label "Observation"})
+                             (ev {:type :test/buy-die :payment :threat}) ;; +1 Threat (4 -> 5), slot 0 used
+                             (ev {:type :test/resolve :dice [20 10 19]}) ;; 1 succ, 1 comp, failed
+                             (ev {:type :test/buy-postroll-die :payment :threat :die 2})) ;; +2 Threat (5 -> 7), crit = +2 -> 3 succ PASS!
+        ;; Post-commit (:resolved) rolling a 20 on post-roll die banks the NEW complication too
+        pr-resolved-newcomp (-> pr-opt
+                                (ev {:type :test/declare :skill :discipline :drive :duty :base-difficulty 3})
+                                (ev {:type :test/resolve :dice [20 19]}) ;; 1 comp, failed
+                                (ev {:type :test/buy-postroll-die :payment :threat :die 20})) ;; 2nd comp!
+
+        ;; ---- Issue #21 (Gap 87): Fresh Momentum overflow -> extended task & opt-in allocate-surplus ----
+        ov-base (-> base
+                    (assoc-in [:pools :momentum] 5)
+                    (ev {:type :extended/start :id :clock-1 :label "Escape before storm" :requirement 4}))
+        ;; 3 surplus from Mom 5 -> Mom 6 + fresh-momentum 2
+        ov-res (-> ov-base
+                   (ev {:type :test/declare :skill :discipline :drive :duty :base-difficulty 1
+                        :focus? true :focus-label "Observation"})
+                   (ev {:type :test/resolve :dice [2 2]})) ;; 4 succ, D1 -> 3 surplus
+        ;; Spend 2 fresh overflow on extended task -> Mom stays 6, fresh-momentum drained, progress 2
+        ov-spent (ev ov-res {:type :test/spend-surplus :on :extended-task-progress
+                             :extended-task-id :clock-1 :amount 2})
+        ov-cleared (ev ov-spent {:type :test/clear})
+        ;; Opt-in distributed successes disabled by default; enabled logs ONE spend with recipient lines
+        alloc-disabled (code-of ov-res {:type :test/allocate-surplus :allocations [{:to :ally :amount 1}]})
+        alloc-opt (-> (assoc base :pool-policy {:allow-distributed-successes? true}
+                             :pools {:momentum 0 :threat 0})
+                      (ev {:type :test/declare :skill :discipline :drive :duty :base-difficulty 1
+                           :focus? true :focus-label "Observation"})
+                      (ev {:type :test/resolve :dice [2 2]})) ;; 3 surplus -> Mom 3
+        alloc-ok (ev alloc-opt {:type :test/allocate-surplus
+                                :allocations [{:to :ally :amount 2} {:to :hero :amount 1}]})
+        alloc-bad-clock (code-of alloc-opt {:type :test/allocate-surplus
+                                            :allocations [{:to :not-a-char-clock :amount 1}]})
+
+        ;; ---- Issue #22 (Gap 88): Atomic GM 2-Threat trait create/change & pinned lasting defeat ----
+        gm-tr-ok (ev base {:type :trait/create
+                           :spec {:label "Leg mangled" :scope :character :target-id :hero
+                                  :delta 1 :expiry :pinned :route :gm-threat-spend
+                                  :severity "grievous" :rationale "Rescue cost"}})
+        gm-tr-id (get-in gm-tr-ok [:last-trait :id])
+        gm-tr-chg (ev gm-tr-ok {:type :trait/change :trait-id gm-tr-id
+                                :label "Leg splinted" :delta 1 :route :gm-threat-spend
+                                :rationale "Field tourniquet"})
+        ;; Insufficient Threat leaves both pool and trait unchanged
+        gm-tr-insuff-base (assoc-in base [:pools :threat] 1)
+        gm-tr-insuff-res (character/step dataset gm-tr-insuff-base
+                                         {:type :trait/create
+                                          :spec {:label "Should fail" :scope :character :target-id :hero
+                                                 :delta 1 :route :gm-threat-spend}})
+        ;; Lasting defeat: non-defeated rejected, :scene-end rejected, pinned trait survives end-conflict + end-scene
+        conf-def (k-ev base {:type :conflict/start
+                             :spec {:type :dueling
+                                    :zones (conflict/zone-graph :dueling {:guard #{:body} :body #{:guard}})
+                                    :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :guard}
+                                                 :foe {:side :enemy :tier :notable :skill 5 :zone :body}}}})
+        ld-not-def (k-code conf-def {:type :conflict/inflict-lasting-defeat
+                                     :spec {:victor-id :hero :target-id :foe :trait "Scarred"}})
+        conf-def2 (assoc-in conf-def [:conflict :combatants :foe :status] :defeated)
+        ld-scene-end (k-code conf-def2 {:type :conflict/inflict-lasting-defeat
+                                        :spec {:victor-id :hero :target-id :foe :trait "Scarred"
+                                               :expiry :scene-end}})
+        ld-ok (-> conf-def2
+                  (k-ev {:type :conflict/inflict-lasting-defeat
+                         :spec {:victor-id :hero :target-id :foe :trait "Crippled hand"
+                                :severity "lasting" :rationale "Final thrust"}})
+                  (k-ev {:type :conflict/end})
+                  (ev {:type :pool/end-scene}))
+        ld-trait (first (filter #(= "Crippled hand" (:label %)) (:traits ld-ok)))]
+    [(check "C-16a Passive Scrutiny: 1/scene-entry, ordinary action doesn't reset, :scene/enter re-enables, non-holder rejected"
+            [1 [:invalid :talent/scene-budget-exhausted] [:invalid :talent/scene-budget-exhausted]
+             2 1 [:invalid :talent/not-held]]
+            [(get-in ps1 [:scene-talent-uses :passive-scrutiny])
+             ps-dup ps-still-dup
+             (:scene-entry-id ps-reenter)
+             (get-in ps-reenter [:scene-talent-uses :passive-scrutiny])
+             ps-nonholder])
+     (check "C-16b Complication buy-off vs trait removal: PC +2 Threat, NPC -2 Threat, Momentum buy-off removed, Deliberate Motion 1 Mom"
+            [6 4 [:invalid :banked/wrong-side] [:invalid :banked/unknown-descriptor]
+             2 [:invalid :banked/wrong-side] 4 3 [:invalid :talent/not-held]]
+            [(get-in pc-buyoff-ok [:pools :threat])
+             (get-in pc-buyoff-ok [:pools :momentum])
+             pc-buyoff-wrong-side pc-buyoff-mom-gone
+             (get-in npc-buyoff-ok [:pools :threat])
+             npc-buyoff-wrong-side
+             (get-in pc-buyoff-talent [:pools :threat])
+             (get-in pc-buyoff-talent [:pools :momentum])
+             pc-buyoff-talent-not-held])
+     (check "C-16c Trait removal: 2 Mom, GM 2 Threat, Rapid Recovery +2 Threat@turn-start, D2 test fail stays active, D2+assist removes"
+            [:expired 2 :expired 2 :expired 4 6 :active :expired]
+            [(:status (traits/find-trait tr-rem-mom tr-id))
+             (get-in tr-rem-mom [:pools :momentum])
+             (:status (traits/find-trait tr-rem-gm tr-id))
+             (get-in tr-rem-gm [:pools :threat])
+             (:status (traits/find-trait tr-rem-talent inj-id))
+             (get-in tr-rem-talent [:pools :momentum])
+             (get-in tr-rem-talent [:pools :threat])
+             (:status (traits/find-trait tr-rem-d2-fail tr-id))
+             (:status (traits/find-trait tr-rem-d2-assist tr-id))])
+     (check "C-17 GM env-effect: next-round fires nothing, free fiat logs 0 cost, priced atomic with trait, insufficient rejected"
+            [0 4 1 4 2 true [:invalid :pool/insufficient] true]
+            [(count (get-in env-after-round [:conflict :env-log]))
+             (get-in env-after-round [:pools :threat])
+             (count (get-in env-free [:conflict :env-log]))
+             (get-in env-free [:pools :threat])
+             (get-in env-priced [:pools :threat])
+             (boolean (some #(= "Blinding Sandstorm" (:label %)) (:traits env-priced)))
+             env-insuff
+             (true? (:gm-override? (first (get-in env-override [:conflict :env-log]))))])
+     (check "C-18 Off-conflict opposed test, extended task (2+Q, no invented penalty + Mom spend), and tangible asset transfer"
+            [true 1 3 5 :complete 1 0 [:invalid :asset/not-tangible] [:invalid :asset/same-character]]
+            [(:passed? (:last-skill-test opposed-off))
+             (:difficulty (:last-skill-test opposed-off))
+             (get-in ext-pass [:extended-tests :infiltrate :progress])
+             (get-in ext-done [:extended-tests :infiltrate :progress])
+             (get-in ext-done [:extended-tests :infiltrate :status])
+             (count (get-in xfer-ok [:characters :ally :assets]))
+             (count (filter #(= :crysknife (:id %)) (get-in xfer-ok [:characters :hero :assets])))
+             xfer-intang xfer-same])
+     (check "C-19 Conflict transition: rejects unresolved combatants/placements; generation guard blocks stale pending intent"
+            [#{:skirmish :intrigue}
+             [:invalid :conflict/unresolved-combatants]
+             [:invalid :conflict/unresolved-placements]
+             :skirmish :alley 1]
+            [(get-in conf-esp [:conflict :secondary-types])
+             tr-unres-c tr-unres-a
+             (get-in stale-camp [:conflict :type])
+             (get-in stale-camp [:conflict :asset-zones :agent])
+             (count (get-in stale-camp [:conflict :transition-history]))])
+     (check "C-20 Post-roll die: disabled by default; when opt-in, preserves & banks new complications + uses [1 2 3] ladder + surplus"
+            [[:invalid :test/postroll-die-disabled]
+             2 2
+             true 7 2 2]
+            [pr-disabled-code
+             (:complications (:last-skill-test pr-rolled-comp))
+             (count (filter #(= :complication (:kind (second %))) (:banked-items pr-rolled-comp)))
+             (:passed? (:last-skill-test pr-resolved-pass))
+             (get-in pr-resolved-pass [:pools :threat])
+             (:complications (:last-skill-test pr-resolved-newcomp))
+             (count (filter #(= :complication (:kind (second %))) (:banked-items pr-resolved-newcomp)))])
+     (check "C-21 Fresh Momentum overflow -> extended task without double-credit; opt-in allocate-surplus single spend"
+            [6 2 6 nil 2 6
+             [:invalid :test/distributed-successes-disabled]
+             0 1 [:invalid :test/bad-allocation]]
+            [(get-in ov-res [:pools :momentum])
+             (get-in ov-res [:fresh-momentum :amount])
+             (get-in ov-spent [:pools :momentum])
+             (:fresh-momentum ov-spent)
+             (get-in ov-spent [:extended-tests :clock-1 :progress])
+             (get-in ov-cleared [:pools :momentum])
+             alloc-disabled
+             (get-in alloc-ok [:pools :momentum])
+             (count (filter #(= :distributed-successes (:reason %)) (:pool-ledger alloc-ok)))
+             alloc-bad-clock])
+     (check "C-22 GM 2-Threat trait create/change atomic (fixed price, free-text severity); lasting defeat pinned & post-defeat only"
+            [2 "grievous" 0 "Leg splinted"
+             :invalid 1 0
+             [:invalid :conflict/not-defeated]
+             [:invalid :conflict/lasting-must-be-pinned]
+             :active :pinned true]
+            [(get-in gm-tr-ok [:pools :threat])
+             (:severity (:last-trait gm-tr-ok))
+             (get-in gm-tr-chg [:pools :threat])
+             (:label (traits/find-trait gm-tr-chg gm-tr-id))
+             (first gm-tr-insuff-res)
+             (get-in gm-tr-insuff-base [:pools :threat])
+             (count (:traits gm-tr-insuff-base))
+             ld-not-def ld-scene-end
+             (:status ld-trait) (:expiry ld-trait) (:pinned? ld-trait)])]))
+
+(defn cluster-c-review-checks [dataset]
+  (let [ev (fn [p cmd] (second (character/step dataset p cmd)))
+        code-of (fn [p cmd]
+                  (let [r (character/step dataset p cmd)]
+                    [(first r) (:code (second r))]))
+        k-ev (fn [p cmd] (second (conflict/step dataset p cmd)))
+        k-code (fn [p cmd]
+                 (let [r (conflict/step dataset p cmd)]
+                   [(first r) (:code (second r))]))
+        hero {:id :hero :name "Hero" :mode :planned :complete? true
+              :determination 1 :declared-traits ["Noble Bearing"]
+              :skills {:battle 6 :communicate 6 :discipline 6 :move 6 :understand 6}
+              :drives {:duty {:rating 6 :statement "I serve my House." :status :active}
+                       :faith {:rating 5 :statement "" :status :active}
+                       :justice {:rating 5 :statement "" :status :active}
+                       :power {:rating 4 :statement "" :status :active}
+                       :truth {:rating 4 :statement "" :status :active}}
+              :focuses [{:skill :discipline :label "Observation"}
+                        {:skill :move :label "Stealth"}]
+              :talents [{:id :deliberate-motion} {:id :rapid-recovery}]
+              :assets [{:id :blade :label "Blade" :tangible? true :quality 1}
+                       {:id nil :label "" :tangible? true :quality 0}]}
+        ally {:id :ally :name "Ally" :mode :planned :complete? true
+              :determination 1
+              :skills {:battle 5 :communicate 5 :discipline 5 :move 5 :understand 5}
+              :drives {:duty {:rating 5 :statement "" :status :active}
+                       :faith {:rating 4 :statement "" :status :active}
+                       :justice {:rating 4 :statement "" :status :active}
+                       :power {:rating 4 :statement "" :status :active}
+                       :truth {:rating 4 :statement "" :status :active}}
+              :focuses [] :talents [] :assets []}
+        foe {:id :foe :name "Foe" :mode :planned :complete? true :npc? true :side :enemy
+             :determination 0
+             :skills {:battle 5 :communicate 5 :discipline 5 :move 5 :understand 5}
+             :drives {:duty {:rating 5 :statement "" :status :active}
+                      :faith {:rating 4 :statement "" :status :active}
+                      :justice {:rating 4 :statement "" :status :active}
+                      :power {:rating 4 :statement "" :status :active}
+                      :truth {:rating 4 :statement "" :status :active}}
+             :focuses [] :talents [] :assets []}
+        base (-> (character/new-party)
+                 (assoc :characters {:hero hero :ally ally :foe foe}
+                        :order [:hero :ally :foe]
+                        :active-id :hero
+                        :pools {:momentum 4 :threat 4})
+                 (character/normalize-party))
+
+        ;; R-1 (Finding #1): Public :trait/remove cannot forge :test-removal or :price-override?
+        w-tr (ev base {:type :trait/create :spec {:label "Stunned" :scope :scene :delta 1 :route :declared}})
+        tid (get-in w-tr [:last-trait :id])
+        r1-forge-test (code-of w-tr {:type :trait/remove :trait-id tid :route :test-removal})
+        r1-forge-paid (code-of w-tr {:type :trait/remove :trait-id tid :route :momentum-spend :price-override? true})
+        r1-legit (-> w-tr
+                     (ev {:type :test/declare :skill :discipline :drive :duty
+                          :intent {:kind :remove-trait :trait-id tid}})
+                     (ev {:type :test/resolve :dice [4 5]}))
+
+        ;; R-2 (Finding #2): Post-commit die flipping failure -> pass applies intent once (trait + conflict)
+        pr-base (assoc base :pool-policy {:allow-postroll-die? true})
+        r2-trait-fail (-> (ev pr-base {:type :trait/create :spec {:label "Entangled" :scope :scene :delta 1 :route :declared}})
+                          (as-> p
+                            (let [id (get-in p [:last-trait :id])]
+                              (-> p
+                                  (ev {:type :test/declare :skill :move :drive :duty
+                                       :intent {:kind :remove-trait :trait-id id}})
+                                  (ev {:type :test/resolve :dice [5 20]}))))) ;; 1 succ vs D2 -> fail, 1 comp
+        r2-tid (get-in r2-trait-fail [:last-trait :id])
+        r2-trait-pass (ev r2-trait-fail {:type :test/buy-postroll-die :payment :threat :die 4}) ;; +1 succ -> pass!
+        ;; Conflict move fail -> post-commit die flips to pass -> asset moves, no dup comps
+        r2-conf (k-ev pr-base {:type :conflict/start
+                               :spec {:type :skirmish
+                                      :zones (conflict/zone-graph :skirmish {:z0 #{:z1} :z1 #{:z0}})
+                                      :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :z0}
+                                                   :foe {:side :enemy :tier :notable :skill 5 :zone :z1}}
+                                      :assets {:blade {:owner :hero :quality 1 :label "Blade"}}
+                                      :asset-zones {:blade :z0}}})
+        r2-c1 (second (router/campaign-step
+                       dataset {:campaign/active? true :session {} :party r2-conf}
+                       {:type :conflict/declare-move
+                        :spec {:asset-id :blade :path [:z1] :approach :subtly
+                               :test-spec {:char-id :hero :skill :move :drive :duty}}}))
+        r2-c2 (second (router/campaign-step dataset r2-c1 {:type :test/resolve :dice [5 20]})) ;; fail, 1 comp
+        r2-c3 (second (router/campaign-step dataset r2-c2 {:type :test/buy-postroll-die :payment :threat :die 4})) ;; pass!
+        ;; Stale conflict after transition: post-commit pass must NOT move asset in new conflict
+        r2-c-trans (second (router/campaign-step
+                            dataset r2-c2
+                            {:type :conflict/transition
+                             :spec {:to-type :dueling
+                                    :zones (conflict/zone-graph :dueling {:guard #{:body} :body #{:guard}})
+                                    :combatant-zones {:hero :guard :foe :body}
+                                    :asset-zones {:blade :guard}}}))
+        r2-c-stale (second (router/campaign-step dataset r2-c-trans {:type :test/buy-postroll-die :payment :threat :die 4}))
+
+        ;; R-3 (Finding #3 & #8b): Surplus allocation cannot double-spend after other spends; fresh-only logs 1 audit entry; string amount rejected
+        al-base (-> (assoc base :pool-policy {:allow-distributed-successes? true})
+                    (ev {:type :pool/adjust :pool :momentum :delta 1}))
+        al-res (-> al-base
+                   (ev {:type :test/declare :skill :discipline :drive :duty
+                        :base-difficulty 1 :focus? true :focus-label "Observation"})
+                   (ev {:type :test/resolve :dice [2 2]})) ;; 3 surplus -> Mom 6 + fresh 2
+        ;; Spend 2 on obtain-information (drains fresh 2 -> remaining surplus 1, Mom still 6)
+        al-info (ev al-res {:type :test/spend-surplus :on :obtain-information :amount 2 :label "Scout"})
+        al-dbl (code-of al-info {:type :test/allocate-surplus :allocations [{:to :ally :amount 2}]})
+        al-one (ev al-info {:type :test/allocate-surplus :allocations [{:to :ally :amount 1}]})
+        ;; Fresh-only allocation (spend 2 directly from fresh 2 -> Mom stays 6, fresh nil, 1 ledger entry!)
+        al-fresh (ev al-res {:type :test/allocate-surplus :allocations [{:to :ally :amount 2}]})
+        al-fresh-entries (filter #(= :distributed-successes (:reason %)) (:pool-ledger al-fresh))
+        ;; String amount returns [:invalid :test/bad-allocation], never throws
+        al-str (code-of al-res {:type :test/allocate-surplus :allocations [{:to :ally :amount "2"}]})
+
+        ;; R-4 (Finding #4): Extended task Quality 2 + complication: no invented penalty vs explicit GM penalty
+        ex-base (-> base
+                    (ev {:type :extended/start :id :t-no-pen :label "Task A" :requirement 10})
+                    (ev {:type :extended/start :id :t-gm-pen :label "Task B" :requirement 10}))
+        ex-no-pen (-> ex-base
+                      (ev {:type :test/declare :skill :discipline :drive :duty :base-difficulty 1
+                           :extended-task-id :t-no-pen :asset-quality 2})
+                      (ev {:type :test/resolve :dice [4 20]})) ;; pass + comp -> 2 + 2 = 4!
+        ex-gm-pen (-> ex-base
+                      (ev {:type :test/declare :skill :discipline :drive :duty :base-difficulty 1
+                           :extended-task-id :t-gm-pen :asset-quality 2})
+                      (ev {:type :test/resolve :dice [4 20] :extended-complication-penalty 2})) ;; 2 + 2 - 2 = 2!
+        ex-bad-pen (let [d (ev ex-base {:type :test/declare :skill :discipline :drive :duty :base-difficulty 1
+                                        :extended-task-id :t-gm-pen :asset-quality 2})]
+                     (code-of d {:type :test/resolve :dice [4 20] :extended-complication-penalty -1}))
+
+        ;; R-5 (Finding #5): Lasting wound single canonical source + permanent not D2 curable
+        c-ld0 (-> (k-ev base {:type :conflict/start
+                              :spec {:type :dueling
+                                     :zones (conflict/zone-graph :dueling {:g #{:b} :b #{:g}})
+                                     :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :g}
+                                                  :foe {:side :enemy :tier :notable :skill 5 :zone :b}}}})
+                  (assoc-in [:conflict :combatants :hero :status] :defeated))
+        c-ld1 (k-ev c-ld0 {:type :conflict/inflict-lasting-defeat
+                           :spec {:victor-id :foe :target-id :hero :trait "Severed tendon"
+                                  :permanent? true}})
+        ld-tid (get-in c-ld1 [:last-trait :id])
+        r5-d2-rej (code-of c-ld1 {:type :test/declare :skill :understand :drive :duty
+                                  :intent {:kind :remove-trait :trait-id ld-tid}})
+        c-ld2 (ev c-ld1 {:type :trait/remove :trait-id ld-tid :route :gm-threat-spend})
+
+        ;; R-6 & R-9 (Findings #6 & #9): Cyclic attachment, free Keep reset, dropped combatant trait, pending-defeat-quality
+        c-tr0 (-> (k-ev base {:type :conflict/start
+                              :spec {:type :espionage
+                                     :zones (conflict/zone-graph :espionage {:court #{:vault} :vault #{:court}})
+                                     :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :court}
+                                                  :foe {:side :enemy :tier :notable :skill 5 :zone :vault
+                                                        :status :pending-defeat :pending-defeat-quality 3}}
+                                     :assets {:a1 {:owner :hero :quality 1 :label "A1"}
+                                              :a2 {:owner :hero :quality 1 :label "A2"}}
+                                     :asset-zones {:a1 :court :a2 :court}}})
+                  (assoc-in [:conflict :keep-initiative-cost] 0)
+                  (ev {:type :trait/create :spec {:label "Foe marked" :scope :combatant :target-id :foe
+                                                  :delta 1 :route :declared}}))
+        foe-tid (get-in c-tr0 [:last-trait :id])
+        r6-cycle (k-code c-tr0 {:type :conflict/transition
+                                :spec {:to-type :skirmish
+                                       :zones (conflict/zone-graph :skirmish {:alley #{:roof} :roof #{:alley}})
+                                       :combatant-zones {:hero :alley :foe :roof}
+                                       :asset-placements {:a1 [:attached :a2] :a2 [:attached :a1]}}})
+        r6-ok (k-ev c-tr0 {:type :conflict/transition
+                           :spec {:to-type :skirmish
+                                  :zones (conflict/zone-graph :skirmish {:alley #{:roof} :roof #{:alley}})
+                                  :combatant-zones {:hero :alley :foe :roof}
+                                  :asset-zones {:a1 :alley :a2 :alley}}})
+        ;; Resist defeat on retained :foe uses preserved :pending-defeat-quality 3 (cost 1+3=4 Threat), even though :last-attacking-quality reset to 0!
+        r9-resist (k-ev r6-ok {:type :conflict/resist-defeat :spec {:target-id :foe :payment-type :threat}})
+        ;; Dropping :foe expires its unpinned :combatant trait
+        r9-drop (k-ev c-tr0 {:type :conflict/transition
+                             :spec {:to-type :skirmish
+                                    :zones (conflict/zone-graph :skirmish {:alley #{:roof} :roof #{:alley}})
+                                    :combatant-zones {:hero :alley}
+                                    :drop-combatants [:foe]
+                                    :asset-zones {:a1 :alley :a2 :alley}}})
+
+        ;; R-7 (Finding #7): Deliberate Motion rejects non-Move skill; Rapid Recovery rejects non-injury, wrong timing, 2nd use/scene
+        battle-comp (ev base {:type :banked/add :kind :complication :actor-id :hero
+                              :label "Slip" :source {:kind :pending-test :skill :battle}})
+        r7-dm-bad-skill (code-of battle-comp {:type :banked/apply :item-id :item-1
+                                              :descriptor :buyoff-complication-pc
+                                              :talent-id :deliberate-motion})
+        r7-rr-non-inj (code-of w-tr {:type :trait/remove :trait-id tid :route :momentum-spend
+                                     :timing :turn-start :gm-attested-turn-start? true
+                                     :talent-id :rapid-recovery})
+        w-inj2 (-> base
+                   (ev {:type :trait/create :spec {:label "Cut 1" :scope :character :target-id :hero :delta 1 :route :declared :injury? true}})
+                   (ev {:type :trait/create :spec {:label "Cut 2" :scope :character :target-id :hero :delta 1 :route :declared :injury? true}}))
+        inj1-id (:id (first (:traits w-inj2)))
+        inj2-id (:id (second (:traits w-inj2)))
+        r7-rr-bad-time (code-of w-inj2 {:type :trait/remove :trait-id inj1-id :route :momentum-spend
+                                        :talent-id :rapid-recovery})
+        r7-rr-once (ev w-inj2 {:type :trait/remove :trait-id inj1-id :route :momentum-spend
+                               :timing :turn-start :gm-attested-turn-start? true
+                               :talent-id :rapid-recovery})
+        r7-rr-twice (code-of r7-rr-once {:type :trait/remove :trait-id inj2-id :route :momentum-spend
+                                         :timing :turn-start :gm-attested-turn-start? true
+                                         :talent-id :rapid-recovery})
+
+        ;; R-8a (Finding #8a): :asset/transfer requires selector (cannot match nil)
+        r8-no-sel (code-of base {:type :asset/transfer :from :hero :to :ally})
+
+        ;; R-10 (Finding #10): :remove-trait rejects base < 2 without :gm-override? true; allows modifier or explicit override
+        r10-low (code-of w-tr {:type :test/declare :skill :discipline :drive :duty
+                               :base-difficulty 1 :intent {:kind :remove-trait :trait-id tid}})
+        r10-mod (-> w-tr
+                    (ev {:type :test/declare :skill :discipline :drive :duty
+                         :intent {:kind :remove-trait :trait-id tid}})
+                    (ev {:type :test/add-difficulty :delta -1 :kind :asset :label "Medkit"}))
+        r10-ov (ev w-tr {:type :test/declare :skill :discipline :drive :duty
+                         :base-difficulty 1 :gm-override? true
+                         :intent {:kind :remove-trait :trait-id tid}})]
+    [(check "R-1 Public :trait/remove rejects forged :test-removal and :price-override?; passed D2 test removes"
+            [[:invalid :trait/unverified-test-removal]
+             [:invalid :trait/unpaid-price-override]
+             :expired]
+            [r1-forge-test r1-forge-paid
+             (:status (traits/find-trait r1-legit tid))])
+     (check "R-2 Post-commit die fail->pass applies trait & conflict intent once without dup comps, respects generation"
+            [:expired 1 :z1 1 :guard]
+            [(:status (traits/find-trait r2-trait-pass r2-tid))
+             (count (filter #(= :complication (:kind (second %))) (:banked-items r2-trait-pass)))
+             (get-in (:party r2-c3) [:conflict :asset-zones :blade])
+             (count (filter #(= :complication (:kind (second %))) (:banked-items (:party r2-c3))))
+             (get-in (:party r2-c-stale) [:conflict :asset-zones :blade])])
+     (check "R-3 Surplus allocation: blocks double-spend after other spends; fresh-only logs 1 audit entry; string amount invalid"
+            [[:invalid :test/exceeds-surplus] 5 6 nil 1 true [:invalid :test/bad-allocation]]
+            [al-dbl
+             (get-in al-one [:pools :momentum])
+             (get-in al-fresh [:pools :momentum])
+             (:fresh-momentum al-fresh)
+             (count al-fresh-entries)
+             (character/ledger-invariants-hold? al-fresh)
+             al-str])
+     (check "R-4 Extended task Quality 2 + complication: 4 pts without GM penalty, 2 pts with GM penalty 2, negative rejected"
+            [4 2 [:invalid :extended/bad-penalty]]
+            [(get-in ex-no-pen [:extended-tests :t-no-pen :progress])
+             (get-in ex-gm-pen [:extended-tests :t-gm-pen :progress])
+             ex-bad-pen])
+     (check "R-5 Lasting wound single source of truth: visible in effective-traits, not duped in :declared-traits, permanent blocks D2, removal cleans effective-traits"
+            [true ["Noble Bearing"] [:invalid :trait/permanent-not-d2-curable]
+             false ["Noble Bearing"]]
+            [(boolean (some #(= "Severed tendon" %) (character/effective-traits dataset (get-in c-ld1 [:characters :hero]))))
+             (get-in c-ld1 [:characters :hero :declared-traits])
+             r5-d2-rej
+             (boolean (some #(= "Severed tendon" %) (character/effective-traits dataset (get-in c-ld2 [:characters :hero]))))
+             (get-in c-ld2 [:characters :hero :declared-traits])])
+     (check "R-6 & R-9 Transition: rejects cyclic attachment atomically, resets keep-cost to 2, preserves pending-defeat-quality, expires dropped combatant trait"
+            [[:invalid :conflict/cyclic-attachment]
+             2 0 3 0 :expired]
+            [r6-cycle
+             (get-in r6-ok [:conflict :keep-initiative-cost])
+             (get-in r6-ok [:conflict :last-attacking-quality])
+             (get-in r6-ok [:conflict :combatants :foe :pending-defeat-quality])
+             (get-in r9-resist [:pools :threat])
+             (:status (traits/find-trait r9-drop foe-tid))])
+     (check "R-7 Shipped talent condition guards: Deliberate Motion Move-only; Rapid Recovery injury+turn-start+1/scene"
+            [[:invalid :talent/condition-not-met]
+             [:invalid :talent/condition-not-met]
+             [:invalid :talent/turn-start-unverified]
+             :expired
+             [:invalid :talent/scene-budget-exhausted]]
+            [r7-dm-bad-skill r7-rr-non-inj r7-rr-bad-time
+             (:status (traits/find-trait r7-rr-once inj1-id))
+             r7-rr-twice])
+     (check "R-8a & R-10 :asset/transfer requires selector; :remove-trait enforces base D2 unless explicit :gm-override?"
+            [[:invalid :asset/missing-selector]
+             [:invalid :trait/removal-base-difficulty]
+             2 1 true]
+            [r8-no-sel r10-low
+             (get-in r10-mod [:pending-test 1 :difficulty :base])
+             (get-in r10-ov [:pending-test 1 :difficulty :base])
+             (true? (get-in r10-ov [:pending-test 1 :difficulty :gm-override?]))])]))
+
+(defn cluster-c-round2-review-checks [dataset]
+  (let [ev (fn [p cmd] (second (character/step dataset p cmd)))
+        code-of (fn [p cmd]
+                  (let [r (character/step dataset p cmd)]
+                    [(first r) (:code (second r))]))
+        k-ev (fn [p cmd] (second (conflict/step dataset p cmd)))
+        k-code (fn [p cmd]
+                 (let [r (conflict/step dataset p cmd)]
+                   [(first r) (:code (second r))]))
+        hero {:id :hero :name "Hero" :mode :planned :complete? true
+              :determination 1
+              :skills {:battle 6 :communicate 6 :discipline 6 :move 6 :understand 6}
+              :drives {:duty {:rating 6 :statement "Serve." :status :active}
+                       :faith {:rating 5 :statement "" :status :active}
+                       :justice {:rating 5 :statement "" :status :active}
+                       :power {:rating 4 :statement "" :status :active}
+                       :truth {:rating 4 :statement "" :status :active}}
+              :focuses [{:skill :discipline :label "Observation"}]
+              :talents [{:id :deliberate-motion} {:id :rapid-recovery}]
+              :assets [{:id :blade-1 :label "Blade" :tangible? true :quality 1}
+                       {:id :blade-2 :label "Blade" :tangible? true :quality 2}]}
+        ally {:id :ally :name "Ally" :mode :planned :complete? true
+              :determination 1
+              :skills {:battle 5 :communicate 5 :discipline 5 :move 5 :understand 5}
+              :drives {:duty {:rating 5 :statement "" :status :active}
+                       :faith {:rating 4 :statement "" :status :active}
+                       :justice {:rating 4 :statement "" :status :active}
+                       :power {:rating 4 :statement "" :status :active}
+                       :truth {:rating 4 :statement "" :status :active}}
+              :focuses [] :talents [{:id :rapid-recovery}] :assets []}
+        foe {:id :foe :name "Foe" :mode :planned :complete? true :npc? true :side :enemy
+             :determination 0
+             :skills {:battle 5 :communicate 5 :discipline 5 :move 5 :understand 5}
+             :drives {:duty {:rating 5 :statement "" :status :active}
+                      :faith {:rating 4 :statement "" :status :active}
+                      :justice {:rating 4 :statement "" :status :active}
+                      :power {:rating 4 :statement "" :status :active}
+                      :truth {:rating 4 :statement "" :status :active}}
+             :focuses [] :talents [{:id :deliberate-motion} {:id :rapid-recovery}] :assets []}
+        base (-> (character/new-party)
+                 (assoc :characters {:hero hero :ally ally :foe foe}
+                        :order [:hero :ally :foe]
+                        :active-id :hero
+                        :pools {:momentum 4 :threat 4})
+                 (character/normalize-party))
+
+        ;; R2-1 (Finding #1 + Round 3 #1): Core talent prices for PCs, opposing NPCs (Threat spends), and allied NPC ruling
+        dm-move (ev base {:type :banked/add :kind :complication :actor-id :hero
+                          :label "Loose scree" :source {:kind :pending-test :skill :move}})
+        r2-dm-ok (ev dm-move {:type :banked/apply :item-id :item-1
+                              :descriptor :buyoff-complication-pc
+                              :talent-id :deliberate-motion})
+        r2-dm-nomom (code-of (assoc-in dm-move [:pools :momentum] 0)
+                             {:type :banked/apply :item-id :item-1
+                              :descriptor :buyoff-complication-pc
+                              :talent-id :deliberate-motion})
+        ;; Opposing NPC Deliberate Motion spends 1 Threat (Core Stilgar statblock)
+        dm-foe (ev base {:type :banked/add :kind :complication :actor-id :foe
+                         :label "Guard slips" :source {:kind :pending-test :skill :move}})
+        r2-dm-enemy (ev dm-foe {:type :banked/apply :item-id :item-1
+                                :descriptor :buyoff-complication-npc
+                                :talent-id :deliberate-motion})
+        r2-dm-enemy-nothreat (code-of (assoc-in dm-foe [:pools :threat] 0)
+                                      {:type :banked/apply :item-id :item-1
+                                       :descriptor :buyoff-complication-npc
+                                       :talent-id :deliberate-motion})
+        r2-dm-enemy-noaccess (code-of (assoc-in dm-foe [:characters :foe :pool-access] [:pool/none])
+                                      {:type :banked/apply :item-id :item-1
+                                       :descriptor :buyoff-complication-npc
+                                       :talent-id :deliberate-motion})
+        ;; Opposing NPC Rapid Recovery spends 2 Threat (Wormsign Quickstart conversion)
+        rr-foe-inj (ev base {:type :trait/create :spec {:label "Foe wound" :scope :character
+                                                        :target-id :foe :delta 1 :route :declared
+                                                        :injury? true}})
+        rr-foe-tid (get-in rr-foe-inj [:last-trait :id])
+        r2-rr-enemy (ev rr-foe-inj {:type :trait/remove
+                                    :trait-id rr-foe-tid
+                                    :actor-id :foe :route :momentum-spend
+                                    :timing :turn-start :gm-attested-turn-start? true
+                                    :talent-id :rapid-recovery})
+        r2-rr-enemy-nothreat (code-of (assoc-in rr-foe-inj [:pools :threat] 1)
+                                      {:type :trait/remove
+                                       :trait-id rr-foe-tid
+                                       :actor-id :foe :route :momentum-spend
+                                       :timing :turn-start :gm-attested-turn-start? true
+                                       :talent-id :rapid-recovery})
+        r2-rr-enemy-noaccess (code-of (assoc-in rr-foe-inj [:characters :foe :pool-access] [:pool/none])
+                                      {:type :trait/remove
+                                       :trait-id rr-foe-tid
+                                       :actor-id :foe :route :momentum-spend
+                                       :timing :turn-start :gm-attested-turn-start? true
+                                       :talent-id :rapid-recovery})
+        ;; Allied NPC Rapid Recovery is ambiguous in the books -> requires explicit GM ruling
+        allied-npc (assoc ally :id :retainer :npc? true :side :ally)
+        rr-allied-base (-> base
+                           (assoc-in [:characters :retainer] allied-npc)
+                           (ev {:type :trait/create :spec {:label "Retainer cut" :scope :character
+                                                           :target-id :retainer :delta 1 :route :declared
+                                                           :injury? true}}))
+        rr-allied-tid (get-in rr-allied-base [:last-trait :id])
+        r2-rr-allied-ruling (code-of rr-allied-base {:type :trait/remove
+                                                    :trait-id rr-allied-tid :actor-id :retainer
+                                                    :route :momentum-spend :timing :turn-start
+                                                    :gm-attested-turn-start? true
+                                                    :talent-id :rapid-recovery})
+        r2-rr-allied-ov (ev rr-allied-base {:type :trait/remove
+                                            :trait-id rr-allied-tid :actor-id :retainer
+                                            :route :momentum-spend :timing :turn-start
+                                            :gm-attested-turn-start? true :gm-override? true
+                                            :talent-id :rapid-recovery})
+        ;; Rapid Recovery: 2nd Resist Defeat allowed in one conflict, 3rd rejected
+        rr-conf (-> (k-ev base {:type :conflict/start
+                                :spec {:type :dueling
+                                       :zones (conflict/zone-graph :dueling {:g #{:b} :b #{:g}})
+                                       :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :g
+                                                           :status :pending-defeat :pending-defeat-quality 0}
+                                                    :foe {:side :enemy :tier :notable :skill 5 :zone :b}}}})
+                    (assoc-in [:pools :momentum] 6))
+        rr-res1 (k-ev rr-conf {:type :conflict/resist-defeat :spec {:target-id :hero :payment-type :momentum}})
+        rr-res2 (-> (assoc-in rr-res1 [:conflict :combatants :hero :status] :pending-defeat)
+                    (k-ev {:type :conflict/resist-defeat :spec {:target-id :hero :payment-type :momentum}}))
+        rr-res3 (-> (assoc-in rr-res2 [:conflict :combatants :hero :status] :pending-defeat)
+                    (k-code {:type :conflict/resist-defeat :spec {:target-id :hero :payment-type :momentum}}))
+
+        ;; R2-2 (Finding #2): Provenance, per-actor budget, active-actor turn-start, trait ownership
+        r2-dm-actor-mismatch (code-of dm-move {:type :banked/apply :item-id :item-1
+                                               :descriptor :buyoff-complication-pc
+                                               :actor-id :ally
+                                               :talent-id :deliberate-motion})
+        dm-battle (ev base {:type :banked/add :kind :complication :actor-id :hero
+                            :label "Parry slip" :source {:kind :pending-test :skill :battle}})
+        r2-dm-skill-forge (code-of dm-battle {:type :banked/apply :item-id :item-1
+                                              :descriptor :buyoff-complication-pc
+                                              :skill :move
+                                              :talent-id :deliberate-motion})
+        dm-noskill (ev base {:type :banked/add :kind :complication :actor-id :hero
+                             :label "Unprovenanced"})
+        r2-dm-noskill-forge (code-of dm-noskill {:type :banked/apply :item-id :item-1
+                                                 :descriptor :buyoff-complication-pc
+                                                 :skill :move
+                                                 :talent-id :deliberate-motion})
+        ;; Per-actor Rapid Recovery budget: :hero uses theirs, :ally still has theirs; :ally cannot remove :hero's injury
+        both-inj (-> base
+                     (ev {:type :trait/create :spec {:label "Hero cut" :scope :character :target-id :hero :delta 1 :route :declared :injury? true}})
+                     (ev {:type :trait/create :spec {:label "Ally cut" :scope :character :target-id :ally :delta 1 :route :declared :injury? true}}))
+        h-inj-id (:id (first (:traits both-inj)))
+        a-inj-id (:id (second (:traits both-inj)))
+        r2-rr-other-owner (code-of both-inj {:type :trait/remove :trait-id h-inj-id :actor-id :ally
+                                             :route :momentum-spend :timing :turn-start
+                                             :gm-attested-turn-start? true :talent-id :rapid-recovery})
+        r2-rr-hero-used (ev both-inj {:type :trait/remove :trait-id h-inj-id :actor-id :hero
+                                      :route :momentum-spend :timing :turn-start
+                                      :gm-attested-turn-start? true :talent-id :rapid-recovery})
+        r2-rr-ally-ok (ev r2-rr-hero-used {:type :trait/remove :trait-id a-inj-id :actor-id :ally
+                                           :route :momentum-spend :timing :turn-start
+                                           :gm-attested-turn-start? true :talent-id :rapid-recovery})
+        ;; Conflict active-actor turn-start verification (without :gm-attested-turn-start?)
+        rr-turn-conf (-> (k-ev base {:type :conflict/start
+                                     :spec {:type :skirmish
+                                            :zones (conflict/zone-graph :skirmish {:z0 #{:z1} :z1 #{:z0}})
+                                            :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :z0}
+                                                         :foe {:side :enemy :tier :notable :skill 5 :zone :z1}}}})
+                         (ev {:type :trait/create :spec {:label "Burn" :scope :character :target-id :hero
+                                                         :delta 1 :route :declared :injury? true}}))
+        burn-id (get-in rr-turn-conf [:last-trait :id])
+        r2-rr-wrong-turn (code-of (assoc-in rr-turn-conf [:conflict :active-actor] :foe)
+                                  {:type :trait/remove :trait-id burn-id :actor-id :hero
+                                   :route :momentum-spend :timing :turn-start :talent-id :rapid-recovery})
+        r2-rr-active-turn (ev (assoc-in rr-turn-conf [:conflict :active-actor] :hero)
+                              {:type :trait/remove :trait-id burn-id :actor-id :hero
+                               :route :momentum-spend :timing :turn-start :talent-id :rapid-recovery})
+
+        ;; R2-3 (Finding #3): :test/amend enforces :remove-trait D2 guard both ways; :trait/expire records :gm-admin
+        w-tr (ev base {:type :trait/create :spec {:label "Pinned down" :scope :scene :delta 1 :route :declared}})
+        tid (get-in w-tr [:last-trait :id])
+        r2-amend-lower (-> w-tr
+                           (ev {:type :test/declare :skill :discipline :drive :duty
+                                :intent {:kind :remove-trait :trait-id tid}})
+                           (code-of {:type :test/amend :base-difficulty 0}))
+        r2-amend-intent (-> w-tr
+                            (ev {:type :test/declare :skill :discipline :drive :duty :base-difficulty 0})
+                            (code-of {:type :test/amend :intent {:kind :remove-trait :trait-id tid}}))
+        r2-amend-ov (-> w-tr
+                        (ev {:type :test/declare :skill :discipline :drive :duty :base-difficulty 0})
+                        (ev {:type :test/amend :gm-override? true :intent {:kind :remove-trait :trait-id tid}}))
+        r2-expired (ev w-tr {:type :trait/expire :trait-id tid :reason :scene-end})
+
+        ;; R2-4 (Finding #4): Pre-commit post-roll die on passing opposed test does NOT double-advance defeat track
+        r2-opp (-> (assoc base :pool-policy {:allow-postroll-die? true})
+                   (ev {:type :test/declare :actor-id :hero :skill :battle :drive :duty :base-difficulty 0})
+                   (ev {:type :test/add-participant :actor-id :foe :skill :battle :drive :duty
+                        :opponent? true :defeat-track {:progress 0 :requirement 5}})
+                   (ev {:type :test/roll :dice [4 5] :participant-dice {:foe [18 19]}})
+                   (ev {:type :test/buy-postroll-die :payment :threat :die 18})
+                   (ev {:type :test/commit}))
+
+        ;; R2-5 (Finding #5): Intervening Momentum spend shrinks surplus budget; closing window blocks lost cap overflow
+        r2-sbase (-> (assoc base :pool-policy {:allow-distributed-successes? true})
+                     (ev {:type :trait/create :spec {:label "Dazed" :scope :scene :delta 1 :route :declared}}))
+        s-tid (get-in r2-sbase [:last-trait :id])
+        ;; Base has 4 Momentum. Resolve D1 with 2 crits = 4 succ -> 3 surplus -> Mom 6 + fresh 1 (budget banked 2, fresh 1 = 3)
+        r2-sres (-> r2-sbase
+                    (ev {:type :test/declare :skill :discipline :drive :duty
+                         :base-difficulty 1 :focus? true :focus-label "Observation"})
+                    (ev {:type :test/resolve :dice [2 2]}))
+        ;; Intervening :trait/remove spends 2 Momentum (drains fresh 1 + banked 1 -> remaining budget 1)
+        r2-srem (ev r2-sres {:type :trait/remove :trait-id s-tid :route :momentum-spend})
+        r2-salloc-over (code-of r2-srem {:type :test/allocate-surplus :allocations [{:to :ally :amount 2}]})
+        r2-salloc-ok (ev r2-srem {:type :test/allocate-surplus :allocations [{:to :ally :amount 1}]})
+        ;; Closing window (:pool/end-scene) closes fresh overflow & clears :test-surplus-budget so lost overflow cannot be allocated
+        r2-sended (ev r2-sres {:type :pool/end-scene})
+        r2-salloc-closed (code-of r2-sended {:type :test/allocate-surplus :allocations [{:to :ally :amount 1}]})
+
+        ;; R2-6 (Finding #6): Malformed :allocations never throw, always return [:invalid :test/bad-allocation]
+        r2-bad-nil (code-of r2-sres {:type :test/allocate-surplus :allocations [nil]})
+        r2-bad-int (code-of r2-sres {:type :test/allocate-surplus :allocations 42})
+        r2-bad-map (code-of r2-sres {:type :test/allocate-surplus :allocations {:to :ally :amount 1}})
+        r2-bad-str (code-of r2-sres {:type :test/allocate-surplus :allocations [{:to :ally :amount "2"}]})
+
+        ;; R2-7 (Finding #7 + Round 3 #2 + Check-while-fixing):
+        ;; 7a: Pinned :combatant trait on dropped combatant detaches to :detached (NEVER :scene) and never applies to any actor
+        c-pin (-> (k-ev base {:type :conflict/start
+                              :spec {:type :skirmish
+                                     :zones (conflict/zone-graph :skirmish {:z0 #{:z1} :z1 #{:z0}})
+                                     :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :z0}
+                                                  :foe {:side :enemy :tier :notable :skill 5 :zone :z1}}}})
+                  (ev {:type :trait/create :spec {:label "Pinned Foe Mark" :scope :combatant :target-id :foe
+                                                  :expiry :pinned :delta 1 :route :declared}}))
+        pin-tid (get-in c-pin [:last-trait :id])
+        c-pin-drop (k-ev c-pin {:type :conflict/transition
+                                :spec {:to-type :dueling
+                                       :zones (conflict/zone-graph :dueling {:g #{:b} :b #{:g}})
+                                       :combatant-zones {:hero :g}
+                                       :drop-combatants [:foe]}})
+        detached-tr (traits/find-trait c-pin-drop pin-tid)
+        c-pin-decl (ev c-pin-drop {:type :test/declare :actor-id :hero :skill :battle :drive :duty})
+        detached-in-hero-menu? (boolean (some #(= (keyword (str "apply-trait-" (name pin-tid))) (:id %))
+                                              (:price-menu (projections/pending-test dataset c-pin-decl {}))))
+        ;; 7b: :asset/transfer conflicting selector rejected; :asset-id takes precedence over duplicate label
+        r2-xfer-conflict (code-of base {:type :asset/transfer :from :hero :to :ally
+                                        :asset-id :blade-1 :label "Wrong Label"})
+        r2-xfer-id (ev base {:type :asset/transfer :from :hero :to :ally :asset-id :blade-2})
+        ;; 7c: Post-commit die flipping failed :remove-trait after trait already removed settles cleanly
+        r2-already (-> (assoc base :pool-policy {:allow-postroll-die? true})
+                       (ev {:type :trait/create :spec {:label "Temp Snare" :scope :scene :delta 1 :route :declared}})
+                       (as-> p
+                         (let [id (get-in p [:last-trait :id])]
+                           (-> p
+                               (ev {:type :test/declare :skill :move :drive :duty
+                                    :intent {:kind :remove-trait :trait-id id}})
+                               (ev {:type :test/resolve :dice [5 20]})
+                               (ev {:type :trait/remove :trait-id id :route :momentum-spend})
+                               (ev {:type :test/buy-postroll-die :payment :threat :die 4})))))
+        ;; 7d: Lasting defeat defaults :permanent? false, stores :recovery-condition, requires :recovery-met? true for D2
+        ld-base (-> (k-ev base {:type :conflict/start
+                                :spec {:type :dueling
+                                       :zones (conflict/zone-graph :dueling {:g #{:b} :b #{:g}})
+                                       :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :g :status :defeated}
+                                                    :foe {:side :enemy :tier :notable :skill 5 :zone :b}}}})
+                    (k-ev {:type :conflict/inflict-lasting-defeat
+                           :spec {:victor-id :foe :target-id :hero :trait "Cracked rib"
+                                  :recovery-condition "After Suk medical care"}}))
+        ld-tr (:last-trait ld-base)
+        r2-ld-blocked (code-of ld-base {:type :test/declare :skill :understand :drive :duty
+                                        :intent {:kind :remove-trait :trait-id (:id ld-tr)}})
+        r2-ld-cured (-> ld-base
+                        (ev {:type :test/declare :skill :understand :drive :duty
+                             :intent {:kind :remove-trait :trait-id (:id ld-tr) :recovery-met? true}})
+                        (ev {:type :test/resolve :dice [4 5]}))
+
+        ;; R2-8 (Round 3 #3): GM override / recovery approval is bound to target :trait-id and never carries over on :test/amend
+        ov-base (-> ld-base
+                    (assoc-in [:conflict :combatants :ally] {:side :pc :tier :pc :skill 5 :zone :g :status :defeated})
+                    (assoc-in [:conflict :combatants :foe :status] :defeated)
+                    (ev {:type :trait/create :spec {:label "Trait A" :scope :scene :delta 1 :route :declared}})
+                    (k-ev {:type :conflict/inflict-lasting-defeat
+                           :spec {:victor-id :foe :target-id :ally :trait "Permanent Scar B" :permanent? true}})
+                    (ev {:type :trait/create :spec {:label "Trait C" :scope :scene :delta 1 :route :declared}})
+                    (k-ev {:type :conflict/inflict-lasting-defeat
+                           :spec {:victor-id :hero :target-id :foe :trait "Lasting Burn D"}}))
+        tr-a-id (:id (first (filter #(= "Trait A" (:label %)) (:traits ov-base))))
+        tr-b-id (:id (first (filter #(= "Permanent Scar B" (:label %)) (:traits ov-base))))
+        tr-c-id (:id (first (filter #(= "Trait C" (:label %)) (:traits ov-base))))
+        tr-d-id (:id (first (filter #(= "Lasting Burn D" (:label %)) (:traits ov-base))))
+        ;; Declare A with :gm-override? true at D1, then amend target to permanent B -> rejected!
+        ov-decl-a (ev ov-base {:type :test/declare :skill :understand :drive :duty
+                               :base-difficulty 1 :gm-override? true
+                               :intent {:kind :remove-trait :trait-id tr-a-id}})
+        r3-carry-perm (code-of ov-decl-a {:type :test/amend :intent {:kind :remove-trait :trait-id tr-b-id}})
+        ;; Amend target to ordinary C (still at D1) -> rejected (override cleared on target change)!
+        r3-carry-diff (code-of ov-decl-a {:type :test/amend :intent {:kind :remove-trait :trait-id tr-c-id}})
+        ;; Amending non-target field (skill) on A still preserves A's override
+        r3-same-target-ok (ev ov-decl-a {:type :test/amend :skill :discipline})
+        ;; Declare lasting trait (:id ld-tr) with :recovery-met? true, then amend target to lasting D -> rejected!
+        rec-decl-ld (ev ov-base {:type :test/declare :skill :understand :drive :duty
+                                 :recovery-met? true
+                                 :intent {:kind :remove-trait :trait-id (:id ld-tr)}})
+        r3-carry-rec (code-of rec-decl-ld {:type :test/amend :intent {:kind :remove-trait :trait-id tr-d-id}})]
+    [(check "R2-1 Core talent prices: PCs, opposing NPCs (1 Threat DM, 2 Threat RR, :pool/none blocked), allied NPC RR ruling, & 2nd Resist Defeat"
+            [3 4 [:invalid :pool/insufficient]
+             3 4 [:invalid :pool/insufficient] [:invalid :pool/no-pool-access]
+             :expired 2 4 [:invalid :pool/insufficient] [:invalid :pool/no-pool-access]
+             [:invalid :talent/allied-npc-ruling-required] :expired 6
+             :active 1 :active 2 [:invalid :conflict/already-resisted]]
+            [(get-in r2-dm-ok [:pools :momentum])
+             (get-in r2-dm-ok [:pools :threat])
+             r2-dm-nomom
+             (get-in r2-dm-enemy [:pools :threat])
+             (get-in r2-dm-enemy [:pools :momentum])
+             r2-dm-enemy-nothreat
+             r2-dm-enemy-noaccess
+             (:status (traits/find-trait r2-rr-enemy rr-foe-tid))
+             (get-in r2-rr-enemy [:pools :threat])
+             (get-in r2-rr-enemy [:pools :momentum])
+             r2-rr-enemy-nothreat
+             r2-rr-enemy-noaccess
+             r2-rr-allied-ruling
+             (:status (traits/find-trait r2-rr-allied-ov rr-allied-tid))
+             (get-in r2-rr-allied-ov [:pools :threat])
+             (get-in rr-res1 [:conflict :combatants :hero :status])
+             (get-in rr-res1 [:conflict :combatants :hero :resist-defeat-count])
+             (get-in rr-res2 [:conflict :combatants :hero :status])
+             (get-in rr-res2 [:conflict :combatants :hero :resist-defeat-count])
+             rr-res3])
+     (check "R2-2 Talent provenance, per-actor budget, ownership & active-actor turn-start"
+            [[:invalid :talent/actor-mismatch]
+             [:invalid :talent/skill-mismatch]
+             [:invalid :talent/condition-not-met]
+             [:invalid :talent/actor-mismatch]
+             :expired :expired
+             [:invalid :talent/turn-start-unverified]
+             :expired 6]
+            [r2-dm-actor-mismatch r2-dm-skill-forge r2-dm-noskill-forge
+             r2-rr-other-owner
+             (:status (traits/find-trait r2-rr-hero-used h-inj-id))
+             (:status (traits/find-trait r2-rr-ally-ok a-inj-id))
+             r2-rr-wrong-turn
+             (:status (traits/find-trait r2-rr-active-turn burn-id))
+             (get-in r2-rr-active-turn [:pools :threat])])
+     (check "R2-3 :test/amend enforces :remove-trait D2 guard both ways; :trait/expire records :gm-admin"
+            [[:invalid :trait/removal-base-difficulty]
+             [:invalid :trait/removal-base-difficulty]
+             true :gm-admin]
+            [r2-amend-lower r2-amend-intent
+             (true? (get-in r2-amend-ov [:pending-test 1 :difficulty :gm-override?]))
+             (:expiration-authority (traits/find-trait r2-expired tid))])
+     (check "R2-4 Pre-commit post-roll die on passing opposed test does NOT double-advance defeat track"
+            [true 2]
+            [(:passed? (:last-skill-test r2-opp))
+             (get-in r2-opp [:pending-test 1 :participants 0 :defeat-track :progress])])
+     (check "R2-5 Intervening Momentum spend shrinks surplus budget; closing window blocks lost cap overflow"
+            [[:invalid :test/exceeds-surplus] 4 nil [:invalid :test/exceeds-surplus]]
+            [r2-salloc-over
+             (get-in r2-salloc-ok [:pools :momentum])
+             (:test-surplus-budget r2-sended)
+             r2-salloc-closed])
+     (check "R2-6 Malformed :allocations return [:invalid :test/bad-allocation] without throwing"
+            [[:invalid :test/bad-allocation]
+             [:invalid :test/bad-allocation]
+             [:invalid :test/bad-allocation]
+             [:invalid :test/bad-allocation]]
+            [r2-bad-nil r2-bad-int r2-bad-map r2-bad-str])
+     (check "R2-7 Detach pinned dropped-combatant trait to :detached (never applies); :asset/transfer selector; already-inactive post-commit; non-permanent lasting defeat"
+            [:detached nil :foe false
+             [:invalid :asset/conflicting-selector] :blade-2
+             :resolved :trait-already-inactive
+             false "After Suk medical care" [:invalid :trait/lasting-requires-gm-recovery] :expired]
+            [(:scope detached-tr) (:target-id detached-tr) (get-in detached-tr [:detached-from :combatant-id])
+             detached-in-hero-menu?
+             r2-xfer-conflict (:id (first (get-in r2-xfer-id [:characters :ally :assets])))
+             (first (:pending-test r2-already))
+             (get-in r2-already [:pending-test 1 :skipped-intent :reason])
+             (boolean (:permanent? ld-tr)) (:recovery-condition ld-tr)
+             r2-ld-blocked
+             (:status (traits/find-trait r2-ld-cured (:id ld-tr)))])
+     (check "R2-8 GM override & recovery approval bound to :trait-id (never carry over to another trait on :test/amend)"
+            [[:invalid :trait/permanent-not-d2-curable]
+             [:invalid :trait/removal-base-difficulty]
+             :discipline true tr-a-id
+             [:invalid :trait/lasting-requires-gm-recovery]]
+            [r3-carry-perm r3-carry-diff
+             (get-in r3-same-target-ok [:pending-test 1 :skill])
+             (true? (get-in r3-same-target-ok [:pending-test 1 :difficulty :gm-override?]))
+             (get-in r3-same-target-ok [:pending-test 1 :difficulty :override-trait-id])
+             r3-carry-rec])]))
+
+(defn cluster-c-rulings-checks [dataset]
+  (let [ev (fn [p cmd] (second (character/step dataset p cmd)))
+        code-of (fn [p cmd]
+                  (let [r (character/step dataset p cmd)]
+                    [(first r) (:code (second r))]))
+        hero {:id :hero :name "Hero" :mode :planned :complete? true
+              :determination 1
+              :skills {:battle 6 :communicate 6 :discipline 6 :move 6 :understand 6}
+              :drives {:duty {:rating 6 :statement "Serve." :status :active}
+                       :faith {:rating 5 :statement "" :status :active}
+                       :justice {:rating 5 :statement "" :status :active}
+                       :power {:rating 4 :statement "" :status :active}
+                       :truth {:rating 4 :statement "" :status :active}}
+              :focuses [{:skill :discipline :label "Observation"}]
+              :talents [] :assets []}
+        unagreed-ally {:id :unagreed-ally :name "Unagreed Ally" :mode :planned :complete? true
+                       :npc? true :side :ally :determination 0
+                       :skills {:battle 5 :communicate 5 :discipline 6 :move 5 :understand 5}
+                       :drives {:duty {:rating 6 :statement "" :status :active}
+                                :faith {:rating 4 :statement "" :status :active}
+                                :justice {:rating 4 :statement "" :status :active}
+                                :power {:rating 4 :statement "" :status :active}
+                                :truth {:rating 4 :statement "" :status :active}}
+                       :focuses [{:skill :discipline :label "Observation"}]
+                       :talents [] :assets []}
+        foe {:id :foe :name "Foe" :mode :planned :complete? true :npc? true :side :enemy
+             :determination 0
+             :skills {:battle 5 :communicate 5 :discipline 6 :move 5 :understand 5}
+             :drives {:duty {:rating 6 :statement "" :status :active}
+                      :faith {:rating 4 :statement "" :status :active}
+                      :justice {:rating 4 :statement "" :status :active}
+                      :power {:rating 4 :statement "" :status :active}
+                      :truth {:rating 4 :statement "" :status :active}}
+             :focuses [{:skill :discipline :label "Observation"}]
+             :talents [] :assets []}
+        foe-none (assoc foe :id :foe-none :pool-access [:pool/none])
+        base (-> (character/new-party)
+                 (assoc :characters {:hero hero :unagreed-ally unagreed-ally
+                                     :foe foe :foe-none foe-none}
+                        :order [:hero :unagreed-ally :foe :foe-none]
+                        :active-id :hero
+                        :pools {:momentum 4 :threat 4})
+                 (character/normalize-party))
+
+        ;; ---- RUL-15 (Issue #15 ruling): Unagreed allied NPC may spend own-roll fresh Momentum before window closes ----
+        ;; Roll D1 with focus crits [2 2] -> 4 successes -> 3 surplus (held as own fresh, party pool stays 4)
+        u-res (-> base
+                  (ev {:type :test/declare :actor-id :unagreed-ally :skill :discipline :drive :duty
+                       :base-difficulty 1 :focus? true :focus-label "Observation"})
+                  (ev {:type :test/resolve :dice [2 2]}))
+        u-ledger-before (count (:pool-ledger u-res))
+        ;; Spends 2 fresh Momentum -> party Momentum stays 4, own fresh drops 3 -> 1, zero ledger writes
+        u-spent2 (ev u-res {:type :test/spend-surplus :on :obtain-information
+                            :amount 2 :label "Ally scout intel"})
+        u-ledger-after2 (count (:pool-ledger u-spent2))
+        ;; Spend larger than remaining fresh (2 > 1) -> rejected with zero ledger writes
+        u-over-res (character/step dataset u-spent2
+                                   {:type :test/spend-surplus :on :obtain-information
+                                    :amount 2 :label "Over fresh"})
+        ;; Close window (:test/clear) -> leftover 1 is lost (nothing banked to Momentum or Threat)
+        u-closed (ev u-spent2 {:type :test/clear})
+        ;; Enemy with [:pool/none] gets NO own-roll fresh Momentum and cannot spend
+        e-none-res (-> base
+                       (ev {:type :test/declare :actor-id :foe-none :skill :discipline :drive :duty
+                            :base-difficulty 1 :focus? true :focus-label "Observation"})
+                       (ev {:type :test/resolve :dice [2 2]}))
+        e-none-spend (code-of e-none-res {:type :test/spend-surplus :on :obtain-information
+                                          :amount 1 :label "Enemy none"})
+
+        ;; ---- RUL-26 (Issue #26): No Momentum spend on a :success-at-cost? test ----
+        sac-base (ev base {:type :extended/start :id :vault-task :label "Open Vault" :requirement 5})
+        sac-pc (-> sac-base
+                   (ev {:type :test/declare :actor-id :hero :skill :discipline :drive :duty
+                        :base-difficulty 3 :extended-task-id :vault-task})
+                   (ev {:type :test/resolve :dice [18 19]})
+                   (ev {:type :test/succeed-at-cost}))
+        sac-pc-ledger0 (count (:pool-ledger sac-pc))
+        sac-ext-rej (code-of sac-pc {:type :test/spend-surplus :on :extended-task-progress
+                                     :extended-task-id :vault-task :amount 2})
+        sac-info-rej (code-of sac-pc {:type :test/spend-surplus :on :obtain-information
+                                      :amount 1 :label "No info"})
+        sac-trait-rej (code-of sac-pc {:type :test/spend-surplus :on :create-trait
+                                       :amount 2 :label "No trait"})
+        ;; NPC Threat equivalent on a :success-at-cost? test also rejected
+        sac-npc (-> base
+                    (ev {:type :test/declare :actor-id :foe :skill :discipline :drive :duty
+                         :base-difficulty 3})
+                    (ev {:type :test/resolve :dice [18 19]})
+                    (ev {:type :test/succeed-at-cost}))
+        sac-npc-rej (code-of sac-npc {:type :test/spend-surplus :on :obtain-information
+                                      :amount 1 :label "NPC no spend"})
+        ;; Unrelated standalone trait spend is unaffected
+        sac-unrelated (ev sac-pc {:type :trait/create :spec {:label "Side note" :scope :scene
+                                                            :delta -1 :route :surplus-spend
+                                                            :actor-id :hero}})
+
+        ;; ---- PIN-20: Post-roll die opt-in only, 1/2/3 ladder, 5d20 cap, new 20 adds complication ----
+        p20-off (-> base
+                    (ev {:type :test/declare :skill :discipline :drive :duty :base-difficulty 3})
+                    (ev {:type :test/roll :dice [18 19]})
+                    (code-of {:type :test/buy-postroll-die :payment :threat :die 5}))
+        p20-on (-> (assoc base :pool-policy {:allow-postroll-die? true}
+                          :pools {:momentum 4 :threat 0})
+                   (ev {:type :test/declare :skill :discipline :drive :duty :base-difficulty 3})
+                   (ev {:type :test/roll :dice [18 19]}))
+        p20-d1 (ev p20-on {:type :test/buy-postroll-die :payment :threat :die 15}) ;; slot 0: +1 Threat (0->1)
+        p20-d2 (ev p20-d1 {:type :test/buy-postroll-die :payment :threat :die 16}) ;; slot 1: +2 Threat (1->3)
+        p20-d3 (ev p20-d2 {:type :test/buy-postroll-die :payment :threat :die 20}) ;; slot 2: +3 Threat (3->6), new 20!
+        p20-cap (code-of p20-d3 {:type :test/buy-postroll-die :payment :threat :die 2}) ;; 6th d20 -> :bonus-cap
+        p20-committed (ev p20-d3 {:type :test/commit})
+
+        ;; ---- PIN-18: Extended task 1 Momentum per point ----
+        p18-start (-> (assoc-in base [:pools :momentum] 5)
+                      (ev {:type :extended/start :id :pin-clock :label "Decipher" :requirement 6})
+                      (ev {:type :test/declare :skill :discipline :drive :duty :base-difficulty 1})
+                      (ev {:type :test/resolve :dice [4 18]})) ;; 1 succ, D1 -> pass, 0 surplus, Mom still 5
+        p18-plus1 (ev p18-start {:type :test/spend-surplus :on :extended-task-progress
+                                 :extended-task-id :pin-clock :amount 1})
+        p18-plus3 (ev p18-plus1 {:type :test/spend-surplus :on :extended-task-progress
+                                 :extended-task-id :pin-clock :amount 3})]
+    [(check "RUL-15 Unagreed allied NPC spends own-roll fresh Momentum (never group pool, leftover lost); enemy [:pool/none] still blocked"
+            [4 3
+             4 1 true
+             [:invalid :pool/no-pool-access]
+             nil 4 4
+             nil [:invalid :pool/no-pool-access]]
+            [(get-in u-res [:pools :momentum])
+             (get-in u-res [:fresh-momentum :amount])
+             (get-in u-spent2 [:pools :momentum])
+             (get-in u-spent2 [:fresh-momentum :amount])
+             (= u-ledger-before u-ledger-after2)
+             [(first u-over-res) (:code (second u-over-res))]
+             (:fresh-momentum u-closed)
+             (get-in u-closed [:pools :momentum])
+             (get-in u-closed [:pools :threat])
+             (:fresh-momentum e-none-res)
+             e-none-spend])
+     (check "RUL-26 Success-at-a-cost rejects all handle-spend-surplus spends (extended task, info, trait, NPC Threat); unrelated spends unaffected"
+            [[:invalid :test/success-at-cost-no-momentum]
+             [:invalid :test/success-at-cost-no-momentum]
+             [:invalid :test/success-at-cost-no-momentum]
+             4 0 true
+             [:invalid :test/success-at-cost-no-momentum]
+             2]
+            [sac-ext-rej sac-info-rej sac-trait-rej
+             (get-in sac-pc [:pools :momentum])
+             (get-in sac-pc [:extended-tests :vault-task :progress])
+             (= sac-pc-ledger0 (count (:pool-ledger sac-pc)))
+             sac-npc-rej
+             (get-in sac-unrelated [:pools :momentum])])
+     (check "PIN-20 Post-roll die opt-in only, 1/2/3 Threat ladder, 5d20 cap, new 20 adds & banks complication"
+            [[:invalid :test/postroll-die-disabled]
+             1 3 6 [:invalid :bonus-cap]
+             5 1 1]
+            [p20-off
+             (get-in p20-d1 [:pools :threat])
+             (get-in p20-d2 [:pools :threat])
+             (get-in p20-d3 [:pools :threat])
+             p20-cap
+             (count (get-in p20-committed [:last-skill-test :dice]))
+             (get-in p20-committed [:last-skill-test :complications])
+             (count (filter #(= :complication (:kind (second %))) (:banked-items p20-committed)))])
+     (check "PIN-18 Extended task advance costs 1 Momentum per point (1->+1, 3->+3)"
+            [1 4 4 1]
+            [(get-in p18-plus1 [:extended-tests :pin-clock :progress])
+             (get-in p18-plus1 [:pools :momentum])
+             (get-in p18-plus3 [:extended-tests :pin-clock :progress])
+             (get-in p18-plus3 [:pools :momentum])])]))
+
+(deftest batch-c-cluster-c-test
+  (batch-c-cluster-c-checks (dune-dataset)))
+
+(deftest cluster-c-review-test
+  (cluster-c-review-checks (dune-dataset)))
+
+(deftest cluster-c-round2-review-test
+  (cluster-c-round2-review-checks (dune-dataset)))
+
+(deftest cluster-c-rulings-test
+  (cluster-c-rulings-checks (dune-dataset)))
+
+(defn -main [& _args]
+  (run-ns-main! 'depthcrawl.batch-c-cluster-c-test))

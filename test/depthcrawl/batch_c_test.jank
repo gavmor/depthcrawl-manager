@@ -1160,13 +1160,13 @@
              (get-in prepaid-driven [:skill-test-setup :auto-ones])
              (get-in prepaid-driven [:characters :hero :determination])
              (true? (get-in prepaid-driven [:pending-test 1 :driven-regain :regained?]))])
-     (check "R4 #3 unagreed allied NPC has :side :ally :pool-access [:pool/none]; spends blocked; surplus lost"
+     (check "R4 #3 unagreed allied NPC has :side :ally :pool-access [:pool/none]; group spends blocked; own-roll fresh lost on close"
             [:ally [:pool/none]
              [:invalid :pool/no-pool-access]
              [:invalid :pool/no-pool-access]
              [:invalid :pool/no-pool-access]
              [:invalid :pool/no-pool-access]
-             5 4 nil]
+             5 4 :ally 2 nil 5 4]
             [(:side unagreed-payer)
              (:pool-access unagreed-payer)
              unagreed-buy-mom
@@ -1175,7 +1175,11 @@
              unagreed-resist-rej
              (get-in unagreed-surplus [:pools :momentum])
              (get-in unagreed-surplus [:pools :threat])
-             (:fresh-momentum unagreed-surplus)])
+             (get-in unagreed-surplus [:fresh-momentum :side])
+             (get-in unagreed-surplus [:fresh-momentum :amount])
+             (:fresh-momentum (c-ev unagreed-surplus {:type :test/clear}))
+             (get-in (c-ev unagreed-surplus {:type :test/clear}) [:pools :momentum])
+             (get-in (c-ev unagreed-surplus {:type :test/clear}) [:pools :threat])])
      (check "R4 #4 combatant-only NPC preserves :npc?; omitted :side in keep/seize/extra-move uses payer-for"
             [true [:invalid :conflict/wrong-side-payment] 4 2 4 2 4 2 :z1]
             [(true? (get-in conf-solo [:conflict :combatants :enemy-solo :npc?]))
@@ -1373,7 +1377,7 @@
                                  (c-ev {:type :test/resolve :dice [2 3]}))
         r5-unagreed-spend-rej (c-code r5-unagreed-resolved {:type :test/spend-surplus
                                                             :on :obtain-information
-                                                            :amount 1 :label "No access"})
+                                                            :amount 2 :label "Exceeds own fresh"})
         ;; R5 #6: Un-sided :npc? outside conflict defaults to :enemy ([:pool/party :threat])
         r6-payer (character/payer-for base :unsided-npc)
         r6-decl (c-ev base {:type :test/declare :actor-id :unsided-npc
