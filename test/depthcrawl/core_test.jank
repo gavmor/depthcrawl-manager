@@ -4275,14 +4275,114 @@
              (get-in r6-surplus [:pools :threat])
              (get-in r6-surplus [:pools :momentum])])]))
 
+(defn round6-review-checks
+  "PR #2 Round 6 regression checks:
+   1. Atomic conflict actions (:conflict/move-asset, :conflict/attack) consume paid
+      :auto-one-credits only when :test-spec supplies :statement-ruling :applies;
+      unruled actions neither count unconsumed credits toward dice-pool bounds nor consume them.
+   2. :test/setup rejects :auto-ones, :auto-one-credits, and :next-auto-one-id (no credit forgery)."
+  [dataset]
+  (let [c-ev (fn [p cmd]
+               (let [r (character/step dataset p cmd)]
+                 (when (not= :valid (first r))
+                   (throw (ex-info "round6 c-ev failed" {:cmd cmd :res r})))
+                 (second r)))
+        c-code (fn [p cmd]
+                 (let [r (character/step dataset p cmd)]
+                   [(first r) (when (= :invalid (first r)) (:code (second r)))]))
+        k-ev (fn [p cmd]
+               (let [r (conflict/step dataset p cmd)]
+                 (when (not= :valid (first r))
+                   (throw (ex-info "round6 k-ev failed" {:cmd cmd :res r})))
+                 (second r)))
+        k-code (fn [p cmd]
+                 (let [r (conflict/step dataset p cmd)]
+                   [(first r) (when (= :invalid (first r)) (:code (second r)))]))
+        hero {:id :hero :status :complete :determination 2
+              :skills {:battle 6 :communicate 6 :discipline 6 :move 6 :understand 6}
+              :drives {:duty {:rating 8 :status :active :statement "Serve"}}
+              :focuses [] :talents [{:id :driven}] :assets []}
+        base (-> (character/new-party)
+                 (assoc :characters {:hero hero}
+                        :order [:hero] :active-id :hero
+                        :pools {:momentum 4 :threat 2}))
+        zones (conflict/zone-graph :skirmish {:z0 #{:z1} :z1 #{:z0}})
+        conf (k-ev base {:type :conflict/start
+                         :spec {:type :skirmish :zones zones
+                                :asset-zones {:blade :z0}
+                                :assets {:blade {:owner :hero :quality 1 :wielded? true :label "Blade"}}
+                                :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :z0}
+                                             :foe {:side :enemy :tier :notable :skill 6 :zone :z0}}}})
+        conf-paid (c-ev conf {:type :char/spend-determination :char-id :hero
+                              :drive :duty :aligned? true :effect :automatic-1})
+        ;; R6 #1a: Atomic move-asset & attack WITH :statement-ruling :applies consume the paid credit
+        move-applies (k-ev conf-paid
+                           {:type :conflict/move-asset
+                            :spec {:asset-id :blade :path [:z1] :approach :subtly
+                                   :test-spec {:char-id :hero :skill :move :drive :duty
+                                               :statement-ruling :applies :dice [18]}}})
+        move-driven (c-ev move-applies {:type :test/driven-regain :talent-id :driven :die 1})
+        atk-applies (k-ev conf-paid
+                          {:type :conflict/attack
+                           :spec {:attacker-id :hero :target-id :foe :asset-id :blade
+                                  :defense-dice [18 19]
+                                  :test-spec {:char-id :hero :skill :battle :drive :duty
+                                              :statement-ruling :applies :dice [18]}}})
+        ;; R6 #1b: WITHOUT :statement-ruling :applies, credit is NOT counted in test-guard & NOT consumed
+        move-unruled-1die-rej (k-code conf-paid
+                                      {:type :conflict/move-asset
+                                       :spec {:asset-id :blade :path [:z1] :approach :subtly
+                                              :test-spec {:char-id :hero :skill :move :drive :duty
+                                                          :dice [18]}}})
+        move-unruled-2dice (k-ev conf-paid
+                                 {:type :conflict/move-asset
+                                  :spec {:asset-id :blade :path [:z1] :approach :subtly
+                                         :test-spec {:char-id :hero :skill :move :drive :duty
+                                                     :dice [18 19]}}})
+        move-bad-ruling-rej (k-code conf-paid
+                                    {:type :conflict/move-asset
+                                     :spec {:asset-id :blade :path [:z1] :approach :subtly
+                                            :test-spec {:char-id :hero :skill :move :drive :duty
+                                                        :statement-ruling :bogus :dice [18 19]}}})
+        ;; R6 #2: :test/setup rejects :auto-ones, :auto-one-credits, :next-auto-one-id; allows normal fields
+        setup-auto-ones (c-code base {:type :test/setup :setup {:auto-ones 2}})
+        setup-credits (c-code base {:type :test/setup
+                                    :setup {:auto-one-credits [{:id :fake :owner-id :hero :drive :duty}]}})
+        setup-next-id (c-code base {:type :test/setup :setup {:next-auto-one-id 99}})
+        setup-ok (c-ev base {:type :test/setup :setup {:skill :move :drive :duty :difficulty 2}})]
+    [(check "R6 #1a atomic move-asset & attack consume paid auto-1 when :statement-ruling :applies (+ Driven)"
+            [:z1 2 0 2 2 0 3]
+            [(get-in move-applies [:conflict :asset-zones :blade])
+             (:successes (:last-skill-test move-applies))
+             (count (character/auto-one-credits move-applies))
+             (get-in move-driven [:characters :hero :determination])
+             (:successes (:last-skill-test atk-applies))
+             (count (character/auto-one-credits atk-applies))
+             (get-in atk-applies [:conflict :defeat-tracks :foe :progress])])
+     (check "R6 #1b unruled atomic conflict action neither counts nor consumes paid credit; rejects bad ruling"
+            [[:invalid :skill-test-invalid] 0 1 [:invalid :test/invalid-ruling]]
+            [move-unruled-1die-rej
+             (get-in move-unruled-2dice [:last-skill-test :auto-ones])
+             (count (character/auto-one-credits move-unruled-2dice))
+             move-bad-ruling-rej])
+     (check "R6 #2 :test/setup rejects :auto-ones, :auto-one-credits, :next-auto-one-id; allows normal setup"
+            [[:invalid :test/unpaid-auto-ones]
+             [:invalid :test/unpaid-auto-ones]
+             [:invalid :test/unpaid-auto-ones]
+             :move 2]
+            [setup-auto-ones setup-credits setup-next-id
+             (get-in setup-ok [:skill-test-setup :skill])
+             (get-in setup-ok [:skill-test-setup :difficulty])])]))
+
     (let [all (into (into (into (into (into (into results
                                             (character-checks dataset))
-                                      (into (into (into (into (into (into (label-projection-checks dataset)
-                                                                          (batch-c-cluster-a-checks dataset))
-                                                                    (round2-review-checks dataset))
-                                                              (round3-review-checks dataset))
-                                                        (round4-review-checks dataset))
-                                                  (round5-review-checks dataset))
+                                      (into (into (into (into (into (into (into (label-projection-checks dataset)
+                                                                                (batch-c-cluster-a-checks dataset))
+                                                                          (round2-review-checks dataset))
+                                                                    (round3-review-checks dataset))
+                                                              (round4-review-checks dataset))
+                                                        (round5-review-checks dataset))
+                                                  (round6-review-checks dataset))
                                             (into (into (observation-law-checks dataset)
                                                   (into (gaps-65-66-checks dataset)
                                                         (into (remaining-affordances-checks dataset)

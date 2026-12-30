@@ -599,8 +599,10 @@
   (or (:bonus-dice test-spec) (:bonus-dice state) 0))
 
 (defn- prepaid-auto-ones [state test-spec]
-  (let [char-id (or (:char-id test-spec) (:active-id state))]
-    (count (character/matching-auto-one-credits state char-id (:drive test-spec)))))
+  (if (= :applies (:statement-ruling test-spec))
+    (let [char-id (or (:char-id test-spec) (:active-id state))]
+      (count (character/matching-auto-one-credits state char-id (:drive test-spec))))
+    0))
 
 (defn- test-allies [test-spec]
   (vec (or (:allies test-spec)
@@ -610,17 +612,24 @@
 
 (defn- test-guard
   "Pre-declaration guard: acting character exists with rated
-   skill/drive, caller never injects unpaid :auto-ones, explicit dice
-   (when supplied) are a legal pool, and character/test-blocker passes
-   (crossed drive / unenabled impossible). Runs before defence dice,
-   pools, or ledger, so a refused declaration consumes nothing."
+   skill/drive, caller never injects unpaid :auto-ones, explicit
+   :statement-ruling (if supplied) is valid, explicit dice (when supplied)
+   are a legal pool (counting only credits that will be consumed), and
+   character/test-blocker passes (crossed drive / unenabled impossible).
+   Runs before defence dice, pools, or ledger, so a refused declaration
+   consumes nothing."
   [state test-spec]
   (let [ch (get (:characters state)
-                (or (:char-id test-spec) (:active-id state)))]
+                (or (:char-id test-spec) (:active-id state)))
+        ruling (:statement-ruling test-spec)]
     (cond
       (contains? test-spec :auto-ones)
       {:code :test/unpaid-auto-ones
        :msg "Automatic 1s must be paid via Determination credits, not passed directly."}
+      (and (some? ruling)
+           (not (contains? #{:applies :contradicts :neither} ruling)))
+      {:code :test/invalid-ruling
+       :msg "Statement ruling must be applies, contradicts, or neither."}
       (nil? ch)
       {:code :conflict/unknown-character
        :msg "Action test needs a character."}
@@ -1096,15 +1105,22 @@
                  :bonus-sources all-bonus-sources
                  :intent intent})]
     (if (= :valid (first result))
-      [:valid (restore-last-result
-               state
-               (character/configure-pending-test
-                (second result)
-                {:bonus-bought (prepaid-bonus-dice
-                                state test-spec)
-                 :allies (test-allies test-spec)
-                 :allow-crossed-drive?
-                 (boolean (:allow-crossed-drive? test-spec))}))]
+      (let [configured (character/configure-pending-test
+                        (second result)
+                        {:bonus-bought (prepaid-bonus-dice
+                                        state test-spec)
+                         :allies (test-allies test-spec)
+                         :allow-crossed-drive?
+                         (boolean (:allow-crossed-drive? test-spec))})
+            ruling (:statement-ruling test-spec)]
+        (if (some? ruling)
+          (let [ruled (character/step-with-deps
+                       (resolve-deps) dataset configured
+                       {:type :test/rule-statement :ruling ruling})]
+            (if (= :valid (first ruled))
+              [:valid (restore-last-result state (second ruled))]
+              (normalize-step-result state ruled)))
+          [:valid (restore-last-result state configured)]))
       (normalize-step-result state result))))
 
 (defn- resolve-declared

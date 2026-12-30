@@ -543,10 +543,18 @@
 
     :test/setup
     (fn [_ _ party event]
-      (assoc party
-             :skill-test-setup (merge (:skill-test-setup party)
-                                      (:setup event))
-             :last-result [:valid :skill-test-setup]))
+      (let [setup (:setup event)]
+        (if (and (map? setup)
+                 (or (contains? setup :auto-ones)
+                     (contains? setup :auto-one-credits)
+                     (contains? setup :next-auto-one-id)))
+          (assoc party :last-result
+                 [:invalid {:code :test/unpaid-auto-ones
+                            :msg "Automatic 1s must be paid via Determination credits, not set in :test/setup."}])
+          (assoc party
+                 :skill-test-setup (merge (:skill-test-setup party)
+                                          setup)
+                 :last-result [:valid :skill-test-setup]))))
 
     :extended/start
     (fn [_ _ party event]

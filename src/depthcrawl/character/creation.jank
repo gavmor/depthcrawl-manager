@@ -734,8 +734,12 @@
                :pools (or (:pools party) (:pools base))
                :bonus-dice (or (:bonus-dice party) 0)
                :rng (or (:rng party) (:rng base))
-               :skill-test-setup (merge (:skill-test-setup base)
-                                        (:skill-test-setup party))
+               :skill-test-setup (let [merged (merge (:skill-test-setup base)
+                                                     (:skill-test-setup party))
+                                       credits (vec (:auto-one-credits merged))]
+                                   (assoc merged
+                                          :auto-one-credits credits
+                                          :auto-ones (count credits)))
                :extended-tests (or (:extended-tests party) {})
                :scene-traits (vec (:scene-traits party))
                :traits (vec (:traits party))
