@@ -404,16 +404,18 @@
            (or (seq builder) (seq pinned) (seq triggered) [])))))
 
 (defn run-conflict-spec
-  "start-conflict spec seeded from encounter slots: hero (the
-   active PC, :hero by studio convention) on party ground with
-   a wielded Quality 1 asset; one Notable foe per slot (Skill 6,
+  "start-conflict spec seeded from encounter slots: active PC
+   (`:hero-id` from party `:active-id`, falling back to `:hero`
+   when party has no characters) on party ground with a wielded
+   Quality 1 asset; one Notable foe per slot (Skill 6,
    label/traits/squad-size carried from the slot) in the
    contested zone behind a wielded defensive asset (Quality 0,
    so +1 Difficulty, +0 defeat requirement). Three-zone
    skirmish chain party-ground - contested - foe-ground.
-   opts {:hero-label :hero-skill}."
+   opts {:hero-id :hero-label :hero-skill}."
   [slots opts]
-  (let [foes (map-indexed
+  (let [hero-id (or (:hero-id opts) :hero)
+        foes (map-indexed
               (fn [i slot]
                 {:id (keyword (str "foe-" (inc i)))
                  :asset-id (if (zero? i)
@@ -431,7 +433,7 @@
      :asset-zones (into {:asset-1 :party-ground}
                         (map (fn [f] [(:asset-id f) :contested])
                              foes))
-     :assets (into {:asset-1 {:owner :hero :quality 1
+     :assets (into {:asset-1 {:owner hero-id :quality 1
                               :wielded? true
                               :label "Hero asset"}}
                    (map (fn [f]
@@ -441,11 +443,11 @@
                             :label (str (:title (:slot f))
                                         " defense")}])
                         foes))
-     :combatants (into {:hero {:side :pc :tier :pc
-                               :skill (or (:hero-skill opts) 6)
-                               :zone :party-ground
-                               :label (or (:hero-label opts)
-                                          "Hero")}}
+     :combatants (into {hero-id {:side :pc :tier :pc
+                                 :skill (or (:hero-skill opts) 6)
+                                 :zone :party-ground
+                                 :label (or (:hero-label opts)
+                                            "Hero")}}
                        (map (fn [f]
                               [(:id f)
                                {:side :enemy :tier :notable
@@ -462,7 +464,7 @@
    pinned / triggered encounter (source opts :source), or
    [:invalid err] when no encounter is escalated. An already
    active Conflict is preserved untouched (the button then
-   only jumps tabs). opts {:source :hero-label :hero-skill}."
+   only jumps tabs). opts {:source :hero-id :hero-label :hero-skill}."
   [session party opts]
   (if (:conflict party)
     [:valid party]
@@ -470,8 +472,9 @@
       (if (empty? slots)
         [:invalid {:code :conflict/no-encounter
                    :msg "No encounter to run: trigger or pin one first."}]
-        (conflict/start-conflict
-         party (run-conflict-spec slots opts))))))
+        (let [hero-id (or (:hero-id opts) (:active-id party) :hero)]
+          (conflict/start-conflict
+           party (run-conflict-spec slots (assoc opts :hero-id hero-id))))))))
 
 (defn step* [dataset state event]
   (case (:type event)
