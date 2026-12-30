@@ -411,37 +411,49 @@
      (check "adr003 extra-action needs conflict" :conflict/none
             (:code (second (spend rich {:drive :duty :aligned? true
                                         :effect :extra-action}))))
-     (check "adr003 spend reroll refolds momentum" [:valid 1 [1 2] 3 2]
-            (let [rolled (ev rich {:type :char/skill-test
-                                   :skill :battle :drive :duty
-                                   :difficulty 1 :dice [19 18]})
+     (check "adr003 spend reroll in :rolled before commit" [:valid 1 [1 2] 3 2 :reroll/already-committed]
+            (let [rolled (-> rich
+                             (ev {:type :test/declare :skill :battle :drive :duty
+                                  :base-difficulty 1})
+                             (ev {:type :test/roll :dice [19 18]}))
                   r (spend rolled {:drive :duty :aligned? true
                                    :effect :reroll
                                    :reroll-indices [0 1]
-                                   :dice [1 2]})]
-              [(first r) (det (second r))
-               (get-in (second r) [:last-skill-test :dice])
-               (get-in (second r) [:last-skill-test :successes])
-               (get-in (second r) [:pools :momentum])]))
-     (check "adr003 reroll momentum delta clamped" [0 4]
-            (let [rolled (ev rich {:type :char/skill-test
-                                   :skill :battle :drive :duty
-                                   :difficulty 0 :dice [1 1]})
-                  ;; surplus 4 banked; spend pool down, then reroll worse
-                  low (assoc-in rolled [:pools :momentum] 1)
-                  r1 (spend low {:drive :duty :aligned? true
+                                   :dice [1 2]})
+                  committed (ev (second r) {:type :test/commit})
+                  post-rej (spend committed {:drive :duty :aligned? true
+                                             :effect :reroll
+                                             :reroll-indices [0]
+                                             :dice [3]})]
+              [(first r) (det committed)
+               (get-in committed [:last-skill-test :dice])
+               (get-in committed [:last-skill-test :successes])
+               (get-in committed [:pools :momentum])
+               (:code (second post-rej))]))
+     (check "adr003 reroll before commit updates committed momentum cleanly" [0 6]
+            (let [rolled (-> rich
+                             (ev {:type :test/declare :skill :battle :drive :duty
+                                  :base-difficulty 0})
+                             (ev {:type :test/roll :dice [1 1]}))
+                  r1 (-> rolled
+                         (spend {:drive :duty :aligned? true
                                  :effect :reroll :reroll-indices [0 1]
                                  :dice [19 19]})
-                  high (assoc-in rolled [:pools :momentum] 6)
-                  r2 (spend high {:drive :duty :aligned? true
-                                  :effect :reroll :reroll-indices [0]
-                                  :dice [19]})]
-              [(get-in (second r1) [:pools :momentum])
-               (get-in (second r2) [:pools :momentum])]))
+                         second
+                         (ev {:type :test/commit}))
+                  r2 (-> (assoc-in rolled [:pools :momentum] 5)
+                         (spend {:drive :duty :aligned? true
+                                 :effect :reroll :reroll-indices [0]
+                                 :dice [19]})
+                         second
+                         (ev {:type :test/commit}))]
+              [(get-in r1 [:pools :momentum])
+               (get-in r2 [:pools :momentum])]))
      (check "adr003 reroll drawn from rng" [:valid true]
-            (let [rolled (ev rich {:type :char/skill-test
-                                   :skill :battle :drive :duty
-                                   :difficulty 1 :dice [19 18]})
+            (let [rolled (-> rich
+                             (ev {:type :test/declare :skill :battle :drive :duty
+                                  :base-difficulty 1})
+                             (ev {:type :test/roll :dice [19 18]}))
                   r (spend rolled {:drive :duty :aligned? true
                                    :effect :reroll
                                    :reroll-indices [0]})]
@@ -751,7 +763,7 @@
      (check "adr004 move guards" [:conflict/invalid-path
                                   :conflict/unknown-approach
                                   :conflict/none
-                                  :momentum/insufficient]
+                                  [:valid :mid :extra-zone]]
             [(:code (second (conflict/move-asset
                              dataset dueling
                              {:asset-id :blade :path [:mid :core]
@@ -770,13 +782,15 @@
                               :approach :subtly
                               :test-spec {:skill :battle :drive :duty
                                           :dice [2 4]}})))
-             (:code (second (conflict/move-asset
-                             dataset (assoc-in dueling
-                                               [:pools :momentum] 0)
-                             {:asset-id :blade :path [:mid :core]
-                              :approach :subtly :extra-zone? true
-                              :test-spec {:skill :battle :drive :duty
-                                          :dice [2 4]}})))])
+             (let [r (conflict/move-asset
+                      dataset (assoc-in dueling [:pools :momentum] 0)
+                      {:asset-id :blade :path [:mid :core]
+                       :approach :subtly :extra-zone? true
+                       :test-spec {:skill :battle :drive :duty
+                                   :dice [2 4]}})]
+               [(first r)
+                (get-in (second r) [:conflict :asset-zones :blade])
+                (get-in (second r) [:last-skill-test :skipped-addons 0 :kind])])])
      (check "adr004 keep initiative subtly free" [:valid 2 false 2]
             (let [moved (second
                          (conflict/move-asset
@@ -879,7 +893,7 @@
               [(get-in tied [:conflict :combatants :foe :status])
                (get-in tied [:conflict :can-keep-initiative?])]))
      (check "3.3 resist once via threat, then lasting defeat"
-            [:active 2 :conflict/already-resisted
+            [:active 0 :conflict/already-resisted
              :defeated ["Captured"] 6]
             (let [party (-> (character/new-party)
                             (assoc :characters
@@ -889,7 +903,7 @@
                                                            :status :active}}
                                            :focuses []}}
                                    :order [:hero] :active-id :hero
-                                   :pools {:momentum 6 :threat 0}))
+                                   :pools {:momentum 6 :threat 2}))
                   started (second
                            (conflict/start-conflict
                             party
@@ -3351,7 +3365,7 @@
                       (c-ev {:type :test/roll :dice [18 20]}))
         pb-full-rej (c-code pb-rolled {:type :test/reroll :talent-id :pranabindu :dice [2 3]})
         pb-one-free (c-ev pb-rolled {:type :test/reroll :talent-id :pranabindu :die-idx 1 :die 2})
-        adv-row (first (filter #(= :advisor-reroll (:id %))
+        adv-row (first (filter #(= :advisor-reroll-0 (:id %))
                                (:rolled-menu (projections/pending-test dataset pb-rolled {}))))
         subtle-plus-2 (-> (camp-ev conf6
                                    [{:type :conflict/declare-move
@@ -3416,11 +3430,13 @@
             [(get-in pc-m2-decl [:pools :momentum])
              (get-in pc-m2-cancelled [:pools :momentum])])
      (check "R2 #11 distinct fresh-only :spend-id refunds; closed window never reopens"
-            [true true false nil]
+            [true true false true nil 6]
             [(not= sp0-id sp1-id)
              (true? (get-in r11-refund-one [:pending-test 1 :surplus-spends 0 :refunded?]))
              (boolean (get-in r11-refund-one [:pending-test 1 :surplus-spends 1 :refunded?]))
-             (:fresh-momentum r11-closed-then-refund)])
+             (true? (get-in r11-closed-then-refund [:pending-test 1 :surplus-spends 1 :refunded?]))
+             (:fresh-momentum r11-closed-then-refund)
+             (get-in r11-closed-then-refund [:pools :momentum])])
      (check "R2 #12 :conflict/end banks enemy fresh to Threat; :pool/new-adventure closes fresh before reset"
             [nil 5 nil 4]
             [(:fresh-momentum r12-after-end)
@@ -3434,11 +3450,307 @@
              house-cap-rej
              (get-in adv-row [:cmd :source-actor-id])])]))
 
+(defn round3-review-checks
+  "PR #2 Round 3 + Corrections regression checks: never-stuck :test/commit
+   (unaffordable add-ons skipped + conflict ended), single payer-for across
+   enemy/allied-NPC/PC spends, per-die reroll lock + alternating rerolls +
+   per-die UI rows, Determination reroll single-spend/Driven/post-commit,
+   :trait/create fresh spend, :resolve-contradiction :refuse fresh+ledger
+   refund, auto-ones full RNG reroll, and closed-window refund pool balance."
+  [dataset]
+  (let [c-ev (fn [p cmd]
+               (let [r (character/step dataset p cmd)]
+                 (when (not= :valid (first r))
+                   (throw (ex-info "round3 c-ev failed" {:cmd cmd :res r})))
+                 (second r)))
+        c-code (fn [p cmd]
+                 (let [r (character/step dataset p cmd)]
+                   [(first r) (when (= :invalid (first r)) (:code (second r)))]))
+        k-ev (fn [p cmd]
+               (let [r (conflict/step dataset p cmd)]
+                 (when (not= :valid (first r))
+                   (throw (ex-info "round3 k-ev failed" {:cmd cmd :res r})))
+                 (second r)))
+        k-code (fn [p cmd]
+                 (let [r (conflict/step dataset p cmd)]
+                   [(first r) (when (= :invalid (first r)) (:code (second r)))]))
+        camp-ev (fn [p cmds]
+                  (:party
+                   (reduce (fn [c cmd]
+                             (let [r (router/campaign-step dataset c cmd)]
+                               (when (not= :valid (first r))
+                                 (throw (ex-info "round3 camp-ev failed" {:cmd cmd :res r})))
+                               (second r)))
+                           {:party p :session nil} cmds)))
+        hero {:id :hero :status :complete :determination 2
+              :skills {:battle 6 :communicate 6 :discipline 6
+                       :move 6 :understand 6}
+              :drives {:duty {:rating 8 :status :active :statement "Serve"}}
+              :focuses [{:skill :move :label "Stealth"}
+                        {:skill :discipline :label "Control"}]
+              :talents [{:id :driven} {:id :pranabindu}]
+              :assets []}
+        advisor-ally {:id :advisor-ally :status :complete :determination 1
+                      :skills {:battle 6 :communicate 6 :discipline 6
+                               :move 6 :understand 6}
+                      :drives {:duty {:rating 6 :status :active :statement "Advise"}}
+                      :focuses []
+                      :talents [{:id :advisor :param :discipline}
+                                {:id :bolster :param :communicate}]
+                      :assets []}
+        allied-npc {:id :allied-npc :status :complete :determination 0
+                    :npc? true :side :ally :party-momentum-agreed? true
+                    :skills {:battle 6 :move 6}
+                    :drives {:duty {:rating 6 :status :active}}
+                    :focuses [] :talents [] :assets []}
+        foe {:id :foe :status :complete :determination 0
+             :npc? true :side :enemy
+             :skills {:battle 6 :move 6}
+             :drives {:duty {:rating 6 :status :active}}
+             :focuses [] :talents [] :assets []}
+        base (-> (character/new-party)
+                 (assoc :characters {:hero hero :advisor-ally advisor-ally
+                                     :allied-npc allied-npc :foe foe}
+                        :order [:hero :advisor-ally :allied-npc :foe]
+                        :active-id :hero
+                        :pools {:momentum 6 :threat 4}
+                        :house {:name "Atreides"
+                                :traits {:domain "Caladan" :reputation "Just"}}))
+        zones3 (conflict/zone-graph :skirmish {:z0 #{:z1} :z1 #{:z0 :z2} :z2 #{:z1}})
+        conf (k-ev base
+                   {:type :conflict/start
+                    :spec {:type :skirmish :zones zones3
+                           :asset-zones {:blade :z0 :shield :z2}
+                           :assets {:blade {:owner :hero :quality 1 :wielded? true :label "Blade"}
+                                    :shield {:owner :foe :quality 1 :defensive? true :wielded? true :label "Shield"}}
+                           :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :z0}
+                                        :allied-npc {:side :pc :tier :notable :skill 6 :zone :z0
+                                                     :npc? true :party-momentum-agreed? true}
+                                        :foe {:side :enemy :tier :notable :skill 6 :zone :z2}}}})
+        ;; R3 #1a: Unaffordable :extra-zone? in :rolled -> commit succeeds, moves 1 zone, skips add-on
+        r1a-move (camp-ev (assoc conf :pools {:momentum 0 :threat 4})
+                          [{:type :conflict/declare-move
+                            :spec {:asset-id :blade :path [:z1 :z2]
+                                   :approach :subtly :extra-zone? true
+                                   :test-spec {:char-id :hero :skill :move :drive :duty}}}
+                           {:type :test/roll :dice [2 3]}
+                           {:type :test/commit}])
+        ;; R3 #1b: Unaffordable :bonus-momentum? in :rolled -> commit succeeds, scores 2+Q, skips add-on
+        r1b-atk (camp-ev (assoc conf :pools {:momentum 0 :threat 4})
+                         [{:type :conflict/declare-attack
+                           :spec {:attacker-id :hero :target-id :foe :asset-id :blade
+                                  :bonus-momentum? true :defense-dice [18 19]
+                                  :test-spec {:char-id :hero :skill :battle :drive :duty}}}
+                          {:type :test/roll :dice [2 18]}
+                          {:type :test/commit}])
+        ;; R3 #1c: :conflict/end while a conflict test is :rolled -> commit succeeds with :continuation-skipped
+        r1c-ended (camp-ev conf
+                           [{:type :conflict/declare-move
+                             :spec {:asset-id :blade :path [:z1]
+                                    :approach :subtly
+                                    :test-spec {:char-id :hero :skill :move :drive :duty}}}
+                            {:type :test/roll :dice [2 3]}
+                            {:type :conflict/end}
+                            {:type :test/commit}])
+        ;; R3 #2: Single payer-for across enemy resist, enemy buy-die, enemy house-trait, & agreed allied NPC
+        foe-pending (-> conf
+                        (assoc-in [:conflict :combatants :foe :status] :pending-defeat)
+                        (assoc-in [:conflict :combatants :foe :pending-defeat-quality] 1))
+        r2-enemy-resist-mom (k-code foe-pending {:type :conflict/resist-defeat
+                                                 :spec {:target-id :foe :payment-type :momentum}})
+        r2-enemy-resist-thr (k-ev foe-pending {:type :conflict/resist-defeat
+                                               :spec {:target-id :foe :payment-type :threat}})
+        foe-decl (c-ev conf {:type :test/declare :actor-id :foe
+                             :skill :battle :drive :duty :base-difficulty 2})
+        r2-enemy-buy-mom (c-code foe-decl {:type :test/buy-die :payment :momentum})
+        r2-enemy-buy-thr (c-ev foe-decl {:type :test/buy-die :payment :threat})
+        r2-enemy-house-die (c-code foe-decl {:type :test/apply-house-trait
+                                             :trait-kind :domain :form :die})
+        ally-decl (c-ev conf {:type :test/declare :actor-id :allied-npc
+                              :skill :battle :drive :duty :base-difficulty 2})
+        r2-ally-buy-mom (c-ev ally-decl {:type :test/buy-die :payment :momentum})
+        ally-pending (-> conf
+                         (assoc-in [:conflict :combatants :allied-npc :status] :pending-defeat)
+                         (assoc-in [:conflict :combatants :allied-npc :pending-defeat-quality] 1))
+        r2-ally-resist-mom (k-ev ally-pending {:type :conflict/resist-defeat
+                                               :spec {:target-id :allied-npc :payment-type :momentum}})
+        ;; R3 #3: Alternating rerolls (Prana-Bindu + Advisor), per-die lock, & per-die UI rows
+        r3-rolled (-> base
+                      (c-ev {:type :test/declare :actor-id :hero
+                             :skill :discipline :drive :duty :base-difficulty 2})
+                      (c-ev {:type :test/roll :dice [18 20]}))
+        r3-menu (:rolled-menu (projections/pending-test dataset r3-rolled {}))
+        r3-menu-ids (set (map :id r3-menu))
+        pb-row-1 (first (filter #(= :pranabindu-reroll-1 (:id %)) r3-menu))
+        adv-row-1 (first (filter #(= :advisor-reroll-1 (:id %)) r3-menu))
+        r3-after-pb (c-ev r3-rolled {:type :test/reroll :talent-id :pranabindu :die-idx 0 :die 2})
+        r3-adv-same-die (c-code r3-after-pb {:type :test/reroll :talent-id :advisor
+                                             :source-actor-id :advisor-ally :die-idx 0 :die 3})
+        r3-adv-other-die (c-ev r3-after-pb {:type :test/reroll :talent-id :advisor
+                                            :source-actor-id :advisor-ally :die-idx 1 :die 3})
+        r3-pb-repeat (c-code r3-adv-other-die {:type :test/reroll :talent-id :pranabindu :die-idx 1 :die 4})
+        r3-adv-repeat (c-code r3-adv-other-die {:type :test/reroll :talent-id :advisor
+                                                :source-actor-id :advisor-ally :die-idx 0 :die 4})
+        ;; R3 #4: Determination reroll checks/records determination-spent?, Driven regain, post-commit rejection
+        r4-pre-det (-> base
+                       (c-ev {:type :test/declare :actor-id :hero
+                              :skill :discipline :drive :duty :base-difficulty 2})
+                       (c-ev {:type :test/rule-statement :ruling :applies})
+                       (c-ev {:type :test/add-automatic-successes
+                              :kind :determination :successes 2})
+                       (c-ev {:type :test/roll :dice [18 19]}))
+        r4-double-det-rej (c-code r4-pre-det {:type :char/spend-determination
+                                              :char-id :hero :drive :duty :aligned? true
+                                              :effect :reroll :reroll-indices [0] :dice [2]})
+        r4-det-reroll-driven (-> base
+                                 (c-ev {:type :test/declare :actor-id :hero
+                                        :skill :discipline :drive :duty :base-difficulty 2})
+                                 (c-ev {:type :test/roll :dice [18 19]})
+                                 (c-ev {:type :char/spend-determination
+                                        :char-id :hero :drive :duty :aligned? true
+                                        :effect :reroll :reroll-indices [0 1] :dice [2 3]})
+                                 (c-ev {:type :test/commit})
+                                 (c-ev {:type :test/driven-regain :talent-id :driven :die 1}))
+        r4-post-commit-rej (c-code r4-det-reroll-driven {:type :char/spend-determination
+                                                         :char-id :hero :drive :duty :aligned? true
+                                                         :effect :reroll :reroll-indices [0] :dice [2]})
+        ;; R3 #5: :trait/create draws from :fresh-momentum first
+        r5-fresh-open (-> (assoc base :pools {:momentum 6 :threat 0})
+                          (c-ev {:type :test/declare :actor-id :hero
+                                 :skill :move :drive :duty :base-difficulty 1 :focus? true})
+                          (c-ev {:type :test/resolve :dice [1 2]}))
+        r5-trait-from-fresh (c-ev r5-fresh-open
+                                  {:type :trait/create
+                                   :spec {:label "High ground" :scope :scene :delta -1
+                                          :expiry :scene-end :route :surplus-spend
+                                          :actor-id :hero}})
+        ;; R3 #6: :resolve-contradiction :refuse restores both ledger AND fresh legs of paid 2nd move
+        r6-setup (-> conf
+                     (assoc :pools {:momentum 1 :threat 0}
+                            :fresh-window-test-id :t-fresh
+                            :fresh-momentum {:amount 1 :side :pc
+                                             :source {:kind :skill-test :test-id :t-fresh}})
+                     (assoc-in [:conflict :asset-moves-this-turn] 1))
+        r6-decl2 (camp-ev r6-setup
+                          [{:type :conflict/declare-move
+                            :spec {:asset-id :blade :path [:z1]
+                                   :approach :subtly :extra-move-payment :momentum
+                                   :test-spec {:char-id :hero :skill :move :drive :duty}}}])
+        r6-refused (-> r6-decl2
+                       (c-ev {:type :test/rule-statement :ruling :contradicts})
+                       (c-ev {:type :test/resolve-contradiction :choice :refuse}))
+        ;; R3 #7: auto-ones + replaced-dice with full RNG reroll preserve exact die count (no double-subtraction)
+        r7-auto-one-rng (-> base
+                            (c-ev {:type :test/declare :actor-id :hero
+                                   :skill :discipline :drive :duty :base-difficulty 2
+                                   :auto-ones 1})
+                            (c-ev {:type :test/roll})
+                            (c-ev {:type :test/reroll :talent-id :bolster
+                                   :source-actor-id :advisor-ally}))
+        r7-replaced-rng (-> (assoc base :pool-policy {:automatic-successes-replace-dice? true})
+                            (c-ev {:type :test/declare :actor-id :hero
+                                   :skill :discipline :drive :duty :base-difficulty 2})
+                            (c-ev {:type :test/rule-statement :ruling :applies})
+                            (c-ev {:type :test/add-automatic-successes
+                                   :kind :determination :successes 2})
+                            (c-ev {:type :test/roll})
+                            (c-ev {:type :test/reroll :talent-id :bolster
+                                   :source-actor-id :advisor-ally}))
+        ;; R3 #8: Closed-window refund marks :refunded?, keeps :fresh-momentum nil, AND credits pool below cap
+        r8-open (-> (assoc base :pools {:momentum 6 :threat 0})
+                    (c-ev {:type :test/declare :actor-id :hero
+                           :skill :move :drive :duty :base-difficulty 1 :focus? true})
+                    (c-ev {:type :test/resolve :dice [2 3]})
+                    (c-ev {:type :test/spend-surplus :on :obtain-information :amount 1 :label "Q1"}))
+        r8-sp-id (get-in r8-open [:pending-test 1 :surplus-spends 0 :spend-id])
+        r8-closed-refund (-> r8-open
+                             (as-> p (second (character/close-fresh-momentum p)))
+                             (assoc-in [:pools :momentum] 4)
+                             (c-ev {:type :test/refund-obtain-info :spend-id r8-sp-id}))]
+    [(check "R3 #1a unaffordable :extra-zone? in :rolled commits, moves 1 zone, records skipped add-on"
+            [:resolved :z1 0 :extra-zone]
+            [(first (:pending-test r1a-move))
+             (get-in r1a-move [:conflict :asset-zones :blade])
+             (get-in r1a-move [:pools :momentum])
+             (get-in r1a-move [:last-skill-test :skipped-addons 0 :kind])])
+     (check "R3 #1b unaffordable :bonus-momentum? in :rolled commits, scores 2+Q, records skipped add-on"
+            [:resolved 3 true 0 :attack-bonus]
+            [(first (:pending-test r1b-atk))
+             (get-in r1b-atk [:conflict :last-attack :points])
+             (true? (get-in r1b-atk [:conflict :last-attack :bonus-skipped?]))
+             (get-in r1b-atk [:pools :momentum])
+             (get-in r1b-atk [:last-skill-test :skipped-addons 0 :kind])])
+     (check "R3 #1c :conflict/end with :rolled conflict test commits cleanly with :continuation-skipped"
+            [:resolved nil :conflict/ended]
+            [(first (:pending-test r1c-ended))
+             (:conflict r1c-ended)
+             (get-in r1c-ended [:last-skill-test :continuation-skipped :reason])])
+     (check "R3 #2 single payer-for: enemy resist/buy-die/house-trait vs agreed allied NPC"
+            [[:invalid :pool/enemy-cannot-spend-momentum] :active 2 6
+             [:invalid :pool/enemy-cannot-spend-momentum] 3 6
+             [:invalid :house-trait/enemy-cannot-spend-momentum]
+             5 :active 4]
+            [r2-enemy-resist-mom
+             (get-in r2-enemy-resist-thr [:conflict :combatants :foe :status])
+             (get-in r2-enemy-resist-thr [:pools :threat])
+             (get-in r2-enemy-resist-thr [:pools :momentum])
+             r2-enemy-buy-mom
+             (get-in r2-enemy-buy-thr [:pools :threat])
+             (get-in r2-enemy-buy-thr [:pools :momentum])
+             r2-enemy-house-die
+             (get-in r2-ally-buy-mom [:pools :momentum])
+             (get-in r2-ally-resist-mom [:conflict :combatants :allied-npc :status])
+             (get-in r2-ally-resist-mom [:pools :momentum])])
+     (check "R3 #3 per-die reroll lock, alternating Prana-Bindu + Advisor, and per-die UI rows"
+            [true 1 1 :advisor-ally
+             [:invalid :test/die-already-rerolled]
+             [2 3]
+             [:invalid :talent/already-applied]
+             [:invalid :talent/already-applied]]
+            [(every? r3-menu-ids [:pranabindu-reroll-0 :pranabindu-reroll-1
+                                  :advisor-reroll-0 :advisor-reroll-1])
+             (get-in pb-row-1 [:cmd :die-idx])
+             (get-in adv-row-1 [:cmd :die-idx])
+             (get-in adv-row-1 [:cmd :source-actor-id])
+             r3-adv-same-die
+             (get-in r3-adv-other-die [:pending-test 1 :rolled-input :drawn])
+             r3-pb-repeat
+             r3-adv-repeat])
+     (check "R3 #4 Determination reroll: single-spend guard, Driven regain, and post-commit rejection"
+            [[:invalid :determination/already-spent] 2 [:invalid :reroll/already-committed]]
+            [r4-double-det-rej
+             (get-in r4-det-reroll-driven [:characters :hero :determination])
+             r4-post-commit-rej])
+     (check "R3 #5 :trait/create draws from :fresh-momentum before banked pool"
+            [6 1]
+            [(get-in r5-trait-from-fresh [:pools :momentum])
+             (get-in r5-trait-from-fresh [:fresh-momentum :amount])])
+     (check "R3 #6 :resolve-contradiction :refuse restores both ledger and fresh legs of paid 2nd move"
+            [1 0 nil 2 nil]
+            [(get-in r6-decl2 [:pending-test 1 :extra-move-payment :fresh-used])
+             (get-in r6-decl2 [:pools :momentum])
+             (:fresh-momentum r6-decl2)
+             (get-in r6-refused [:pools :momentum])
+             (:fresh-momentum r6-refused)])
+     (check "R3 #7 auto-ones and replaced-dice + full RNG reroll preserve exact die count"
+            [1 2 1 1 1]
+            [(count (get-in r7-auto-one-rng [:pending-test 1 :rolled-input :drawn]))
+             (count (get-in r7-auto-one-rng [:pending-test 1 :result :dice]))
+             (first (get-in r7-auto-one-rng [:pending-test 1 :result :dice]))
+             (count (get-in r7-replaced-rng [:pending-test 1 :rolled-input :drawn]))
+             (count (get-in r7-replaced-rng [:pending-test 1 :result :dice]))])
+     (check "R3 #8 closed-window obtain-info refund marks :refunded?, keeps window closed, credits pool"
+            [true nil 5]
+            [(true? (get-in r8-closed-refund [:pending-test 1 :surplus-spends 0 :refunded?]))
+             (:fresh-momentum r8-closed-refund)
+             (get-in r8-closed-refund [:pools :momentum])])]))
+
     (let [all (into (into (into (into (into (into results
                                             (character-checks dataset))
-                                      (into (into (into (label-projection-checks dataset)
-                                                        (batch-c-cluster-a-checks dataset))
-                                                  (round2-review-checks dataset))
+                                      (into (into (into (into (label-projection-checks dataset)
+                                                              (batch-c-cluster-a-checks dataset))
+                                                        (round2-review-checks dataset))
+                                                  (round3-review-checks dataset))
                                             (into (into (observation-law-checks dataset)
                                                   (into (gaps-65-66-checks dataset)
                                                         (into (remaining-affordances-checks dataset)

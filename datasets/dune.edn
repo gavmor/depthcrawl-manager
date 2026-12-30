@@ -1378,8 +1378,8 @@
     ;; rulebook prose in the public dataset.
     :talents [
       {:id :advisor :label "Advisor" :param-type :skill
-       :summary "An ally you advise in the bound skill may reroll, free, once per test."
-       :effects [{:kind :reroll :phase :resolved}]}
+       :summary "An ally you advise in the bound skill may reroll a single d20, free, once per test."
+       :effects [{:kind :reroll :phase :rolled :single-die? true}]}
       {:id :bold :label "Bold" :param-type :skill
        :summary "Bold approaches with the bound skill are easier."
        :effects [{:kind :difficulty-contribution :phase :declared

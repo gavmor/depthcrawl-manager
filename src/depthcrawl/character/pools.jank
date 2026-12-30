@@ -165,6 +165,32 @@
       fresh
       (+ fresh (pool-value party pool nil)))))
 
+(defn payer-for
+  "Resolve the payer's `{:side :pc|:enemy :pool :momentum|:threat}` once
+   from party + actor-id (with optional explicit side override).
+   - PCs pay from `{:side :pc :pool :momentum}`.
+   - Allied NPCs with player agreement (`:party-momentum-agreed?` or
+     `:use-party-momentum?`) also pay from `{:side :pc :pool :momentum}`.
+   - Opposing/enemy NPCs (and unagreed NPCs) pay from `{:side :enemy :pool :threat}`."
+  ([party actor-id] (payer-for party actor-id nil))
+  ([party actor-id explicit-side]
+   (let [ch (get (:characters party) actor-id)
+         combatant (get-in party [:conflict :combatants actor-id])
+         c-side (:side combatant)
+         raw-side (or explicit-side c-side (:side ch))
+         agreed? (boolean (or (:party-momentum-agreed? ch)
+                              (:use-party-momentum? ch)
+                              (:party-momentum-agreed? combatant)
+                              (:use-party-momentum? combatant)))
+         npc? (boolean (or (:npc? ch) (:non-pc? ch)
+                           (:npc? combatant) (:non-pc? combatant)
+                           (= :ally raw-side)))
+         enemy? (or (= :enemy raw-side)
+                    (and npc? (not agreed?)))]
+     (if enemy?
+       {:side :enemy :pool :threat}
+       {:side :pc :pool :momentum}))))
+
 (defn fresh-window-open?
   "True when the pending outcome window for `test-id` has not yet closed."
   [party test-id]

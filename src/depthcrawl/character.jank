@@ -118,6 +118,7 @@
 (def bank-surplus pools/bank-surplus)
 (def fresh-for-side pools/fresh-for-side)
 (def available-for-spend pools/available-for-spend)
+(def payer-for pools/payer-for)
 (def spend-with-fresh pools/spend-with-fresh)
 (def close-fresh-momentum pools/close-fresh-momentum)
 (def default-continuations
@@ -127,7 +128,7 @@
    charging the ledger again: legacy bonus dice / auto-ones were
    already paid for before declaration, allies are precomputed
    resolution opts, and :extra-move-payment records a paid second-move
-   override so :test/cancel refunds it. No-op unless [:declared ...]."
+   override inside :debits so cancel and refuse both refund it. No-op unless [:declared ...]."
   [party {:keys [bonus-bought auto-ones allies
                  allow-crossed-drive? extra-move-payment]}]
   (if (not= :declared (first (:pending-test party)))
@@ -143,13 +144,24 @@
       (assoc-in [:pending-test 1 :allow-crossed-drive?]
                 (boolean allow-crossed-drive?))
       (some? extra-move-payment)
-      (assoc-in [:pending-test 1 :extra-move-payment]
-                extra-move-payment))))
+      (-> (assoc-in [:pending-test 1 :extra-move-payment] extra-move-payment)
+          (update-in [:pending-test 1 :debits]
+                     (fn [ds] (conj (vec ds) (assoc extra-move-payment :reason :extra-move))))))))
 (def succeed-at-cost pools/succeed-at-cost)
 (def momentum-cap pools/momentum-cap)
 (def bonus-die-costs pools/bonus-die-costs)
 (def apply-trait-declaration drives/apply-trait-declaration)
-(def spend-determination drives/spend-determination)
+(defn spend-determination
+  "Single entry point for Determination spends (direct API and :char/spend-determination):
+   `:effect :reroll` must happen in `:rolled` before commit via `test/handle-determination-reroll`;
+   other effects delegate to `drives/spend-determination`."
+  [dataset party event]
+  (if (= :reroll (:effect event))
+    (if (= :rolled (test/tag party))
+      (test/handle-determination-reroll dataset party (test/test-data party) event)
+      [:invalid {:code :reroll/already-committed
+                 :msg "Determination reroll must happen while the test is rolled, before commit."}])
+    (drives/spend-determination dataset party event)))
 (def resolve-drive-contradiction drives/resolve-drive-contradiction)
 (def recover-drive drives/recover-drive)
 
@@ -494,14 +506,9 @@
 
     :char/spend-determination
     (fn [_ dataset party event]
-      (let [r (if (= :reroll (:effect event))
-                (if (= :rolled (test/tag party))
-                  (test/handle-determination-reroll dataset party (test/test-data party) event)
-                  (v/result-bind
-                   (pools/close-fresh-momentum party)
-                   (fn [p0] (drives/spend-determination dataset p0 event))))
-                (drives/spend-determination dataset party event))]
-        (apply-party-result party r :determination-spent)))
+      (apply-party-result party
+                          (spend-determination dataset party event)
+                          :determination-spent))
 
     :char/drive-contradiction
     (fn [_ dataset party event]

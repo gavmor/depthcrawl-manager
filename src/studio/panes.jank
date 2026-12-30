@@ -1009,17 +1009,24 @@
                                       (name (:side c)) "] " (name (:status c))
                                       "  Defeat " (get-in c [:defeat-track :label]))]
                           (when (:can-resist-defeat? c)
-                            [:row
-                             (act (kw-id "resist-defeat-mom-" (:id c))
-                                  (str ">> Resist Defeat " (:label c) " ("
-                                       (:resist-defeat-cost c) " Momentum) <<")
-                                  {:cmd :conflict :op :resist-defeat
-                                   :target-id (:id c) :payment-type :momentum})
-                             (act (kw-id "resist-defeat-thr-" (:id c))
-                                  (str "Resist Defeat " (:label c) " (+"
-                                       (:resist-defeat-cost c) " Threat)")
-                                  {:cmd :conflict :op :resist-defeat
-                                   :target-id (:id c) :payment-type :threat})])])
+                            (if (= :enemy (:side c))
+                              [:row
+                               (act (kw-id "resist-defeat-thr-" (:id c))
+                                    (str ">> Resist Defeat " (:label c) " (Spend "
+                                         (:resist-defeat-cost c) " Threat) <<")
+                                    {:cmd :conflict :op :resist-defeat
+                                     :target-id (:id c) :payment-type :threat})]
+                              [:row
+                               (act (kw-id "resist-defeat-mom-" (:id c))
+                                    (str ">> Resist Defeat " (:label c) " ("
+                                         (:resist-defeat-cost c) " Momentum) <<")
+                                    {:cmd :conflict :op :resist-defeat
+                                     :target-id (:id c) :payment-type :momentum})
+                               (act (kw-id "resist-defeat-thr-" (:id c))
+                                    (str "Resist Defeat " (:label c) " (+"
+                                         (:resist-defeat-cost c) " Threat)")
+                                    {:cmd :conflict :op :resist-defeat
+                                     :target-id (:id c) :payment-type :threat})]))])
                        (:combatants card))
                  (mapv (fn [a]
                          (if (:defensive? a)

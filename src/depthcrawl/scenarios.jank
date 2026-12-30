@@ -446,7 +446,7 @@
                    (projections/invariants-hold? s)))}
    {:name "epic5/resist-and-lasting-defeat"
     :context :conflict
-    :init (fn [_] (conflict-fixture 6))
+    :init (fn [_] (assoc-in (conflict-fixture 6) [:pools :threat] 4))
     :cmds [{:type :conflict/attack
             :spec (assoc attack-spec :target-id :notable-foe
                          :bonus-momentum? true)}
@@ -454,16 +454,18 @@
             :spec (assoc attack-spec :target-id :notable-foe)}
            {:type :conflict/resist-defeat
             :spec {:target-id :notable-foe
-                   :payment-type :momentum}}]
+                   :payment-type :threat}}]
     :expect (fn [s]
               (let [foe (get-in s [:conflict :combatants
                                    :notable-foe])]
                 (and (= :active (:status foe))
                      (true? (:resisted-defeat? foe))
                      (= 1 (:complications foe))
-                     ;; 6 + 1 fresh surplus -> -2 attack bonus (1 fresh + 1 pool = 5),
-                     ;; +1 banked surplus (6), -2 resist (1+Quality 1) = 4
-                     (= 4 (get-in s [:pools :momentum])))))}
+                     ;; Enemy resists by spending 1+Quality(1) = 2 Threat (4 -> 2);
+                     ;; PC Momentum: 6 + 1 fresh -> -2 attack bonus (1 fresh + 1 pool = 5)
+                     ;; + 1 banked surplus = 6.
+                     (= 2 (get-in s [:pools :threat]))
+                     (= 6 (get-in s [:pools :momentum])))))}
 
    {:name "epic5/earn-ap-triggers"
     :context :character
@@ -1129,26 +1131,23 @@
     :init (fn [_] (-> (ap-party {:pools {:momentum 5 :threat 2}})
                       (assoc :active-id :helenus)
                       (assoc-in [:characters :helenus :determination] 2)))
-    :cmds [{:type :char/spend-determination :drive :justice
-            :aligned? true :effect :automatic-1}
-           {:type :pool/adjust :pool :threat :delta -2}
-           {:type :char/skill-test :skill :battle :drive :justice
-            :difficulty 1
-            :modifiers [{:label "Threat spend" :effect :increase-diff}
-                        {:label "Threat spend" :effect :increase-diff}]
-            :dice [17]}
+    :cmds [{:type :test/declare :actor-id :helenus
+            :skill :battle :drive :justice :base-difficulty 1}
+           {:type :test/add-difficulty :delta 2 :kind :threat-spend
+            :label "GM spends 2 Threat"}
+           {:type :test/roll :dice [1 17]}
            {:type :char/spend-determination :drive :justice
             :aligned? true :effect :reroll
-            :reroll-indices [1] :dice [9]}]
-    ;; narrated (1:09:02): statement priced as burn momentum,
-    ;; 2 Threat raises to Diff 3, target 15 rolled 17, reroll
-    ;; cost (Momentum vs Determination) and session refill
-    ;; negotiated. GAP: no statement toggle/cost label
+            :reroll-indices [1] :dice [9]}
+           {:type :test/commit}]
+    ;; narrated (1:09:02): 2 Threat raises to Diff 3, target 15 rolled 17,
+    ;; Determination reroll replaces the 17 with 9 in :rolled before commit
+    ;; (1 Determination spend per test under RAW).
     :expect (fn [p] (let [r (:last-skill-test p)]
                       (and (= 3 (:difficulty r))
                            (= 3 (:successes r)) (:passed? r)
                            (= 0 (get-in p [:pools :threat]))
-                           (= 0 (get-in p [:characters :helenus
+                           (= 1 (get-in p [:characters :helenus
                                            :determination])))))}
    {:name "ap/ep3-hyperawareness-secret-language-crit"
     :context :character
@@ -1691,11 +1690,13 @@
                                  :skills :understand] 6)
                       (assoc-in [:characters :cassandra
                                  :drives :faith :rating] 5)))
-    :cmds [{:type :char/skill-test :skill :understand :drive :faith
-            :difficulty 3 :dice [20 9]}
+    :cmds [{:type :test/declare :actor-id :cassandra
+            :skill :understand :drive :faith :base-difficulty 3}
+           {:type :test/roll :dice [20 9]}
            {:type :char/spend-determination :drive :faith
             :aligned? true :effect :reroll
-            :reroll-indices [0] :dice [15]}]
+            :reroll-indices [0] :dice [15]}
+           {:type :test/commit}]
     ;; narrated (0:31:46): Other Memory talent grants 3
     ;; automatic successes on past-knowledge tests;
     ;; Understand 6 + Faith 5, rolled 20 + 9, Determination
@@ -3880,7 +3881,7 @@
            {:type :test/roll :dice [20]}
            {:type :test/reroll :talent-id :advisor
             :source-actor-id :aurelius
-            :dice [17]}
+            :die-idx 0 :die 17}
            {:type :test/commit}]
     ;; narrated (1:13:30-1:17:15): Difficulty 3, GM spends
     ;; 2 Threat to make 4 (Threat 5 -> 3), 1 Momentum buys a
