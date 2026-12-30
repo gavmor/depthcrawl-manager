@@ -1,0 +1,772 @@
+(ns depthcrawl.engine-test
+  "Unit tests for depthcrawl engine, schema validation, Epic 6 abstract/domain-pivot,
+   ADR-007 graph/DepthNode/PointPOI, ADR-008 gates, and DAG/map swimlanes."
+  (:require [clojure.test :refer [deftest]]
+            [depthcrawl.core :as router]
+            [depthcrawl.schema :as schema]
+            [depthcrawl.engine :as engine]
+            [depthcrawl.loader :as loader]
+            [depthcrawl.character :as character]
+            [depthcrawl.kernel :as kernel]
+            [depthcrawl.conflict :as conflict]
+            [studio.projections :as projections]
+            [depthcrawl.test-support :refer [act active check dice dune-dataset
+                                             party-event planned-party quiet
+                                             step! run-ns-main!]]))
+
+(defn engine-core-checks [dataset]
+  (let [
+        ;; entrance: depth 0, threshold 6, check 6 triggers
+        e (act dataset (assoc (engine/initial-state dataset) :world :arrakis)
+               :entrance dice)
+        ;; Ix depth 2: go deeper twice; bonus +4, events flat
+        ix0 (assoc (engine/initial-state dataset) :world :ix)
+        ix (->> ix0
+                (#(act dataset % :entrance quiet))
+                (#(act dataset % :go-deeper quiet))
+                (#(act dataset % :go-deeper quiet)))
+        ix-node (get (:nodes ix) (:current-node-id ix))
+        ;; go-around at Ix depth 2: new node, same depth
+        ix-around (act dataset ix :go-around quiet)
+        ;; Kaitain stay: no generation, threshold 3, no progress
+        k0 (assoc (engine/initial-state dataset) :world :kaitain)
+        k1 (act dataset k0 :entrance quiet)
+        k-stay (act dataset k1 :stay (assoc dice :enc-check 3))
+        k-stay-quiet (act dataset k1 :stay (assoc dice :enc-check 4))
+        ;; Salusa: descend to depth 4, go back to depth-1 node
+        s0 (assoc (engine/initial-state dataset) :world :salusa-secundus)
+        s-deep (reduce (fn [s a] (act dataset s a quiet)) s0
+                       [:entrance :go-deeper :go-deeper :go-deeper :go-deeper])
+        depth1-node (first (filter #(= 1 (:depth %)) (vals (:nodes s-deep))))
+        s-back (act dataset s-deep :go-back (assoc dice :enc-check 3)
+                    {:target-node-id (:id depth1-node)})
+        ;; Story 3: getting lost + seeking
+        lost (fn [disp] (act dataset ix :getting-lost
+                             (assoc quiet :disp disp)))
+        seek5 (reduce (fn [st _] (step! dataset st
+                                              {:type :seeking/adjust-progress
+                                               :delta 1}))
+                      (assoc (engine/initial-state dataset) :progress 4)
+                      (range 1))
+        bad (schema/validate-dataset
+             (-> dataset
+                 (update-in [:worlds :arrakis :tables :events] dissoc 40)
+                 (assoc-in [:worlds :ix :tables :details 7 :notes] nil)))
+        results
+        [(check "dataset valid" true (:valid? (schema/validate-dataset dataset)))
+         (check "validation accumulates" true (< 1 (count (:errors bad))))
+         ;; entrance
+         (check "entrance depth 0" 0 (:depth e))
+         (check "entrance node generated" 1 (count (:nodes e)))
+         (check "entrance threshold 6" 6 (get-in e [:last-turn :enc-threshold]))
+         (check "check 6 triggers" true
+                (get-in e [:last-turn :encounter-triggered?]))
+         (check "encounter resolved clamped" 40
+                (get-in e [:last-turn :encounter :key]))
+         (check "entrance loc key raw+0" 22
+                (get-in e [:nodes 1 :location :key]))
+         ;; Ix depth 2
+         (check "ix depth 2" 2 (:depth ix))
+         (check "ix nodes" 3 (count (:nodes ix)))
+         (check "ix depth2 bonus +4" 4 (get-in ix-node [:location :depth-bonus]))
+         (check "ix loc key" 26 (get-in ix-node [:location :key]))
+         (check "ix event flat" 22 (get-in ix-node [:event :key]))
+         (check "ix quiet no encounter" false
+                (get-in ix [:last-turn :encounter-triggered?]))
+         ;; go-around
+         (check "around same depth" 2 (:depth ix-around))
+         (check "around new node" 4 (count (:nodes ix-around)))
+         (check "around threshold 6" 6
+                (get-in ix-around [:last-turn :enc-threshold]))
+         ;; Kaitain stay
+         (check "stay no new node" (count (:nodes k1)) (count (:nodes k-stay)))
+         (check "stay same node" (:current-node-id k1)
+                (:current-node-id k-stay))
+         (check "stay no progress" (:progress k1) (:progress k-stay))
+         (check "stay threshold 3" 3 (get-in k-stay [:last-turn :enc-threshold]))
+         (check "stay check 3 triggers" true
+                (get-in k-stay [:last-turn :encounter-triggered?]))
+         (check "stay check 4 quiet" false
+                (get-in k-stay-quiet [:last-turn :encounter-triggered?]))
+         (check "stay encounter nil when quiet" nil
+                (get-in k-stay-quiet [:last-turn :encounter]))
+         ;; Salusa go-back 4 -> 1
+         (check "salusa depth 4" 4 (:depth s-deep))
+         (check "go-back depth 1" 1 (:depth s-back))
+         (check "go-back current node" (:id depth1-node)
+                (:current-node-id s-back))
+         (check "go-back no generation" (count (:nodes s-deep))
+                (count (:nodes s-back)))
+         (check "go-back threshold 3" 3
+                (get-in s-back [:last-turn :enc-threshold]))
+         (check "go-back encounter at depth1 bonus" 2
+                (get-in s-back [:last-turn :encounter :depth-bonus]))
+         (check "disp 3 shift 0" 0 (engine/depth-shift 3))
+         (check "disp 8 shift 1" 1 (engine/depth-shift 8))
+         (check "disp 14 shift 2" 2 (engine/depth-shift 14))
+         (check "disp 19 shift 3" 3 (engine/depth-shift 19))
+         (check "lost depth 2+2" 4 (:depth (lost 14)))
+         (check "lost progress -1" 2 (:progress (act dataset (assoc ix :progress 3) :getting-lost (assoc quiet :disp 14))))
+         (check "lost unconnected" true
+                (get-in (lost 14) [:nodes (:current-node-id (lost 14))
+                                   :unconnected?]))
+         (check "lost parent nil" nil
+                (get-in (lost 14) [:nodes (:current-node-id (lost 14))
+                                   :parent-id]))
+         (check "normal parent set" true
+                (some? (get-in ix-around
+                               [:nodes (:current-node-id ix-around)
+                                :parent-id])))
+         (check "lost progress floor 0" 0
+                (:progress (act dataset (assoc ix :progress 0)
+                                :getting-lost (assoc quiet :disp 3))))
+         (check "seeking standard target" 5
+                (get-in (engine/initial-state dataset) [:seeking :target]))
+         (check "seeking reached at 5" true (engine/seeking-reached? seek5))
+         (check "seeking not reached at 4" false
+                (engine/seeking-reached? (assoc seek5 :progress 4)))
+         (check "adjust floor 0" 0
+                (:progress (step! dataset
+                                        (assoc seek5 :progress 0)
+                                        {:type :seeking/adjust-progress
+                                         :delta -1})))
+         (check "depth cap 6" 6
+                (:depth (act dataset (assoc ix :depth 5 :progress 4)
+                             :getting-lost (assoc quiet :disp 18))))
+         (check "entrance guard" :entrance
+                (get-in (act dataset (assoc ix :progress 4) :entrance quiet)
+                        [:pending-confirm :type]))
+         (check "entrance confirm resets" [0 0]
+                (let [g (act dataset (assoc ix :depth 3 :progress 4)
+                             :entrance quiet)
+                      r (step! dataset g {:type :turn/confirm})]
+                  [(:depth r) (:progress r)]))
+         (check "two factions follow-ups" [13 29]
+                (mapv :key (:follow-ups
+                            (engine/resolve-roll dataset :arrakis :events 2
+                                                 [5 6] [[4 5] [12 13]]))))
+         (check "seeking presets" [3 5 7]
+                (mapv :target (:seeking-presets dataset)))
+         (check "reset" 0 (:depth (step! dataset s-back {:type :reset})))
+         (check "epic2 builder two factions" 2
+                (let [s0 (assoc (engine/initial-state dataset) :world :ix :depth 3)
+                      s1 (act dataset s0 :go-around (assoc quiet :evt [5 5]
+                                                           :evt-follow-ups [[4 5] [12 13]]))]
+                  (count (get-in s1 [:encounter-builder :slots]))))
+         (check "epic2 builder customize pin unpin" [1 0]
+                (let [s0 (assoc (engine/initial-state dataset) :world :ix :depth 3)
+                      s1 (act dataset s0 :go-around (assoc quiet :evt [5 5] :evt-follow-ups [[4 5] [12 13]]))
+                      s2 (step! dataset s1 {:type :builder/swap-entry :slot-idx 0 :table-index 30})
+                      s3 (step! dataset s2 {:type :builder/update-slot :slot-idx 0 :squad-size "2 Squads" :traits "Veteran"})
+                      s4 (step! dataset s3 {:type :builder/pin})
+                      s5 (step! dataset s4 {:type :builder/unpin :card-id :card-1})]
+                  [(count (:pinned-cards s4)) (count (:pinned-cards s5))]))
+         (check "epic2 macro hubs" 5 (count (get-in dataset [:macro :hubs])))
+         (check "epic2 hidden routes masked" false
+                (let [s0 (assoc-in (engine/initial-state dataset)
+                                   [:macro :current-hub] :salusa-secundus)
+                      s1 (step! dataset s0 {:type :macro/travel :route-id :koro-extraction-lane
+                                                  :destination :arrakis :dice {:transit-rolls [3]}})]
+                  (= :arrakis (get-in s1 [:macro :current-hub]))))
+         (check "epic2 travel complications" [1 :arrakis]
+                (let [s1 (step! dataset (assoc-in (engine/initial-state dataset)
+                                                  [:macro :current-hub] :kaitain)
+                                      {:type :macro/travel :route-id :kaitain-arrakis
+                                       :destination :arrakis :dice {:transit-rolls [3]}})]
+                  [(get-in s1 [:macro :last-transit :complications])
+                   (get-in s1 [:macro :current-hub])]))
+         (check "epic2 travel 2 dots" 2
+                (let [s0 (assoc-in (engine/initial-state dataset) [:macro :current-hub] :arrakis)
+                      s1 (step! dataset s0 {:type :macro/travel :route-id :arrakis-ix
+                                                  :destination :ix :dice {:transit-rolls [4 20]}})]
+                  (count (get-in s1 [:macro :last-transit :rolls]))))
+         (check "epic2 discover hidden" :arrakis
+                (let [s0 (assoc-in (engine/initial-state dataset) [:macro :current-hub] :salusa-secundus)
+                      s1 (step! dataset s0 {:type :macro/discover-route :route-id :koro-extraction-lane})
+                      s2 (step! dataset s1 {:type :macro/travel :route-id :koro-extraction-lane
+                                                  :destination :arrakis :dice {:transit-rolls [20]}})]
+                  (get-in s2 [:macro :current-hub])))
+         (check "epic2 bypass loop" [:salusa-secundus 2]
+                (let [s1 (step! dataset (engine/initial-state dataset)
+                                      {:type :macro/start-bypass :target-hub :salusa-secundus :dice {:enc-check 4}})
+                      s2 (step! dataset s1 {:type :macro/resolve-bypass :skill :move :success? false :dice {:enc-check 12}})
+                      s3 (step! dataset s2 {:type :macro/resolve-bypass :skill :understand :success? true})]
+                  [(get-in s3 [:macro :current-hub])
+                   (get-in s3 [:macro :last-transit :intervals-burned])]))
+         (check "epic2 enter delve depth0" [:arrakis 0 :delve]
+                (let [s0 (assoc-in (engine/initial-state dataset) [:macro :current-hub] :arrakis)
+                      s1 (step! dataset s0 {:type :macro/enter-delve})]
+                  [(:world s1) (:depth s1) (:mode s1)]))
+         (check "epic2 return delve preserves" true
+                (let [s0 (assoc (engine/initial-state dataset) :world :ix :active-entrance :sub-crust-gantry)
+                      s1 (act dataset s0 :entrance quiet)
+                      s2 (step! dataset s1 {:type :select-world :world :kaitain})
+                      s3 (step! dataset s2 {:type :select-world :world :ix})]
+                  (= (count (:nodes s1)) (count (:nodes s3)))))
+         (check "epic2 new entrance fresh" [0 true]
+                (let [s0 (assoc (engine/initial-state dataset) :world :arrakis)
+                      s1 (act dataset s0 :entrance quiet)
+                      s2 (step! dataset s1 {:type :select-world :world :arrakis :entrance-id :deep-erg-smuggler})]
+                  [(count (:nodes s2)) (some? (get-in s2 [:worlds-state :arrakis :pointmaps :arrakeen-patrol-edge]))]))
+         ;; ADR-010 quarantine + Gap 3 deltas
+         (check "adr010 engine rejects macro (router only)"
+                [:invalid :cmd/use-router]
+                (let [r (engine/step dataset
+                                     (engine/initial-state dataset)
+                                     {:type :macro/transit})]
+                  [(first r) (:code (second r))]))
+         (check "adr010 lounge only in setup hub"
+                [:launchpad nil :hub true false]
+                (let [s (engine/initial-state dataset)
+                      p (character/new-party)
+                      launch (projections/project-all
+                              dataset s p
+                              {:view :setup
+                               :campaign-active? false})
+                      hub (projections/project-all
+                           dataset s p
+                           {:view :setup
+                            :campaign-active? true})]
+                  [(get-in launch [:setup :view-state])
+                   (get-in launch [:setup :transit-lounge])
+                   (get-in hub [:setup :view-state])
+                   (some? (get-in hub [:setup :transit-lounge]))
+                   (contains? (:depthcrawl hub) :macro)]))
+         (check "adr010 undiscovered hidden not in destinations"
+                false
+                (let [s (engine/initial-state dataset)
+                      lounge (get-in (projections/project-all
+                                      dataset s
+                                      (character/new-party)
+                                      {:view :setup
+                                       :campaign-active? true})
+                                     [:setup :transit-lounge])]
+                  (boolean
+                   (some #(= :sietch-scrap-pipeline
+                             (:route-id %))
+                         (mapcat :routes
+                                 (:destinations lounge))))))
+         (check "adr010 ever-shifting OFF by default preserves"
+                [:n-2 :current]
+                (let [s0 (-> (engine/initial-state dataset)
+                             (assoc :world :ix)
+                             (assoc-in [:macro :current-world] :ix)
+                             (assoc-in [:macro :current-hub] :ix)
+                             (assoc-in [:delves-by-world :arrakis]
+                                       {:current-node-id :n-2
+                                        :progress 4 :depth 2
+                                        :node-order [:n-0 :n-2]
+                                        :nodes {:n-0 {:id :n-0 :depth 0 :persistence :rock-anchored :state :visited}
+                                                :n-2 {:id :n-2 :depth 2 :persistence :ever-shifting :parent-id :n-0 :state :current}}
+                                        :edges [{:from :n-0 :to :n-2 :kind :progression :state :active}]}))
+                      s1 (step! dataset s0
+                                {:type :delve/enter-world
+                                 :world-id :arrakis
+                                 :dice-by-node {:n-2 20}})]
+                  [(:current-node-id s1)
+                   (get-in s1 [:delves-by-world :arrakis
+                               :nodes :n-2 :state])]))
+         (check "adr010 old party save defaults macro"
+                [:valid :arrakis #{}]
+                (let [r (router/save->campaign
+                         dataset
+                         {:characters {} :order []
+                          :pools {:momentum 1 :threat 0}})]
+                  [(first r)
+                   (get-in r [1 :session :macro :current-world])
+                   (get-in r [1 :session :macro
+                              :ever-shifting-worlds])]))
+         (check "adr010 old session save defaults roster/pools"
+                [:valid {} {:momentum 0 :threat 0}]
+                (let [r (router/save->campaign
+                         dataset {:world :ix :nodes {}})]
+                  [(first r)
+                   (get-in r [1 :party :characters])
+                   (get-in r [1 :party :pools])]))
+         (check "rng deterministic" (engine/rng-next 42 20)
+                (engine/rng-next 42 20))
+         ;; Epic 6 Abstract / Domain-Pivot
+         (check "epic6 abstract valid + tables" [true 51 51 51 39]
+                (let [abs dataset
+                      t (get-in abs [:worlds :abstract-imperium :tables])]
+                  [(:valid? (schema/validate-dataset abs))
+                   (count (:locations t)) (count (:details t))
+                   (count (:encounters t)) (count (:events t))]))
+         (check "epic6 abstract scaling" [26 20 "Abstract (placeholder)"]
+                (let [abs dataset]
+                  [(:key (engine/resolve-roll abs :abstract-imperium :locations 3 [10 10]))
+                   (:key (engine/resolve-roll abs :abstract-imperium :events 3 [10 10]))
+                   (get-in abs [:worlds :abstract-imperium :tables :locations 26 :domain-tag])]))
+         (check "epic6 blind bands examples"
+                [:social :political :economic :cultural :scientific :psychological]
+                (let [abs dataset]
+                  (mapv #(engine/domain-for-roll abs %) [2 5 10 13 16 19])))
+         (check "epic6 targeted pivot lead depth lens" [2 :economic :economic 6 false 2]
+                (let [abs dataset
+                      s0 (assoc (engine/initial-state abs) :domain :political :depth 2 :progress 2)
+                      s1 (step! abs s0 {:type :pivot/targeted :target-domain :economic
+                                              :lead? true :dice dice})
+                      node (get (:nodes s1) (:current-node-id s1))]
+                  [(:depth s1) (:domain s1) (:domain node)
+                   (get-in s1 [:last-turn :enc-threshold])
+                   (get-in s1 [:last-turn :skill-check?])
+                   (:progress s1)]))
+         (check "epic6 targeted pivot no lead rejected" [true :no-lead 0]
+                (let [abs dataset
+                      s0 (assoc (engine/initial-state abs) :domain :political :depth 2)
+                      s1 (step! abs s0 {:type :pivot/targeted :target-domain :economic
+                                              :dice dice})]
+                  [(get-in s1 [:last-turn :rejected?])
+                   (get-in s1 [:last-turn :reason])
+                   (count (:nodes s1))]))
+         (check "epic6 blind prompt + same-domain" [:social true 2 true]
+                (let [abs dataset
+                      s0 (assoc (engine/initial-state abs) :domain :social :depth 2)
+                      s1 (step! abs s0 {:type :pivot/blind :domain-roll 2})]
+                  [(get-in s1 [:pending-pivot :target-domain])
+                   (get-in s1 [:pending-pivot :same-domain?])
+                   (get-in s1 [:pending-pivot :difficulty])
+                   (get-in s1 [:last-turn :awaiting-check?])]))
+         (check "epic6 blind success/failure depth" [2 3 :scientific]
+                (let [abs dataset
+                      s0 (assoc (engine/initial-state abs) :domain :cultural :depth 2)
+                      ok (step! abs s0 {:type :pivot/blind :domain-roll 16
+                                              :outcome :success :skill :understand
+                                              :dice quiet})
+                      bad (step! abs s0 {:type :pivot/blind :domain-roll 16
+                                               :outcome :failure :skill :move
+                                               :dice quiet})]
+                  [(:depth ok) (:depth bad) (:domain bad)]))
+         (check "epic6 blind failure cap 6" 6
+                (let [abs dataset
+                      s0 (assoc (engine/initial-state abs) :depth 6)]
+                  (:depth (step! abs s0 {:type :pivot/blind :domain-roll 16
+                                               :outcome :failure :dice quiet}))))
+         (check "epic6 go-around no pivot" [:political 3 nil]
+                (let [abs dataset
+                      s0 (assoc (engine/initial-state abs) :domain :political :depth 3)
+                      s1 (act abs s0 :go-around quiet)]
+                  [(:domain s1) (:depth s1) (get-in s1 [:last-turn :pivot])]))
+         (check "epic6 abstract world mode" [:abstract :abstract-imperium]
+                (let [abs dataset
+                      s1 (step! abs (engine/initial-state abs)
+                                      {:type :select-world :world :abstract-imperium})]
+                  [(:mode s1) (:world s1)]))
+         (check "epic6 band boundaries"
+                [:social :political :political :economic :economic
+                 :cultural :cultural :scientific :scientific
+                 :psychological :psychological]
+                (let [abs dataset]
+                  (mapv #(engine/domain-for-roll abs %)
+                        [3 4 7 8 11 12 15 16 17 18 20])))
+         (check "epic6 pending reroll once" [:economic true :economic]
+                (let [abs dataset
+                      s0 (assoc (engine/initial-state abs) :world :abstract-imperium
+                                :mode :abstract :domain :social :depth 2)
+                      s1 (step! abs s0 {:type :pivot/blind :domain-roll 2})
+                      s2 (step! abs s1 {:type :pivot/reroll :domain-roll 10})
+                      s3 (step! abs s2 {:type :pivot/reroll :domain-roll 19})]
+                  [(get-in s2 [:pending-pivot :target-domain])
+                   (get-in s2 [:pending-pivot :rerolled?])
+                   (get-in s3 [:pending-pivot :target-domain])]))
+         (check "epic6 accept subnetwork resolve-check" [2 :social true 2]
+                (let [abs dataset
+                      s0 (assoc (engine/initial-state abs) :world :abstract-imperium
+                                :mode :abstract :domain :social :depth 2 :progress 2)
+                      s1 (step! abs s0 {:type :pivot/blind :domain-roll 1})
+                      s2 (step! abs s1 {:type :pivot/accept-subnetwork})
+                      s3 (step! abs s2 {:type :pivot/resolve-check
+                                              :outcome :success :skill :communicate
+                                              :dice quiet})
+                      node (get (:nodes s3) (:current-node-id s3))]
+                  [(:depth s3) (:domain node) (:subnetwork? node)
+                   (:progress s3)]))
+         (check "epic6 resolve-check failure cap progress" [6 4]
+                (let [abs dataset
+                      s0 (assoc (engine/initial-state abs) :world :abstract-imperium
+                                :mode :abstract :domain :cultural :depth 6 :progress 4)
+                      s1 (step! abs s0 {:type :pivot/blind :domain-roll 16})
+                      s2 (step! abs s1 {:type :pivot/resolve-check
+                                              :outcome :failure :skill :move
+                                              :dice quiet})]
+                  [(:depth s2) (:progress s2)]))
+         (check "epic6 lead-gated progress" [2 3 true]
+                (let [abs dataset
+                      s0 (assoc (engine/initial-state abs) :domain :political :depth 2 :progress 2)
+                      s1 (step! abs s0 {:type :pivot/targeted :target-domain :economic
+                                              :lead? true :dice quiet})
+                      s2 (step! abs s1 {:type :lead/uncover :source :detail})]
+                  [(:progress s1) (:progress s2) (some? (:active-lead s2))]))]]
+    results))
+
+(defn adr78-checks [dataset]
+  (let [depth-node (engine/make-depth-node
+                    {:id :a :tier 1 :exits #{:b} :hazard nil})
+        poi (engine/make-point-poi
+             {:id :hub :label "Hub" :routes #{:a}
+              :faction :arrakis})
+        zone (conflict/make-conflict-zone
+              {:id :mid :domain :skirmish
+               :adjacent-ids #{:guard :core}})
+        throws-code (fn [f]
+                      (try (f) :no-throw
+                           (catch cpp/jank.runtime.object_ref e
+                             (:code (ex-data e)))))
+        ev (fn [p e] (party-event dataset p e))
+        finalized (ev (planned-party dataset)
+                      {:type :char/finalize})
+        ;; complete PC with AP for direct advancement guards
+        rich (update finalized :characters
+                     (fn [cs]
+                       (into {}
+                             (map (fn [[id ch]]
+                                    [id (assoc ch
+                                               :status :complete
+                                               :advancement-points 30)])
+                                  cs))))
+        ap (fn [p] (:advancement-points (active p)))
+        code (fn [p] (:code (second (:last-result p))))]
+    [;; --- ADR-007 uniform protocol dispatch ---
+     (check "adr007 uniform node-id/neighbors"
+            [[:a :hub :mid] [#{:b} #{:a} #{:guard :core}]]
+            [[(kernel/node-id depth-node)
+              (kernel/node-id poi)
+              (kernel/node-id zone)]
+             [(kernel/neighbors depth-node)
+              (kernel/neighbors poi)
+              (kernel/neighbors zone)]])
+     (check "adr007 valid-path/move-token all graph types"
+            [true true true :valid]
+            [(kernel/valid-path?
+              {:a depth-node
+               :b (engine/make-depth-node
+                   {:id :b :tier 1 :exits #{:a}})}
+              :a [:b])
+             (kernel/valid-path?
+              {:hub poi
+               :a (engine/make-point-poi
+                   {:id :a :label "A" :routes #{:hub}})}
+              :hub [:a])
+             (kernel/valid-path?
+              (conflict/zone-graph
+               :skirmish
+               {:guard #{:mid} :mid #{:guard :core}
+                :core #{:mid}})
+              :guard [:mid :core])
+             (first (kernel/move-token
+                     {:hub poi
+                      :a (engine/make-point-poi
+                          {:id :a :label "A"
+                           :routes #{:hub}})}
+                     {:token :hub} :token [:a]))])
+     (check "adr007 strict no plain-map fallback"
+            [:graph/unsupported-node :graph/unsupported-node
+             false :conflict/invalid-zones
+             :conflict/invalid-zones]
+            [(throws-code
+              #(kernel/neighbors {:id :guard
+                                  :adjacent-ids #{:mid}}))
+             (throws-code
+              #(kernel/node-id {:id :a :exits #{:b}}))
+             (kernel/graph-node? {:id :a :exits #{:b}})
+             (:code (second (conflict/start-conflict
+                             finalized
+                             {:type :skirmish
+                              :zones {:guard {:id :guard
+                                              :adjacent-ids
+                                              #{:mid}}}
+                              :asset-zones {}})))
+             (:code (second (conflict/start-conflict
+                             finalized
+                             {:type :skirmish
+                              :zones {:guard #{:mid}}
+                              :asset-zones {}})))])
+     (check "adr007 assoc/dissoc auxiliary preservation"
+            [true #{:b} true #{:b} :graph/missing-field]
+            (let [aux (assoc depth-node :note "surveyed")]
+              [(kernel/graph-node? aux)
+               (kernel/neighbors aux)
+               (kernel/graph-node? (dissoc aux :note))
+               (kernel/neighbors (dissoc aux :note))
+               (throws-code
+                #(kernel/neighbors (dissoc depth-node
+                                           :exits)))]))
+     (check "adr007 factory equality"
+            [true true true]
+            [(= depth-node
+                (engine/make-depth-node
+                 {:id :a :tier 1 :exits [:b] :hazard nil}))
+             (= poi
+                (engine/make-point-poi
+                 {:id :hub :label "Hub" :routes [:a]
+                  :faction :arrakis}))
+             (= zone
+                (conflict/make-conflict-zone
+                 {:id :mid :domain :skirmish
+                  :adjacent-ids [:guard :core]}))])
+     (check "adr007 generated nodes are DepthNodes with exits"
+            [true 0 #{2} #{1}]
+            (let [s1 (act dataset (engine/initial-state dataset)
+                          :entrance quiet)
+                  s2 (act dataset s1 :go-deeper quiet)
+                  n1 (get (:nodes s2) 1)
+                  n2 (get (:nodes s2) 2)]
+              [(and (engine/depth-node? n1)
+                    (engine/depth-node? n2))
+               (:tier n1)
+               (kernel/neighbors n1)
+               (kernel/neighbors n2)]))
+     (check "adr007 point-pois hydrated from dataset"
+            [true true]
+            (let [pois (engine/point-pois dataset)
+                  some-poi (first (vals pois))]
+              [(and (seq pois)
+                    (every? engine/point-poi? (vals pois)))
+               (every? (fn [[id poi]]
+                         (every? (fn [route]
+                                   (contains?
+                                    (kernel/neighbors
+                                     (get pois route))
+                                    id))
+                                 (kernel/neighbors poi)))
+                       pois)]))
+     (check "adr007 EDN save/load hydrates conflict zones"
+            [true #{:mid} true]
+            (let [started (second
+                           (conflict/start-conflict
+                            finalized
+                            {:type :skirmish
+                             :zones (conflict/zone-graph
+                                     :skirmish
+                                     {:guard #{:mid}
+                                      :mid #{:guard}})
+                             :asset-zones {:blade :guard}}))
+                  loaded (character/normalize-party
+                          (loader/read-edn
+                           (character/party->edn started)))
+                  zones (get-in loaded [:conflict :zones])
+                  legacy (character/normalize-party
+                          (assoc-in started
+                                    [:conflict :zones]
+                                    {:guard #{:mid}
+                                     :mid #{:guard}}))]
+              [(every? conflict/conflict-zone? (vals zones))
+               (kernel/neighbors (get zones :guard))
+               (every? conflict/conflict-zone?
+                       (vals (get-in legacy
+                                     [:conflict :zones])))]))
+     ;; --- ADR-008 gates and guards (scenarios cover formulas) ---
+     (check "adr008 complete-only gate"
+            [:advancement/not-complete :valid 1]
+            (let [draft (ev (character/new-party)
+                            {:type :party/new :mode :planned})
+                  blocked (ev draft {:type :advancement/earn
+                                     :trigger :pain})
+                  earned (ev finalized
+                             {:type :advancement/earn
+                              :trigger :pain})]
+              [(code blocked)
+               (first (:last-result earned))
+               (ap earned)]))
+     (check "adr008 earn trigger guards"
+            [:advancement/trigger-not-met
+             :advancement/trigger-not-met
+             :advancement/unknown-trigger]
+            [(code (ev rich {:type :advancement/earn
+                             :trigger :failure :difficulty 2}))
+             (code (ev rich {:type :advancement/earn
+                             :trigger :peril
+                             :threat-spent 3}))
+             (code (ev rich {:type :advancement/earn
+                             :trigger :luck}))])
+     (check "adr008 spend guards"
+            [:advancement/skill-at-max
+             :advancement/skill-too-low
+             :advancement/duplicate-focus
+             :advancement/duplicate-talent
+             :advancement/insufficient-ap
+             :advancement/unknown-upgrade
+             :advancement/unknown-command]
+            [(code (ev rich {:type :advancement/spend
+                             :upgrade :skill :skill :battle}))
+             (code (ev rich {:type :advancement/spend
+                             :upgrade :focus :skill :move
+                             :focus "Sneaking"}))
+             (code (ev rich {:type :advancement/spend
+                             :upgrade :focus :skill :battle
+                             :focus "Duelling"}))
+             (code (ev rich {:type :advancement/spend
+                             :upgrade :talent
+                             :talent {:id :bold
+                                      :param :battle}}))
+             (code (ev (assoc-in rich
+                                 [:characters
+                                  (:active-id rich)
+                                  :advancement-points] 2)
+                       {:type :advancement/spend
+                        :upgrade :skill
+                        :skill :communicate}))
+             (code (ev rich {:type :advancement/spend
+                             :upgrade :starship}))
+             (code (ev rich {:type :advancement/bogus}))])
+     (check "adr008 asset guards + not-retrainable"
+            [:advancement/temporary-asset
+             :advancement/requires-permanent-asset
+             :advancement/not-retrainable
+             :advancement/not-retrainable]
+            (let [with-assets
+                  (assoc-in rich
+                            [:characters (:active-id rich)
+                             :assets]
+                            [{:label "Temp" :tangible? true
+                              :quality 0 :permanent? false
+                              :temporary? true}
+                             {:label "Loaned" :tangible? true
+                              :quality 0 :permanent? false
+                              :temporary? false}
+                             {:label "Owned" :tangible? true
+                              :quality 0 :permanent? true
+                              :temporary? false}])]
+              [(code (ev with-assets
+                         {:type :advancement/spend
+                          :upgrade :asset-permanent
+                          :asset-idx 0}))
+               (code (ev with-assets
+                         {:type :advancement/spend
+                          :upgrade :asset-quality
+                          :asset-idx 1}))
+               (code (ev with-assets
+                         {:type :advancement/retrain
+                          :upgrade :asset-permanent
+                          :asset-idx 1}))
+               (code (ev with-assets
+                         {:type :advancement/retrain
+                          :upgrade :asset-quality
+                          :asset-idx 1}))]))
+     (check "adr008 retrain focus half rounded up + sacrifice"
+            [28 4 false true]
+            (let [retrained
+                  (ev rich {:type :advancement/retrain
+                            :upgrade :focus :skill :battle
+                            :focus "Marksmanship"
+                            :sacrifice-focus "Duelling"})
+                  ch (active retrained)]
+              [;; focus cost 4, retrain ceil(4/2)=2; 30-2
+               (ap retrained)
+               (count (:focuses ch))
+               (boolean (some #(= "Duelling" (:label %))
+                              (:focuses ch)))
+               (boolean (some #(= "Marksmanship" (:label %))
+                              (:focuses ch)))]))
+     (check "adr008 invariants + projections after spend"
+            [true 20 11]
+            (let [spent (ev rich {:type :advancement/spend
+                                  :upgrade :skill
+                                  :skill :communicate})
+                  sheet (projections/character-sheet
+                         dataset spent)]
+              [(projections/invariants-hold? spent)
+               (:ap sheet)
+               (:next-skill-cost sheet)]))]))
+
+
+(defn dag-tier-checks [dataset]
+  (let [s0 (assoc (engine/initial-state dataset) :world :arrakis)
+        s1 (act dataset s0 :entrance quiet)
+        s2 (act dataset s1 :go-deeper quiet)
+        s3 (act dataset s2 :go-around quiet)
+        s4 (act dataset s3 :getting-lost (assoc quiet :disp 18))
+        island-id (:current-node-id s4)
+        s5 (act dataset s4 :go-deeper quiet)
+        tiers (projections/project-dag-tiers s5)
+        flat (vec (mapcat :nodes tiers))
+        by-id (into {} (map (fn [n] [(:node-id n) n]) flat))
+        root (get by-id (first (:node-order s5)))]
+    (into [(check "dag fixed 0-6 grid" [0 1 2 3 4 5 6]
+            (mapv :depth tiers))
+     (check "dag root label name-matches card title"
+            (get-in (get (:nodes s5) (:node-id root))
+                    [:location :entry :title])
+            (:label root))
+     (check "dag root connected, edges filtered to visited"
+            [false true]
+            [(:unconnected? root)
+             (every? (set (keys (:nodes s5))) (:edges-to root))])
+     (check "dag sibling order is visit order"
+            (vec (filter #(= 1 (:depth (get (:nodes s5) %)))
+                         (:node-order s5)))
+            (mapv :node-id (:nodes (nth tiers 1))))
+     (check "dag island unconnected even after gaining child"
+            [true [(:current-node-id s5)]]
+            [(:unconnected? (get by-id island-id))
+             (:child-ids (get by-id island-id))])
+     (check "dag current flagged once"
+            [(:current-node-id s5)]
+            (mapv :node-id (filter :current? flat)))]
+     ;; ---- :depthcrawl-map swimlanes ----
+     (let [order (:node-order s5)
+           root-id (first order)
+           ;; force a domain pivot root->child, a repeated title
+           ;; on the last node, and an explicit loop link
+           child-id (second order)
+           s6 (-> s5
+                  (assoc-in [:nodes root-id :domain] :political)
+                  (assoc-in [:nodes child-id :domain] :economic)
+                  (assoc-in [:nodes (:current-node-id s5)
+                             :location :entry :title]
+                            (get-in s5 [:nodes root-id
+                                        :location :entry
+                                        :title])))
+           s6 (step! dataset s6 {:type :map/link-nodes
+                                 :node-a root-id
+                                 :node-b island-id})
+           m (projections/project-depthcrawl-map dataset s6)
+           mn (into {} (map (fn [n] [(:id n) n]) (:nodes m)))
+           edge-to (fn [id]
+                     (first (filter #(= id (:to %))
+                                    (:edges m))))]
+       [(check "map layout swimlanes, badges D<depth>-<branch>"
+               [:swimlanes "D0-A" true]
+               [(:layout m) (:badge (get mn root-id))
+                (every? #(and (= "D" (subs (:badge %) 0 1))
+                              (= "-" (subs (:badge %) 2 3)))
+                        (:nodes m))])
+        (check "map node state/persistence/clickable defaults"
+               [:current :rock-anchored false true]
+               [(:state (get mn (:current-node-id s6)))
+                (:persistence (get mn root-id))
+                (:clickable? (get mn (:current-node-id s6)))
+                (:clickable? (get mn root-id))])
+        (check "map domain tag label from dataset"
+               "Economic" (:domain-label (get mn child-id)))
+        (check "map pivot edge dashed-kind with inline label"
+               [:domain-pivot "Pivot: Economic"]
+               [(:kind (edge-to child-id))
+                (:label (edge-to child-id))])
+        (check "map progression edges quiet, label nil"
+               true
+               (every? #(nil? (:label %))
+                       (filter #(= :progression (:kind %))
+                               (:edges m))))
+        (check "map unconnected island: no parent edge, loop link only"
+               [true [:loop]]
+               [(:unconnected? (get mn island-id))
+                (mapv :kind (filter #(= island-id (:to %))
+                                    (:edges m)))])
+        (check "map repeated location classified loop"
+               [:loop "Repeated location"]
+               (let [e (edge-to (:current-node-id s6))]
+                 [(:kind e) (:label e)]))]))))
+
+
+(deftest engine-core-test
+  (engine-core-checks (dune-dataset)))
+
+(deftest adr78-test
+  (adr78-checks (dune-dataset)))
+
+(deftest dag-tier-test
+  (dag-tier-checks (dune-dataset)))
+
+(defn -main [& _args]
+  (run-ns-main! 'depthcrawl.engine-test))

@@ -1,0 +1,509 @@
+(ns depthcrawl.characters-test
+  "Unit tests for character creation, factions, ADR-002 pools/monoids, generators,
+   House creation/loyalties, and named trait lifecycle."
+  (:require [clojure.test :refer [deftest]]
+            [depthcrawl.core :as router]
+            [depthcrawl.schema :as schema]
+            [depthcrawl.engine :as engine]
+            [depthcrawl.loader :as loader]
+            [depthcrawl.character :as character]
+            [depthcrawl.kernel :as kernel]
+            [depthcrawl.conflict :as conflict]
+            [depthcrawl.gen :as gen]
+            [studio.projections :as projections]
+            [depthcrawl.test-support :refer [active check dune-dataset
+                                             party-event planned-party
+                                             run-ns-main!]]))
+
+(defn character-checks [dataset]
+  (let [planned (planned-party dataset)
+        ch (active planned)
+        finalized (party-event dataset planned {:type :char/finalize})
+        fch (active finalized)
+        blank (character/new-draft dataset :char-x :planned)
+        blank-errors (character/validate-planned-draft dataset blank)
+        ;; faction single-limit + derived trait + mandatory talent
+        fp (party-event dataset planned {:type :char/select-faction
+                                         :faction-id :faction-01})
+        fp2 (party-event dataset fp {:type :char/select-faction
+                                     :faction-id :faction-02})
+        ;; in-play lifecycle
+        ip0 (party-event dataset (character/new-party)
+                         {:type :party/new :mode :in-play})
+        ev (fn [p e] (party-event dataset p e))
+        ip (-> ip0
+               (ev {:type :char/set-field :field :concept :value "Wanderer"})
+               (ev {:type :char/set-drive :drive :duty :rating 8})
+               (ev {:type :char/set-drive-statement :drive :duty
+                    :statement "Serve"})
+               (ev {:type :char/add-asset
+                    :asset {:label "Secret" :tangible? false}})
+               (ev {:type :char/start-in-play}))
+        ip-ch (active ip)
+        ip-blocked (ev ip {:type :char/earn-advancement :points 1})
+        ip-locked (ev ip {:type :char/set-skill :skill :battle :rating 8})
+        ip-budget (ev ip {:type :char/set-skill :skill :discipline
+                          :rating 8})
+        ip-done (-> ip
+                    (ev {:type :char/set-field :field :name :value "Agent"})
+                    (ev {:type :char/set-field :field :reputation-trait
+                         :value "Known"})
+                    (ev {:type :char/set-field :field :ambition
+                         :value "Rise"})
+                    (ev {:type :char/set-skill :skill :discipline :rating 5})
+                    (ev {:type :char/set-skill :skill :move :rating 5})
+                    (ev {:type :char/set-skill :skill :understand :rating 5})
+                    (ev {:type :char/add-focus
+                         :focus {:skill :battle :label "Duelling"}})
+                    (ev {:type :char/add-focus
+                         :focus {:skill :communicate :label "Talk"}})
+                    (ev {:type :char/add-talent
+                         :talent {:id :cautious :param :discipline}})
+                    (ev {:type :char/add-talent
+                         :talent {:id :specialist :param :espionage}})
+                    (ev {:type :char/set-drive :drive :faith :rating 7})
+                    (ev {:type :char/set-drive-statement :drive :faith
+                         :statement "Believe"})
+                    (ev {:type :char/set-drive :drive :justice :rating 6})
+                    (ev {:type :char/set-drive-statement :drive :justice
+                         :statement "Judge"})
+                    (ev {:type :char/set-drive :drive :power :rating 5})
+                    (ev {:type :char/set-drive :drive :truth :rating 4})
+                    (ev {:type :char/add-asset
+                         :asset {:label "Blade" :tangible? true}})
+                    (ev {:type :char/add-asset
+                         :asset {:label "Contact" :tangible? false}}))
+        ip-earn (ev ip-done {:type :char/earn-advancement :points 2})
+        test1 (character/resolve-skill-test
+               dataset fch {:skill :battle :drive :duty :difficulty 2
+                            :focus-label "Duelling" :dice [8 16]})
+        test2 (character/resolve-skill-test
+               dataset fch {:skill :discipline :drive :faith
+                            :difficulty 2 :dice [1 20]})
+        roundtrip (loader/read-edn (character/party->edn finalized))]
+    [(check "char dataset counts" [5 5 20 5]
+            [(count (get-in dataset [:character :skills]))
+             (count (get-in dataset [:character :drives]))
+             (count (get-in dataset [:character :archetypes]))
+             (count (get-in dataset [:character :factions]))])
+     (check "char archetype baselines all 20" true
+            (every? (fn [a]
+                      (let [d (second (character/apply-archetype
+                                       dataset blank (:id a)))]
+                        (and (= 6 (get (:skills d) (:primary-skill a)))
+                             (= 5 (get (:skills d) (:secondary-skill a)))
+                             (= 23 (reduce + 0 (vals (:skills d)))))))
+                    (get-in dataset [:character :archetypes])))
+     (check "char planned valid" {} (character/validate-planned-draft
+                                     dataset ch))
+     (check "char finalize play-ready" [:play-ready 1 0 :duty]
+            [(:status fch) (:determination fch)
+             (:advancement-points fch) (:ambition-drive fch)])
+     (check "char validation accumulates" true
+            (< 5 (count (keys blank-errors))))
+     (check "char single faction rejected" :invalid
+            (first (:last-result fp2)))
+     (check "char faction trait derived" true
+            (boolean (some (fn [t] (= t "Faction bonus trait (placeholder)"))
+                           (character/effective-traits dataset (active fp)))))
+     (check "char faction mandatory talent error" true
+            (contains? (character/validate-planned-draft dataset (active fp))
+                       :faction-id))
+     (check "char duplicate talent rejected" :invalid
+            (first (:last-result
+                    (ev planned {:type :char/add-talent
+                                 :talent {:id :bold :param :battle}}))))
+     (check "char collaboration needs skill 6+" [false true]
+            [(character/talent-param-valid?
+              dataset ch {:id :collaboration :param :discipline})
+             (character/talent-param-valid?
+              dataset ch {:id :collaboration :param :battle})])
+     (check "char drive swap permutation" [7 8]
+            (let [s (character/swap-drive-rating ch :duty :faith)]
+              [(get-in s [:drives :duty :rating])
+               (get-in s [:drives :faith :rating])]))
+     (check "char in-play start" [:in-play 7 6 nil]
+            [(:status ip-ch) (get (:skills ip-ch) :battle)
+             (get (:skills ip-ch) :communicate)
+             (get (:skills ip-ch) :discipline)])
+     (check "char advancement blocked in-play" :blocked
+            (first (:last-result ip-blocked)))
+     (check "char in-play filled slot locked" :invalid
+            (first (:last-result ip-locked)))
+     (check "char in-play skill budget" :invalid
+            (first (:last-result ip-budget)))
+     (check "char in-play auto-complete" :complete
+            (:status (active ip-done)))
+     (check "char advancement after complete" 2
+            (:advancement-points (active ip-earn)))
+     (check "char skill test focus crit" [16 8 3 true 1]
+            [(:target test1) (:crit-threshold test1) (:successes test1)
+             (:passed? test1) (:excess-successes test1)])
+     (check "char skill test crit1 complication" [1 2 1]
+            [(:crit-threshold test2) (:successes test2)
+             (:complications test2)])
+     (check "adr002 pools bonus ally cost" [6 2 2 :invalid true 1]
+            (let [ev (fn [p e] (party-event dataset p e))
+                  bought (-> finalized
+                             (ev {:type :pool/adjust :pool :momentum
+                                  :delta 9})
+                             (ev {:type :pool/buy-bonus-die
+                                  :payment :momentum})
+                             (ev {:type :pool/buy-bonus-die
+                                  :payment :threat})
+                             (ev {:type :pool/buy-bonus-die
+                                  :payment :momentum}))
+                  capped (ev bought {:type :pool/buy-bonus-die
+                                     :payment :threat})
+                  d0 (character/resolve-skill-test
+                      dataset fch {:skill :battle :drive :duty
+                                   :difficulty 0 :focus? true
+                                   :dice [8 16] :momentum 5})
+                  failed (ev finalized {:type :char/skill-test
+                                        :skill :battle :drive :duty
+                                        :difficulty 3
+                                        :dice [19 18]})
+                  costly (ev failed {:type :pool/succeed-at-cost})]
+              [(:momentum-after d0)
+               (get-in bought [:pools :momentum])
+               (get-in bought [:pools :threat])
+               (first (:last-result capped))
+               (get-in costly [:last-skill-test :passed?])
+               (get-in costly [:last-skill-test :complications])]))
+     (check "adr002 monoid identity assoc" true
+            (let [combine (:combine character/roll-outcome-monoid)
+                  empty (:empty character/roll-outcome-monoid)
+                  mk (fn [d id]
+                       (character/score-die->outcome
+                        (character/score-die d 14 8 5) [id]))
+                  a (mk 20 :pc-1) b (mk 16 :pc-1) c (mk 1 :pc-2)]
+              (and (= a (combine empty a)) (= a (combine a empty))
+                   (= (combine a (combine b c))
+                      (combine (combine a b) c)))))
+     (check "char lcg deterministic" (kernel/draw-d20 42)
+            (kernel/draw-d20 42))
+     (check "gen combinators" [[1 2] 3 true]
+            [(first (gen/run-gen (gen/gen-sequence
+                                  [(gen/gen-unit 1) (gen/gen-unit 2)])
+                                 42))
+             (first (gen/run-gen (gen/gen-map inc (gen/gen-unit 2)) 42))
+             (let [[xs _] (gen/run-gen (gen/gen-shuffle [1 2 3 4 5]) 42)]
+               (= [1 2 3 4 5] (sort xs)))])
+     (check "gen planned 100 seeds valid" 100
+            (count (filter (fn [seed]
+                             (= :valid
+                                (first (first
+                                        (character/random-planned-character
+                                         dataset seed {})))))
+                           (range 1 101))))
+     (check "gen planned construction" true
+            (every? (fn [seed]
+                      (let [ch (second (first
+                                        (character/random-planned-character
+                                         dataset seed {})))
+                            faction (character/faction-def
+                                     dataset (:faction-id ch))]
+                        (and (= (:mandatory-talent faction)
+                                (first (:talents ch)))
+                             (= (:primary-skill ch)
+                                (:skill (first (:focuses ch))))
+                             (= #{8 7 6 5 4}
+                                (set (map (fn [[_ d]] (:rating d))
+                                          (:drives ch))))
+                             (every? (fn [[_ d]]
+                                       (or (< (:rating d) 6)
+                                           (not (character/blank?
+                                                 (:statement d)))))
+                                     (:drives ch))
+                             (= 3 (count (distinct
+                                          (map (fn [t]
+                                                 [(:id t) (:param t)])
+                                               (:talents ch))))))))
+                    (range 1 101)))
+     (check "gen party randomize" [:valid :play-ready]
+            (let [p (character/party-step dataset (character/new-party)
+                                          {:type :party/randomize-agent})]
+              [(first (:last-result p))
+               (:status (active p))]))
+     (check "char party roundtrip" [true :play-ready]
+            [(:valid? (character/validate-party dataset roundtrip))
+             (:status (active roundtrip))])]))
+
+
+
+
+(defn house-checks [dataset]
+  ;; RFC house-creation: draft checklist, owed items, type
+  ;; change keeps domains, invalid commands untouched, trait
+  ;; stack derivation, loyalty history, save/load roundtrip,
+  ;; observation laws (checklist agrees with record; stack
+  ;; house traits are exactly the record's; owed = deferred).
+  (let [ev (fn [p e] (second (character/step dataset p e)))
+        bad (fn [p e] (first (character/step dataset p e)))
+        p0 (character/new-party)
+        p1 (ev p0 {:type :house/create})
+        p2 (ev p1 {:type :house/set-field :field :type
+                   :value :major})
+        p3 (-> p2
+               (ev {:type :house/add-domain
+                    :domain {:role :primary :field :industrial
+                             :specialty "Shipbuilding"}})
+               (ev {:type :house/add-domain
+                    :domain {:role :secondary :field :economic
+                             :specialty "Trade"}})
+               (ev {:type :house/add-domain
+                    :domain {:role :secondary :field :military
+                             :specialty "House troops"}})
+               (ev {:type :house/set-trait :kind :domain
+                    :label "Industrial"})
+               (ev {:type :house/set-trait :kind :reputation
+                    :label "Hospitable"})
+               (ev {:type :house/set-field :field :name
+                    :value "Test"}))
+        demoted (ev p3 {:type :house/set-field :field :type
+                        :value :minor})
+        with-char (ev p3 {:type :party/new :mode :planned})
+        ch (active with-char)
+        loy1 (ev with-char
+                 {:type :house/set-loyalties
+                  :loyalties [{:kind :house} {:kind :faction}]})
+        loy2 (ev loy1
+                 {:type :house/set-loyalties
+                  :loyalties [{:kind :ideal :label "Truth"}]})
+        campaign {:campaign/active? true
+                  :session (engine/initial-state dataset)
+                  :party p3}
+        loaded (second (router/campaign-step
+                        dataset campaign
+                        {:type :campaign/load
+                         :payload :state/snapshot-self}))
+        view (projections/project-all dataset nil with-char
+                                      {:view :setup
+                                       :campaign-active? true})
+        house-view (get-in view [:setup :house])]
+    [(check "house draft checklist counts required slots"
+            [5 5]
+            [(count (character/house-missing-items
+                     dataset (:house p1)))
+             (count (character/house-missing-items
+                     dataset (:house p2)))])
+     (check "house complete when required slots filled"
+            [:complete []]
+            [(character/house-status dataset (:house p3))
+             (character/house-missing-items dataset (:house p3))])
+     (check "house owed items are exactly deferred fields"
+            #{:homeworld :banner :motto :ruler :consort :heir
+              :enemy-houses}
+            (set (map :id (character/house-owed-items
+                           (:house p3)))))
+     (check "house type change keeps domains, flags excess"
+            [3 [:secondary-domains]]
+            [(count (get-in demoted [:house :domains]))
+             (mapv :id (character/house-missing-items
+                        dataset (:house demoted)))])
+     (check "house invalid commands rejected untouched"
+            [:invalid :invalid :invalid]
+            [(bad p3 {:type :house/create})
+             (bad p3 {:type :house/set-field :field :type
+                      :value :bogus})
+             (bad p3 {:type :house/roll-enemy-attitude
+                      :id :enemy-99 :roll 21})])
+     (check "house traits head the derived stack"
+            ["Industrial" "Hospitable"]
+            (vec (take 2 (character/effective-traits-with-house
+                          dataset with-char ch))))
+     (check "house clear leaves no orphan trait"
+            false
+            (boolean (some #(= "Industrial" %)
+                           (character/effective-traits-with-house
+                            dataset
+                            (ev with-char {:type :house/clear})
+                            ch))))
+     (check "loyalties keep previous ranking as history"
+            [[1] 1]
+            [(mapv :rank (:loyalties (active loy2)))
+             (count (:loyalty-history (active loy2)))])
+     (check "house survives campaign save/load roundtrip"
+            (:house p3)
+            (get-in loaded [:party :house]))
+     (check "law house checklist agrees with record"
+            (character/house-missing-items dataset (:house p3))
+            (:missing-items (projections/house-pane
+                             dataset p3 {})))
+     (check "law house view title and actions declare consequence"
+            [true true]
+            [(boolean (and (:title-line house-view)
+                           (not= "" (:title-line house-view))))
+             (every? #(some? (:consequence %))
+                     (:actions house-view))])
+     (check "dataset house section validates"
+            true
+            (:valid? (schema/validate-dataset dataset)))]))
+
+
+
+(defn trait-state-checks [dataset]
+  ;; Trait-state cluster (gaps 55/60/68/69/71-form/72):
+  ;; named record, routes, expiry, form, catalog kinds.
+  (let [ev (fn [p e] (second (character/step dataset p e)))
+        status (fn [p e] (first (character/step dataset p e)))
+        hero {:id :hero :status :complete :determination 1
+              :skills {:battle 8 :communicate 8 :discipline 7
+                       :move 5 :understand 5}
+              :drives {:power {:rating 8 :status :active
+                               :statement "Power"}
+                       :truth {:rating 5 :status :active
+                               :statement "Truth"}}
+              :focuses []
+              :talents [{:id :hidden-motives}
+                        {:id :face-dance}
+                        {:id :mind-palace}]
+              :assets []}
+        base (-> (character/new-party)
+                 (assoc :characters {:hero hero}
+                        :order [:hero] :active-id :hero
+                        :pools {:momentum 4 :threat 1}))
+        ;; GM route needs 2 Threat: invalid, no trait, no ledger
+        broke {:type :trait/create
+               :spec {:label "Leaking fuel" :scope :scene
+                      :delta 1 :route :gm-threat-spend}}
+        ;; declared + pin survives End Scene; unpin expires
+        pinned (-> base
+                   (ev {:type :trait/create
+                        :spec {:label "Negotiation"
+                               :scope :scene :delta -1
+                               :route :declared}})
+                   (ev {:type :trait/pin :trait-id :trait-1})
+                   (ev {:type :pool/end-scene}))
+        unpinned (-> pinned
+                     (ev {:type :trait/unpin
+                          :trait-id :trait-1})
+                     (ev {:type :pool/end-scene}))
+        ;; Hidden Motives needs a trigger
+        no-trigger {:type :trait/create
+                    :spec {:label "Mistaken belief"
+                           :scope :character :target-id :hero
+                           :delta -1 :route :talent
+                           :talent-id :hidden-motives
+                           :actor-id :hero}}
+        with-trigger (ev base
+                         (assoc-in no-trigger
+                                   [:spec :trigger]
+                                   {:opponent-failed? true
+                                    :opponent-ids [:foe]}))
+        ;; form replaces form, End Scene clears it
+        formed (-> base
+                   (ev {:type :trait/create
+                        :spec {:label "Guard" :kind :form
+                               :scope :character
+                               :target-id :hero :delta 0
+                               :route :talent
+                               :talent-id :face-dance
+                               :actor-id :hero
+                               :form-label "Guard"}})
+                   (ev {:type :trait/create
+                        :spec {:label "Mother" :kind :form
+                               :scope :character
+                               :target-id :hero :delta 0
+                               :route :talent
+                               :talent-id :face-dance
+                               :actor-id :hero
+                               :form-label "Mother"}}))
+        form-ended (ev formed {:type :pool/end-scene})
+        ;; next-round benefit inside a conflict: bought round 1,
+        ;; applies round 2, expires entering round 3
+        in-conflict (assoc base :conflict
+                           {:round 1 :zones {:a {}}
+                            :combatants {:hero {:zone :a}}
+                            :zone-traits {}})
+        benefit (ev in-conflict
+                    {:type :trait/create
+                     :spec {:label "Siech dweller"
+                            :scope :zone :zone :a :delta -1
+                            :expiry :next-round
+                            :route :person-asset
+                            :actor-id :hero}})
+        benefit-id (:id (first (:traits benefit)))
+        too-early (-> benefit
+                      (ev {:type :test/declare
+                           :actor-id :hero :skill :move
+                           :drive :power
+                           :base-difficulty 2}))
+        round2 (second (conflict/step
+                        dataset benefit
+                        {:type :conflict/next-round}))
+        round3 (second (conflict/step
+                        dataset round2
+                        {:type :conflict/next-round}))
+        ;; legacy save migration: scene-traits shell only
+        legacy (character/normalize-party
+                (assoc base :traits []
+                       :scene-traits [{:label "Old trait"
+                                       :source :surplus}]))
+        catalog (into {} (map (juxt :id identity)
+                              (get-in dataset [:character :talents])))]
+    [(check "trait GM route insufficient Threat invalid"
+            [:invalid 1 0]
+            [(status base broke)
+             (get-in base [:pools :threat])
+             (count (:traits (ev base broke)))])
+     (check "trait pinned survives End Scene"
+            [:active "Negotiation"]
+            [(:status (first (:traits pinned)))
+             (:label (first (:scene-traits pinned)))])
+     (check "trait unpinned expires at End Scene"
+            [:expired []]
+            [(:status (first (:traits unpinned)))
+             (:scene-traits unpinned)])
+     (check "hidden motives without trigger invalid"
+            :invalid (status base no-trigger))
+     (check "hidden motives opponent failure creates trait"
+            [:talent :hidden-motives]
+            [(get-in (first (:traits with-trigger))
+                     [:provenance :kind])
+             (get-in (first (:traits with-trigger))
+                     [:provenance :talent-id])])
+     (check "face dance form replaces and clears"
+            ["Mother" :replaced nil]
+            [(get-in formed [:characters :hero :form :label])
+             (:resolution (first (:traits formed)))
+             (get-in form-ended [:characters :hero :form])])
+     (check "person benefit next-round timing"
+            [:invalid :active 2 :expired]
+            [(status too-early
+                     {:type :test/apply-trait
+                      :trait-id benefit-id})
+             (:status (first (:traits round2)))
+             (:applies-from-round
+              (first (:traits benefit)))
+             (:status (first (:traits round3)))])
+     (check "legacy scene trait migrates to record"
+            ["Old trait" -1 :surplus-spend]
+            [(:label (first (:traits legacy)))
+             (:delta (first (:traits legacy)))
+             (get-in (first (:traits legacy))
+                     [:provenance :kind])])
+     (check "catalog rows mind palace hidden motives face dance"
+            [:recall-enabler :opponent-failure-trait :form
+             true]
+            [(get-in catalog [:mind-palace :effects 0 :kind])
+             (get-in catalog [:hidden-motives :effects 0 :kind])
+             (get-in catalog [:face-dance :effects 0 :kind])
+             (:valid? (schema/validate-dataset dataset))])
+     (check "trait invariants hold"
+            true
+            (and (character/trait-invariants-hold? benefit)
+                 (character/trait-invariants-hold? formed)))]))
+
+
+(deftest character-creation-and-pools-test
+  (character-checks (dune-dataset)))
+
+(deftest house-test
+  (house-checks (dune-dataset)))
+
+(deftest trait-state-test
+  (trait-state-checks (dune-dataset)))
+
+(defn -main [& _args]
+  (run-ns-main! 'depthcrawl.characters-test))

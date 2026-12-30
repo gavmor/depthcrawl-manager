@@ -1,0 +1,988 @@
+(ns depthcrawl.conflict-test
+  "Unit tests for ADR-003 drives/determination/contradiction/recovery,
+   ADR-004/005 conflict movement/modifiers/extended tests/attack sequence,
+   run-conflict builder, and gaps 65-66."
+  (:require [clojure.test :refer [deftest]]
+            [depthcrawl.core :as router]
+            [depthcrawl.engine :as engine]
+            [depthcrawl.character :as character]
+            [depthcrawl.kernel :as kernel]
+            [depthcrawl.conflict :as conflict]
+            [studio.projections :as projections]
+            [depthcrawl.test-support :refer [act active check dice dune-dataset
+                                             party-event planned-party quiet
+                                             step! run-ns-main!]]))
+
+(defn adr345-checks [dataset]
+  (let [ev (fn [p e] (party-event dataset p e))
+        finalized (ev (planned-party dataset) {:type :char/finalize})
+        fch (active finalized)
+        ;; determination 2 baseline for spend checks
+        rich (assoc-in finalized [:characters (:active-id finalized)
+                                  :determination] 2)
+        det (fn [p] (:determination (active p)))
+        spend (fn [p spec]
+                (character/spend-determination dataset p spec))
+        zones (conflict/zone-graph
+               :dueling
+               {:guard #{:mid} :mid #{:guard :core} :core #{:mid}})
+        dueling (second (conflict/start-conflict
+                         (assoc-in finalized [:pools :momentum] 2)
+                         {:type :dueling :zones zones
+                          :asset-zones {:blade :guard
+                                        :enemy-shield :mid}}))]
+    [;; --- ADR-005 graph primitives, direct ---
+     (check "adr005 neighbors/adjacent" [#{:mid} true false]
+            [(kernel/neighbors (get zones :guard))
+             (kernel/adjacent? zones :mid :core)
+             (kernel/adjacent? zones :guard :core)])
+     (check "adr005 valid-path multi-step" [true false true]
+            [(kernel/valid-path? zones :guard [:mid :core])
+             (kernel/valid-path? zones :guard [:core])
+             (kernel/valid-path? zones :guard [])])
+     (check "adr005 move-token valid/invalid" [:valid :graph/empty-path
+                                               :graph/unknown-token
+                                               :graph/not-adjacent]
+            [(first (kernel/move-token zones {:blade :guard}
+                                           :blade [:mid :core]))
+             (:code (second (kernel/move-token zones {:blade :guard}
+                                                   :blade [])))
+             (:code (second (kernel/move-token zones {}
+                                                   :blade [:mid])))
+             (:code (second (kernel/move-token zones {:blade :guard}
+                                                   :blade [:core])))])
+     (check "adr005 result-bind/require-pred" [[:valid 2]
+                                               [:invalid {:code :x}]
+                                               :invalid]
+            [(kernel/result-bind [:valid 1]
+                                     (fn [n] [:valid (inc n)]))
+             (kernel/result-bind [:invalid {:code :x}]
+                                     (fn [_] [:valid :unreached]))
+             (first ((kernel/require-pred pos? {:code :x}) -1))])
+     ;; --- ADR-003 drive status + migration ---
+     (check "adr003 drive status defaults active" true
+            (every? (fn [[_ d]] (= :active (:status d)))
+                    (:drives fch)))
+     (check "adr003 normalize old character" [:active 3 []]
+            (let [old (-> fch
+                          (assoc :determination 9)
+                          (update :drives
+                                  (fn [ds]
+                                    (into {} (map (fn [[d e]]
+                                                    [d (dissoc e :status)])
+                                                  ds))))
+                          (dissoc :declared-traits
+                                  :active-complications))
+                  n (character/normalize-character old)]
+              [(get-in n [:drives :duty :status])
+               (:determination n) (:declared-traits n)]))
+     (check "adr003 party load migrates" [:valid :active 3 {}]
+            (let [old (-> finalized
+                          (dissoc :skill-test-setup :extended-tests
+                                  :conflict :scene-traits)
+                          (assoc-in [:characters (:active-id finalized)
+                                     :determination] 9)
+                          (update-in [:characters (:active-id finalized)
+                                      :drives]
+                                     (fn [ds]
+                                       (into {} (map (fn [[d e]]
+                                                       [d (dissoc e :status)])
+                                                     ds)))))
+                  loaded (ev (character/new-party)
+                             {:type :party/load :party old})]
+              [(first (:last-result loaded))
+               (get-in (active loaded) [:drives :duty :status])
+               (det loaded) (:extended-tests loaded)]))
+     ;; --- ADR-003 determination spends: 2 -> 1 each effect ---
+     (check "adr003 spend automatic-1" [:valid 1 1]
+            (let [r (spend rich {:drive :duty :aligned? true
+                                 :effect :automatic-1})]
+              [(first r) (det (second r))
+               (get-in (second r) [:skill-test-setup :auto-ones])]))
+     (check "adr003 automatic-1 roll prepends" [[1 19] 2 true 0]
+            (let [p (second (spend rich {:drive :duty :aligned? true
+                                         :effect :automatic-1}))
+                  rolled (ev p {:type :char/skill-test :skill :battle
+                                :drive :duty :difficulty 2
+                                :dice [19]})]
+              [(get-in rolled [:last-skill-test :dice])
+               (get-in rolled [:last-skill-test :successes])
+               (get-in rolled [:last-skill-test :passed?])
+               (get-in rolled [:skill-test-setup :auto-ones])]))
+     (check "adr003 automatic-1 drawn pool" [2 1]
+            (let [[result _] (character/roll-skill-test
+                              dataset fch
+                              {:skill :battle :drive :duty
+                               :difficulty 2 :auto-ones 1} 42)]
+              [(count (:dice result)) (first (:dice result))]))
+     (check "adr003 spend declaration add/edit/remove" [1 ["Oath"]
+                                                        ["Sworn oath"] []]
+            (let [add (spend rich {:drive :duty :aligned? true
+                                   :effect :declaration
+                                   :declaration {:action :add
+                                                 :trait "Oath"}})
+                  p1 (assoc-in (second add)
+                               [:characters (:active-id rich)
+                                :determination] 2)
+                  edit (spend p1 {:drive :duty :aligned? true
+                                  :effect :declaration
+                                  :declaration {:action :edit :idx 0
+                                                :trait "Sworn oath"}})
+                  p2 (assoc-in (second edit)
+                               [:characters (:active-id rich)
+                                :determination] 2)
+                  rem (spend p2 {:drive :duty :aligned? true
+                                 :effect :declaration
+                                 :declaration {:action :remove :idx 0}})]
+              [(det (second add))
+               (:declared-traits (active (second add)))
+               (:declared-traits (active (second edit)))
+               (:declared-traits (active (second rem)))]))
+     (check "adr003 declaration invalid no decrement" [:invalid 2]
+            (let [r (spend rich {:drive :duty :aligned? true
+                                 :effect :declaration
+                                 :declaration {:action :add :trait " "}})]
+              [(first r) (det rich)]))
+     (check "adr003 spend extra-action sets conflict flag" [:valid 0 true]
+            (let [r (spend dueling {:drive :duty :aligned? true
+                                    :effect :extra-action})]
+              ;; dueling party determination is 1 (finalized)
+              [(first r) (det (second r))
+               (get-in (second r) [:conflict :extra-action-granted?])]))
+     (check "adr003 extra-action needs conflict" :conflict/none
+            (:code (second (spend rich {:drive :duty :aligned? true
+                                        :effect :extra-action}))))
+     (check "adr003 spend reroll in :rolled before commit" [:valid 1 [1 2] 3 2 :reroll/already-committed]
+            (let [rolled (-> rich
+                             (ev {:type :test/declare :skill :battle :drive :duty
+                                  :base-difficulty 1})
+                             (ev {:type :test/rule-statement :ruling :applies})
+                             (ev {:type :test/roll :dice [19 18]}))
+                  r (spend rolled {:drive :duty :aligned? true
+                                   :effect :reroll
+                                   :reroll-indices [0 1]
+                                   :dice [1 2]})
+                  committed (ev (second r) {:type :test/commit})
+                  post-rej (spend committed {:drive :duty :aligned? true
+                                             :effect :reroll
+                                             :reroll-indices [0]
+                                             :dice [3]})]
+              [(first r) (det committed)
+               (get-in committed [:last-skill-test :dice])
+               (get-in committed [:last-skill-test :successes])
+               (get-in committed [:pools :momentum])
+               (:code (second post-rej))]))
+     (check "adr003 reroll before commit updates committed momentum cleanly" [0 6]
+            (let [rolled (-> rich
+                             (ev {:type :test/declare :skill :battle :drive :duty
+                                  :base-difficulty 0})
+                             (ev {:type :test/rule-statement :ruling :applies})
+                             (ev {:type :test/roll :dice [1 1]}))
+                  r1 (-> rolled
+                         (spend {:drive :duty :aligned? true
+                                 :effect :reroll :reroll-indices [0 1]
+                                 :dice [19 19]})
+                         second
+                         (ev {:type :test/commit}))
+                  r2 (-> (assoc-in rolled [:pools :momentum] 5)
+                         (spend {:drive :duty :aligned? true
+                                 :effect :reroll :reroll-indices [0]
+                                 :dice [19]})
+                         second
+                         (ev {:type :test/commit}))]
+              [(get-in r1 [:pools :momentum])
+               (get-in r2 [:pools :momentum])]))
+     (check "adr003 reroll drawn from rng" [:valid true]
+            (let [rolled (-> rich
+                             (ev {:type :test/declare :skill :battle :drive :duty
+                                  :base-difficulty 1})
+                             (ev {:type :test/rule-statement :ruling :applies})
+                             (ev {:type :test/roll :dice [19 18]}))
+                  r (spend rolled {:drive :duty :aligned? true
+                                   :effect :reroll
+                                   :reroll-indices [0]})]
+              [(first r)
+               (not= (:rng rolled) (:rng (second r)))]))
+     (check "adr003 spend preconditions" [:determination/insufficient
+                                          :determination/unaligned
+                                          :determination/unaligned
+                                          :drive/locked]
+            (let [broke (assoc-in rich [:characters (:active-id rich)
+                                       :determination] 0)
+                  crossed (assoc-in rich [:characters (:active-id rich)
+                                         :drives :duty :status]
+                                    :crossed-out)]
+              [(:code (second (spend broke {:drive :duty :aligned? true
+                                            :effect :automatic-1})))
+               (:code (second (spend rich {:drive :duty :aligned? false
+                                           :effect :automatic-1})))
+               (:code (second (spend rich {:drive :power :aligned? true
+                                           :effect :automatic-1})))
+               (:code (second (spend crossed {:drive :duty
+                                              :aligned? true
+                                              :effect :automatic-1})))]))
+     ;; --- ADR-003 contradiction choices ---
+     (check "adr003 contradiction refuse" [2 true nil :drive/must-change
+                                           true]
+            (let [r (character/resolve-drive-contradiction
+                     dataset rich {:drive :duty :choice :refuse})
+                  p (second r)
+                  blocked (ev p {:type :char/skill-test :skill :battle
+                                 :drive :duty :difficulty 1
+                                 :dice [2 4]})
+                  other (ev p {:type :char/skill-test :skill :battle
+                               :drive :faith :difficulty 1
+                               :dice [2 4]})]
+              [(det p)
+               (get-in p [:skill-test-setup :must-change-drive?])
+               (get-in p [:skill-test-setup :drive])
+               (get-in blocked [:last-skill-test :code])
+               (get-in other [:last-skill-test :passed?])]))
+     (check "adr003 contradiction comply capped" [3 1]
+            (let [full (assoc-in rich [:characters (:active-id rich)
+                                       :determination] 3)
+                  r (character/resolve-drive-contradiction
+                     dataset full {:drive :duty :choice :comply})]
+              [(det (second r))
+               (:active-complications (active (second r)))]))
+     (check "adr003 contradiction challenge locks" [3 :crossed-out
+                                                    true :drive/locked]
+            (let [r (character/resolve-drive-contradiction
+                     dataset rich {:drive :duty :choice :challenge})
+                  p (second r)
+                  ;; challenged test itself proceeds freely (override)
+                  rolled (ev p {:type :char/skill-test :skill :battle
+                                :drive :duty :difficulty 1
+                                :dice [2 4]})
+                  again (ev rolled {:type :char/skill-test
+                                    :skill :battle :drive :duty
+                                    :difficulty 1 :dice [2 4]})]
+              [(det p)
+               (get-in (active p) [:drives :duty :status])
+               (get-in rolled [:last-skill-test :passed?])
+               (get-in again [:last-skill-test :code])]))
+     (check "adr003 crossed-out resolve invalid, no rng" [:drive/locked
+                                                          true true]
+            (let [crossed (assoc-in finalized
+                                    [:characters (:active-id finalized)
+                                     :drives :duty :status] :crossed-out)
+                  direct (character/resolve-skill-test
+                          dataset (active crossed)
+                          {:skill :battle :drive :duty :difficulty 1
+                           :dice [2 4]})
+                  rolled (ev crossed {:type :char/skill-test
+                                      :skill :battle :drive :duty
+                                      :difficulty 1})]
+              [(:code direct)
+               (= (:rng crossed) (:rng rolled))
+               (= (get-in crossed [:pools :momentum])
+                  (get-in rolled [:pools :momentum]))]))
+     ;; --- ADR-003 recovery ---
+     (check "adr003 recover new statement" [:valid :active "New vow" 8]
+            (let [ch (assoc-in fch [:drives :duty :status] :crossed-out)
+                  r (character/recover-drive
+                     ch :duty {:mode :new-statement
+                               :statement "New vow"})]
+              [(first r) (get-in (second r) [:drives :duty :status])
+               (get-in (second r) [:drives :duty :statement])
+               (get-in (second r) [:drives :duty :rating])]))
+     (check "adr003 recover changing priorities 7-8" [7 8 :active]
+            (let [ch (assoc-in fch [:drives :duty :status] :crossed-out)
+                  r (character/recover-drive
+                     ch :duty {:mode :changing-priorities})]
+              [(get-in (second r) [:drives :duty :rating])
+               (get-in (second r) [:drives :faith :rating])
+               (get-in (second r) [:drives :duty :status])]))
+     (check "adr003 recover 6->5 boundary" [:drive/statement-required
+                                            5 nil 6 "Power rises"]
+            (let [ch (assoc-in fch [:drives :justice :status]
+                               :crossed-out)
+                  no-stmt (character/recover-drive
+                           ch :justice {:mode :changing-priorities})
+                  r (character/recover-drive
+                     ch :justice {:mode :changing-priorities
+                                  :raised-statement "Power rises"})]
+              [(:code (second no-stmt))
+               (get-in (second r) [:drives :justice :rating])
+               (get-in (second r) [:drives :justice :statement])
+               (get-in (second r) [:drives :power :rating])
+               (get-in (second r) [:drives :power :statement])]))
+     (check "adr003 recover only crossed-out" [:drive/not-crossed-out
+                                               :drive/statement-required]
+            [(:code (second (character/recover-drive
+                             fch :duty {:mode :new-statement
+                                        :statement "X"})))
+             (:code (second (character/recover-drive
+                             (assoc-in fch [:drives :duty :status]
+                                       :crossed-out)
+                             :duty {:mode :new-statement
+                                    :statement " "})))])
+     (check "adr003 recovery invariant permutation/statements" true
+            (let [invariant? (fn [ch]
+                               (and (= #{4 5 6 7 8}
+                                       (set (map (fn [[_ d]] (:rating d))
+                                                 (:drives ch))))
+                                    (every? (fn [[_ d]]
+                                              (or (< (:rating d) 6)
+                                                  (not (character/blank?
+                                                        (:statement d)))))
+                                            (:drives ch))))
+                  step (fn [ch drive]
+                         (let [crossed (assoc-in ch [:drives drive :status]
+                                                 :crossed-out)
+                               r (character/recover-drive
+                                  crossed drive
+                                  {:mode :changing-priorities
+                                   :raised-statement "Raised"})]
+                           (if (= :valid (first r)) (second r) ch)))
+                  end (reduce step fch [:duty :faith :justice :duty
+                                        :power :faith :justice])]
+              (invariant? end)))
+     ;; --- ADR-004 modifiers + feasibility ---
+     (check "adr004 effective difficulty floor only" [0 6 1 3 2]
+            [(character/effective-difficulty
+              1 [{:label "A" :effect :reduce-diff}
+                 {:label "B" :effect :reduce-diff}])
+             (character/effective-difficulty
+              4 [{:label "A" :effect :increase-diff}
+                 {:label "B" :effect :increase-diff}])
+             (character/effective-difficulty
+              2 [{:label "Blade" :effect :reduce-diff}])
+             (character/effective-difficulty
+              2 [{:label "Storm" :effect :increase-diff}])
+             (character/effective-difficulty
+              2 [{:label "Pass" :effect :enable}])])
+     (check "adr004 feasibility gate" [:test/impossible :valid
+                                       :test/impossible true]
+            (let [blocked (character/resolve-skill-test
+                           dataset fch
+                           {:skill :battle :drive :duty :difficulty 1
+                            :impossible? true :dice [2 4]})
+                  enabled (character/resolve-skill-test
+                           dataset fch
+                           {:skill :battle :drive :duty :difficulty 1
+                            :impossible? true
+                            :modifiers [{:label "Guild Pass"
+                                         :effect :enable}]
+                            :dice [2 4]})
+                  rolled (ev finalized {:type :char/skill-test
+                                        :skill :battle :drive :duty
+                                        :difficulty 1 :impossible? true})]
+              [(:code blocked) (if (:valid? enabled) :valid :invalid)
+               (get-in rolled [:last-skill-test :code])
+               (= (:rng finalized) (:rng rolled))]))
+     (check "adr004 modifiers in resolve" [2 1 true]
+            (let [r (character/resolve-skill-test
+                     dataset fch
+                     {:skill :battle :drive :duty :difficulty 2
+                      :modifiers [{:label "Blade" :effect :reduce-diff}]
+                      :dice [16 19]})]
+              [(:base-difficulty r) (:difficulty r) (:passed? r)]))
+     ;; --- ADR-004 extended tests ---
+     (check "adr004 extended 0-3-8 complete" [3 :active 8 :complete
+                                              :extended/already-complete
+                                              :extended/negative-points
+                                              :extended/not-found]
+            (let [[_ s1] (character/start-extended-test
+                          finalized {:id :ledger :label "Ledger"
+                                     :requirement 8})
+                  [_ s2] (character/advance-extended-test s1 :ledger 3)
+                  [_ s3] (character/advance-extended-test s2 :ledger 9)]
+              [(get-in s2 [:extended-tests :ledger :progress])
+               (get-in s2 [:extended-tests :ledger :status])
+               (get-in s3 [:extended-tests :ledger :progress])
+               (get-in s3 [:extended-tests :ledger :status])
+               (:code (second (character/advance-extended-test
+                               s3 :ledger 1)))
+               (:code (second (character/advance-extended-test
+                               s2 :ledger -1)))
+               (:code (second (character/advance-extended-test
+                               s2 :missing 1)))]))
+     (check "adr004 extended invalid spec/duplicate" [:extended/invalid-spec
+                                                      :extended/duplicate]
+            [(:code (second (character/start-extended-test
+                             finalized {:id :x :requirement 0})))
+             (let [[_ s1] (character/start-extended-test
+                           finalized {:id :x :requirement 2})]
+               (:code (second (character/start-extended-test
+                               s1 {:id :x :requirement 2}))))])
+     ;; --- ADR-004/005 conflict movement ---
+     (check "adr004 five conflict domains" 5
+            (count conflict/conflict-domains))
+     (check "adr005 start-conflict unknown domain" :conflict/unknown-domain
+            (:code (second (conflict/start-conflict
+                            finalized {:type :siege :zones zones
+                                       :asset-zones {}}))))
+     (check "adr004 subtly extra zone" [:core 0 0 true]
+            (let [r (conflict/move-asset
+                     dataset dueling
+                     {:asset-id :blade :path [:mid :core]
+                      :approach :subtly :extra-zone? true
+                      :test-spec {:skill :battle :drive :duty
+                                  :dice [2 4]}})]
+              [(get-in (second r) [:conflict :asset-zones :blade])
+               (get-in (second r) [:pools :momentum])
+               (get-in (second r) [:conflict :keep-initiative-cost])
+               (get-in (second r) [:conflict :can-keep-initiative?])]))
+     (check "adr004 boldly pending opposing shift" [:courtier true
+                                                    :graph/not-adjacent
+                                                    true :hall false]
+            (let [intrigue (second
+                            (conflict/start-conflict
+                             finalized
+                             {:type :intrigue
+                              :zones (conflict/zone-graph
+                                      :intrigue
+                                      {:salon #{:courtier}
+                                       :courtier #{:salon :hall}
+                                       :hall #{:courtier :vault}
+                                       :vault #{:hall}})
+                              :asset-zones {:rumor :salon
+                                            :rival :courtier}}))
+                  moved (second
+                         (conflict/move-asset
+                          dataset intrigue
+                          {:asset-id :rumor :path [:courtier]
+                           :approach :boldly
+                           :test-spec {:skill :communicate
+                                       :drive :truth :dice [3 5]}}))
+                  bad-shift (conflict/shift-asset-one-zone
+                             moved {:asset-id :rival :to-zone :vault
+                                    :kind :opposing})
+                  shifted (conflict/shift-asset-one-zone
+                           moved {:asset-id :rival :to-zone :hall
+                                  :kind :opposing})]
+              [(get-in moved [:conflict :asset-zones :rumor])
+               (get-in moved [:conflict :pending-opposing-shift?])
+               (:code (second bad-shift))
+               (get-in moved [:conflict :pending-opposing-shift?])
+               (get-in (second shifted) [:conflict :asset-zones :rival])
+               (get-in (second shifted)
+                       [:conflict :pending-opposing-shift?])]))
+     (check "adr004 movement failure penalties" [:guard 4 false true
+                                                 :mid false]
+            (let [state (assoc-in dueling [:pools :momentum] 4)
+                  r (conflict/move-asset
+                     dataset state
+                     {:asset-id :blade :path [:mid] :approach :subtly
+                      :extra-zone? false
+                      :test-spec {:skill :battle :drive :duty
+                                  :dice [19 18]}})
+                  p (second r)
+                  shifted (conflict/shift-asset-one-zone
+                           p {:asset-id :blade :to-zone :mid
+                              :kind :enemy})]
+              [(get-in p [:conflict :asset-zones :blade])
+               (get-in p [:pools :momentum])
+               (get-in p [:conflict :can-keep-initiative?])
+               (get-in p [:conflict :pending-enemy-shift?])
+               (get-in (second shifted) [:conflict :asset-zones :blade])
+               (get-in (second shifted)
+                       [:conflict :pending-enemy-shift?])]))
+     (check "adr005 illegal path consumes no rng/momentum"
+            [:graph/not-adjacent true true]
+            (let [state (assoc-in dueling [:pools :momentum] 4)
+                  illegal (conflict/move-asset
+                           dataset state
+                           {:asset-id :blade :path [:core]
+                            :approach :subtly
+                            ;; no explicit dice: would draw if legal
+                            :test-spec {:skill :battle :drive :duty}})
+                  ;; a legal drawn move after the illegal attempt
+                  ;; must see the identical RNG stream and Momentum
+                  legal-spec {:asset-id :blade :path [:mid]
+                              :approach :subtly
+                              :test-spec {:skill :battle :drive :duty}}
+                  direct (second (conflict/move-asset dataset state
+                                                      legal-spec))
+                  after-illegal (second (conflict/move-asset
+                                         dataset state legal-spec))]
+              [(:code (second illegal))
+               (= [(:rng direct) (get-in direct [:last-skill-test :dice])
+                   (get-in direct [:pools :momentum])]
+                  [(:rng after-illegal)
+                   (get-in after-illegal [:last-skill-test :dice])
+                   (get-in after-illegal [:pools :momentum])])
+               (nil? (:last-skill-test state))]))
+     (check "adr004 move guards" [:conflict/invalid-path
+                                  :conflict/unknown-approach
+                                  :conflict/none
+                                  [:valid :mid :extra-zone]]
+            [(:code (second (conflict/move-asset
+                             dataset dueling
+                             {:asset-id :blade :path [:mid :core]
+                              :approach :subtly
+                              :test-spec {:skill :battle :drive :duty
+                                          :dice [2 4]}})))
+             (:code (second (conflict/move-asset
+                             dataset dueling
+                             {:asset-id :blade :path [:mid]
+                              :approach :loudly
+                              :test-spec {:skill :battle :drive :duty
+                                          :dice [2 4]}})))
+             (:code (second (conflict/move-asset
+                             dataset finalized
+                             {:asset-id :blade :path [:mid]
+                              :approach :subtly
+                              :test-spec {:skill :battle :drive :duty
+                                          :dice [2 4]}})))
+             (let [r (conflict/move-asset
+                      dataset (assoc-in dueling [:pools :momentum] 0)
+                      {:asset-id :blade :path [:mid :core]
+                       :approach :subtly :extra-zone? true
+                       :test-spec {:skill :battle :drive :duty
+                                   :dice [2 4]}})]
+               [(first r)
+                (get-in (second r) [:conflict :asset-zones :blade])
+                (get-in (second r) [:last-skill-test :skipped-addons 0 :kind])])])
+     (check "adr004 keep initiative subtly free" [:valid 2 false 2]
+            (let [moved (second
+                         (conflict/move-asset
+                          dataset dueling
+                          {:asset-id :blade :path [:mid]
+                           :approach :subtly
+                           :test-spec {:skill :battle :drive :duty
+                                       :dice [2 4]}}))
+                  kept (conflict/keep-initiative moved)]
+              [(first kept) (get-in (second kept) [:pools :momentum])
+               (get-in (second kept) [:conflict :can-keep-initiative?])
+               (get-in (second kept) [:conflict :keep-initiative-cost])]))
+     ;; --- section 3.3 attack sequence ---
+     (check "3.3 defensive quality adds defeat requirement"
+            [7 3 :active]
+            (let [party (-> (character/new-party)
+                            (assoc :characters
+                                   {:hero {:id :hero
+                                           :skills {:battle 6}
+                                           :drives {:duty {:rating 8
+                                                           :status :active}}
+                                           :focuses []}}
+                                   :order [:hero] :active-id :hero
+                                   :pools {:momentum 4 :threat 0}))
+                  started (second
+                           (conflict/start-conflict
+                            party
+                            {:type :skirmish
+                             :zones (conflict/zone-graph
+                                     :skirmish
+                                     {:guard #{:mid}
+                                      :mid #{:guard :core}
+                                      :core #{:mid}})
+                             :asset-zones {:blade :guard
+                                           :shield :mid}
+                             :assets {:blade {:owner :hero
+                                              :quality 1
+                                              :wielded? true}
+                                      :shield {:owner :foe
+                                               :quality 1
+                                               :defensive? true
+                                               :wielded? true}}
+                             :combatants
+                             {:hero {:side :pc :tier :pc
+                                     :skill 6 :zone :guard}
+                              :foe {:side :enemy :tier :notable
+                                    :skill 6 :zone :mid}}}))
+                  hit (second
+                       (conflict/attack
+                        dataset started
+                        {:attacker-id :hero :target-id :foe
+                         :asset-id :blade :defense-dice [15 16]
+                         :test-spec {:char-id :hero
+                                     :skill :battle :drive :duty
+                                     :dice [2 3]}}))]
+              [(get-in started [:conflict :defeat-tracks
+                                :foe :requirement])
+               (get-in hit [:conflict :defeat-tracks
+                            :foe :progress])
+               (get-in hit [:conflict :combatants
+                            :foe :status])]))
+     (check "3.3 tie does not win, failure cannot keep"
+            [:active false]
+            (let [party (-> (character/new-party)
+                            (assoc :characters
+                                   {:hero {:id :hero
+                                           :skills {:battle 6}
+                                           :drives {:duty {:rating 8
+                                                           :status :active}}
+                                           :focuses []}}
+                                   :order [:hero] :active-id :hero
+                                   :pools {:momentum 4 :threat 0}))
+                  started (second
+                           (conflict/start-conflict
+                            party
+                            {:type :skirmish
+                             :zones (conflict/zone-graph
+                                     :skirmish
+                                     {:guard #{:mid}
+                                      :mid #{:guard :core}
+                                      :core #{:mid}})
+                             :asset-zones {:blade :guard}
+                             :assets {:blade {:owner :hero
+                                              :quality 1}}
+                             :combatants
+                             {:hero {:side :pc :tier :pc
+                                     :skill 6 :zone :guard}
+                              :foe {:side :enemy :tier :minor
+                                    :skill 6 :zone :mid}}}))
+                  ;; defender 2 successes (target 11, dice 2/3),
+                  ;; attacker 2 successes: tie, no win
+                  tied (second
+                        (conflict/attack
+                         dataset started
+                         {:attacker-id :hero :target-id :foe
+                          :asset-id :blade :defense-dice [2 3]
+                          :test-spec {:char-id :hero
+                                      :skill :battle :drive :duty
+                                      :dice [2 3]}}))]
+              [(get-in tied [:conflict :combatants :foe :status])
+               (get-in tied [:conflict :can-keep-initiative?])]))
+     (check "3.3 resist once via threat, then lasting defeat"
+            [:active 0 :conflict/already-resisted
+             :defeated ["Captured"] 6]
+            (let [party (-> (character/new-party)
+                            (assoc :characters
+                                   {:hero {:id :hero
+                                           :skills {:battle 6}
+                                           :drives {:duty {:rating 8
+                                                           :status :active}}
+                                           :focuses []}}
+                                   :order [:hero] :active-id :hero
+                                   :pools {:momentum 6 :threat 2}))
+                  started (second
+                           (conflict/start-conflict
+                            party
+                            {:type :skirmish
+                             :zones (conflict/zone-graph
+                                     :skirmish
+                                     {:guard #{:mid}
+                                      :mid #{:guard :core}
+                                      :core #{:mid}})
+                             :asset-zones {:blade :guard}
+                             :assets {:blade {:owner :hero
+                                              :quality 1}}
+                             :combatants
+                             {:hero {:side :pc :tier :pc
+                                     :skill 6 :zone :guard}
+                              :foe {:side :enemy :tier :notable
+                                    :skill 6 :zone :mid}}}))
+                  spec {:attacker-id :hero :target-id :foe
+                        :asset-id :blade :defense-dice [15 16]
+                        :test-spec {:char-id :hero
+                                    :skill :battle :drive :duty
+                                    :dice [2 3]}}
+                  hit1 (second (conflict/attack dataset started
+                                                spec))
+                  hit2 (second (conflict/attack dataset hit1
+                                                spec))
+                  resisted (second
+                            (conflict/resist-defeat
+                             hit2 {:target-id :foe
+                                   :payment-type :threat}))
+                  hit3 (second (conflict/attack dataset resisted
+                                                spec))
+                  again (conflict/resist-defeat
+                         hit3 {:target-id :foe
+                               :payment-type :threat})
+                  lasting (second
+                           (conflict/inflict-lasting-defeat
+                            hit3 {:victor-id :hero :target-id :foe
+                                  :trait "Captured"}))]
+              [(get-in resisted [:conflict :combatants
+                                 :foe :status])
+               (get-in resisted [:pools :threat])
+               (:code (second again))
+               (get-in hit3 [:conflict :combatants :foe :status])
+               (get-in lasting [:conflict :combatants
+                                :foe :lasting-traits])
+               ;; 6, surplus banks capped at 6 en route, -2 lasting
+               (get-in lasting [:pools :momentum])]))
+     (check "3.3 enemy keep spends 2 Threat, pass to ally"
+            [2 :enemy :foe2 0]
+            (let [started (second
+                           (conflict/start-conflict
+                            (assoc-in (character/new-party)
+                                      [:pools :threat] 4)
+                            {:type :intrigue
+                             :zones (conflict/zone-graph
+                                     :intrigue {:a #{:b} :b #{:a}})
+                             :asset-zones {}
+                             :combatants
+                             {:foe {:side :enemy :tier :notable
+                                    :skill 6 :zone :b}
+                              :foe2 {:side :enemy :tier :minor
+                                     :skill 4 :zone :b}}}))
+                  kept (second
+                        (conflict/keep-initiative
+                         started {:side :enemy
+                                  :mode :pass-to-ally
+                                  :ally-id :foe2}))]
+              [(get-in kept [:pools :threat])
+               (get-in kept [:conflict :last-kept-side])
+               (get-in kept [:conflict :active-actor])
+               (get-in kept [:conflict :next-action-diff-mod])]))
+     (check "adr005 shortest path" [[:mid :core] [] nil]
+            [(conflict/shortest-path zones :guard :core)
+             (conflict/shortest-path zones :guard :guard)
+             (conflict/shortest-path zones :guard :nowhere)])
+     (check "adr005 engine seeds conflict from location" [:skirmish 2 true]
+            (let [s0 (engine/initial-state dataset)
+                  s1 (act dataset s0 :entrance quiet)
+                  s2 (act dataset s1 :go-deeper quiet)
+                  seeded (step! dataset s2 {:type :conflict/seed})]
+              [(get-in seeded [:conflict :type])
+               (get-in seeded [:conflict :asset-zones :party])
+               (kernel/adjacent? (get-in seeded [:conflict :zones])
+                                     1 2)]))]))
+
+
+
+(defn run-conflict-checks [dataset]
+  (let [session (engine/initial-state dataset)
+        party (character/new-party)
+        builder (assoc session :encounter-builder
+                       {:title "Two Factions Engage"
+                        :slots [{:title "Harkonnen Patrol"
+                                 :squad-size "2 Squads"
+                                 :traits "Veteran"}
+                                {:title "Fremen Fedaykin"
+                                 :squad-size "1 Squad"
+                                 :traits ""}]})
+        pinned (assoc session :pinned-cards
+                      [{:id :card-1 :title "Pinned"
+                        :slots [{:title "Sardaukar"
+                                 :squad-size "1 Squad"
+                                 :traits ""}]}])
+        triggered (assoc session :last-turn
+                         {:encounter-triggered? true
+                          :encounter
+                          {:key 10
+                           :entry {:title "Sandworm Sign"
+                                   :read-aloud "r"
+                                   :notes "n"}}})
+        from-builder (engine/run-conflict builder party
+                                          {:source :builder
+                                           :hero-label "Paul"
+                                           :hero-skill 7})
+        c (get-in from-builder [1 :conflict])
+        from-pinned (engine/run-conflict pinned party
+                                         {:source :pinned})
+        from-triggered (engine/run-conflict triggered party
+                                            {:source :triggered})
+        none (engine/run-conflict session party {})
+        again (engine/run-conflict pinned (second from-builder)
+                                   {:source :pinned})]
+    [(check "run-conflict builder seeds valid conflict"
+            [:valid :skirmish]
+            [(first from-builder) (:type c)])
+     (check "run-conflict combatants hero + foe per slot"
+            [["Paul" :pc 7 :party-ground]
+             ["Harkonnen Patrol" :notable 6 :contested]
+             ["Fremen Fedaykin" :notable 6 :contested]]
+            (mapv (fn [id]
+                    (let [cb (get (:combatants c) id)]
+                      [(:label cb) (:tier cb) (:skill cb)
+                       (:zone cb)]))
+                  [:hero :foe-1 :foe-2]))
+     (check "run-conflict zones/assets seeded"
+            [#{:party-ground :contested :foe-ground}
+             :party-ground :contested :contested true]
+            [(set (keys (:zones c)))
+             (get (:asset-zones c) :asset-1)
+             (get (:asset-zones c) :opposing-asset)
+             (get (:asset-zones c) :foe-2-asset)
+             (boolean (get-in c [:assets :opposing-asset
+                                 :defensive?]))])
+     (check "run-conflict defeat tracks for foes"
+            [6 6]
+            [(get-in c [:defeat-tracks :foe-1 :requirement])
+             (get-in c [:defeat-tracks :foe-2 :requirement])])
+     (check "run-conflict pinned source"
+            [:valid "Sardaukar"]
+            [(first from-pinned)
+             (get-in from-pinned
+                     [1 :conflict :combatants :foe-1 :label])])
+     (check "run-conflict triggered source"
+            [:valid "Sandworm Sign"]
+            [(first from-triggered)
+             (get-in from-triggered
+                     [1 :conflict :combatants :foe-1 :label])])
+     (check "run-conflict no encounter invalid"
+            [:invalid :conflict/no-encounter]
+            [(first none) (:code (second none))])
+     (check "run-conflict preserves active conflict"
+            [:valid "Harkonnen Patrol"]
+            [(first again)
+             (get-in again
+                     [1 :conflict :combatants :foe-1 :label])])]))
+
+;; ---------- projection observation laws (Maguire) ----------
+;; Generators construct state ONLY through public smart
+;; constructors / command steps (new-campaign, campaign-step,
+;; party-step, builder/pin, engine/run-conflict, conflict/step,
+;; save->campaign load boundary) -- never raw state maps -- so
+;; the laws quantify over reachable states. Dice/seed variation
+;; comes from kernel/draw-dice. Each law is a property over a
+;; seed sweep, not a fixed scenario.
+
+
+(defn gaps-65-66-checks [dataset]
+  ;; Gap 65: Voice transfer/compulsion direction, pool-policy
+  ;; raise pricing, ally Advisor reroll. Gap 66: destination
+  ;; asset move Difficulty, scene-long Quality raise, enemy
+  ;; free keep after a subtle move.
+  (let [ev (fn [p e] (second (character/step dataset p e)))
+        mk-char (fn [id talents]
+                  {:id id :status :complete :determination 1
+                   :skills {:battle 8 :communicate 8
+                            :discipline 7 :move 5
+                            :understand 5}
+                   :drives {:power {:rating 8 :status :active
+                                    :statement "Power"}
+                            :duty {:rating 8 :status :active
+                                   :statement "Duty"}
+                            :faith {:rating 7 :status :active
+                                    :statement "Faith"}
+                            :justice {:rating 5 :status :active
+                                      :statement "Justice"}
+                            :truth {:rating 5 :status :active
+                                    :statement "Truth"}}
+                   :focuses [] :talents talents :assets []})
+        base (-> (character/new-party)
+                 (assoc :characters
+                        {:hero (mk-char :hero [{:id :master-at-arms}])
+                         :voice-ally (mk-char :voice-ally
+                                              [{:id :voice}])
+                         :advisor (mk-char :advisor
+                                           [{:id :advisor
+                                             :param :communicate}])}
+                        :order [:hero :voice-ally :advisor]
+                        :active-id :hero
+                        :pools {:momentum 6 :threat 3}
+                        :pool-policy
+                        {:difficulty-raise-pricing
+                         :delta-plus-one}))
+        ;; Voice transfer + delta+1 raise: Threat 3 -2 +2 = 3
+        transferred (-> base
+                        (ev {:type :test/declare
+                             :actor-id :hero
+                             :skill :communicate :drive :power
+                             :base-difficulty 3})
+                        (ev {:type :test/add-difficulty :delta 1
+                             :kind :threat-spend
+                             :label "GM spends Threat"})
+                        (ev {:type :test/add-automatic-successes
+                             :successes 2 :kind :voice
+                             :source-actor-id :voice-ally
+                             :beneficiary-id :hero})
+                        (ev {:type :test/resolve
+                             :dice [18 19]}))
+        ;; NPC compulsion: spend 3, resist fails, obey clears
+        compelled (-> (assoc base :pools {:momentum 0
+                                          :threat 3})
+                      (ev {:type :test/declare
+                           :actor-id :hero
+                           :skill :discipline :drive :duty
+                           :base-difficulty 0})
+                      (ev {:type :test/voice-compulsion
+                           :successes 3
+                           :source-actor-id :voice-ally
+                           :compelled-action
+                           {:label "Attack an ally"
+                            :target-id :advisor}})
+                      (ev {:type :test/resolve
+                           :dice [18 19]}))
+        obeyed (ev compelled
+                   {:type :banked/resolve
+                    :item-id (get-in compelled
+                                     [:compelled-action
+                                      :item-id])
+                    :resolution :obeyed})
+        ;; Destination assets + scene Quality + free enemy keep
+        conflict-party
+        (second (conflict/start-conflict
+                 (assoc base :pools {:momentum 6 :threat 0})
+                 {:type :dueling
+                  :zones (conflict/zone-graph
+                          :dueling {:guard #{:body}
+                                    :body #{:guard}})
+                  :asset-zones {:blade :guard
+                                :foe-blade :body
+                                :shield :body}
+                  :assets {:blade {:owner :hero :quality 0
+                                   :wielded? true
+                                   :label "Blade"}
+                           :foe-blade {:owner :foe :quality 1
+                                       :wielded? true
+                                       :label "Foe blade"}
+                           :shield {:owner :foe :quality 1
+                                    :wielded? true
+                                    :defensive? true
+                                    :label "Shield"}}
+                  :combatants
+                  {:hero {:side :pc :tier :pc :skill 8
+                          :zone :guard}
+                   :foe {:side :enemy :tier :major :skill 5
+                         :zone :body}}}))
+        dest (conflict/destination-asset-contributions
+              (:conflict conflict-party) :blade :body)
+        declared (second
+                  (conflict/declare-move
+                   dataset conflict-party
+                   {:asset-id :blade :path [:body]
+                    :approach :subtly
+                    :test-spec {:char-id :hero
+                                :skill :battle
+                                :drive :power}}))
+        raised (ev declared
+                   {:type :test/apply-talent
+                    :talent-id :master-at-arms
+                    :asset-id :blade
+                    :effect-kind :quality-raise})
+        cancelled (ev raised {:type :test/cancel})
+        subtle (assoc-in conflict-party
+                         [:conflict :keep-initiative-cost] 0)
+        free-keep (conflict/keep-initiative
+                   subtle {:side :enemy
+                           :mode :extra-action})]
+    [(check "gap65 voice transfer direction and raise price"
+            [3 2 :voice-ally]
+            [(get-in transferred [:pools :threat])
+             (:successes (:last-skill-test transferred))
+             (:source-actor-id
+              (first (get-in transferred
+                             [:pending-test 1
+                              :automatic-successes])))])
+     (check "gap65 compulsion banks and obey clears"
+            [0 :advisor nil]
+            [(get-in compelled [:pools :threat])
+             (get-in compelled [:compelled-action
+                                :target-id])
+             (:compelled-action obeyed)])
+     (check "gap66 destination asset delta, shield cancelled"
+            [2]
+            [(reduce + 0 (map :delta dest))])
+     (check "gap66 quality raise scene-long, cancel reverts"
+            [1 4 0 6]
+            [(get-in raised [:conflict :assets :blade
+                             :quality])
+             (get-in raised [:pools :momentum])
+             (get-in cancelled [:conflict :assets :blade
+                                :quality])
+             (get-in cancelled [:pools :momentum])])
+     (check "gap66 enemy free keep after subtle at Threat 0"
+            [:valid 0]
+            [(first free-keep)
+             (get-in (second free-keep) [:pools :threat])])]))
+
+
+(deftest adr345-test
+  (adr345-checks (dune-dataset)))
+
+(deftest run-conflict-test
+  (run-conflict-checks (dune-dataset)))
+
+(deftest gaps-65-66-test
+  (gaps-65-66-checks (dune-dataset)))
+
+(defn -main [& _args]
+  (run-ns-main! 'depthcrawl.conflict-test))

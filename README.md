@@ -424,3 +424,30 @@ sheet slice; the studio advancement pane emits earn/spend commands
 from that slice (retraining stays command/scenario-driven pending a
 sacrifice picker). Aggregate invariants assert AP >= 0, skills
 4..8, and advanced count <= prior advances after every scenario.
+
+## Local Development & Testing
+
+```bash
+# Install pinned host tools (cmake, ninja, java, leiningen)
+mise install
+
+# Fetch and SHA-256-verify the pinned cljn-cosmo kit + host jank (~/.cache/cljn-cosmo) and link ./.kit
+mise run bootstrap
+
+# Run all 7 clojure.test unit suites in a single --no-debug host jank process
+lein test
+# or via mise:
+mise run test
+
+# Run a single focused test namespace or individual deftest
+lein test depthcrawl.engine-test
+lein test depthcrawl.scenarios-test
+lein test :only depthcrawl.scenarios-test/scenarios-catalog-test
+
+# Persistent host jank REPL for ~1-2s warm TDD loops:
+lein repl
+# => (require 'depthcrawl.test-runner)
+# => (depthcrawl.test-runner/run-all)
+```
+
+> **Note:** `scripts/bootstrap-kit.sh` is a minimal pure-bash bridge with committed per-host SHA-256 pins because `cljn-cosmo` v0.4.12 does not yet publish `lein-cosmo` to Clojars or offer a kit-only bootstrap command separate from `lein cosmo build`. Once `cljn-cosmo` provides a kit-only bootstrap, `scripts/bootstrap-kit.sh` can be removed.
