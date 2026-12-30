@@ -1933,10 +1933,25 @@
            (if (= :ibad (:theme slice)) "Parchment" "Ibad Night")
            (ui-set :theme (if (= :ibad (:theme slice)) :parchment :ibad)))]]])]))
 
-(defn draw-header! [slice emit! inner-w]
+(defn header-render-ctx
+  "Builds the `components/render!` ctx for `view-header`.
+   Passes caller-owned `tab-sync-atom` (separate from `:confirm-armed`
+   destructive-confirm state) for kit 0.5.1 `nav-tab-bar!` tab memory.
+   Clears `tab-sync-atom` when `:tabs-visible?` is false so a reappearing
+   tab bar always resyncs to the active view instead of treating ImGui's
+   default tab as a click."
+  [slice tab-sync-atom]
+  (when (and tab-sync-atom (not (:tabs-visible? slice)))
+    (when (seq @tab-sync-atom)
+      (reset! tab-sync-atom {})))
+  {:confirm-armed (:confirm-armed slice)
+   :surface-id    :header
+   :tab-sync-atom tab-sync-atom
+   :tab-sync-key  nil})
+
+(defn draw-header! [slice emit! inner-w tab-sync-atom]
   (components/render! (view-header slice inner-w) emit!
-                      {:confirm-armed (:confirm-armed slice)
-                       :surface-id    :header}))
+                      (header-render-ctx slice tab-sync-atom)))
 
 (defn view-pinned-strip [card inner-w]
   (when card

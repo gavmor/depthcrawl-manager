@@ -232,21 +232,13 @@
                   "]"))))
 
 (defn tab-bar!
-  "Real ImGui tab bar for MODES ONLY: tabs navigate, never
-   act. Invalid descriptors render as a badge and are not
-   drawn; check-descriptor never throws in the frame."
-  [tabs emit!]
-  (invalid-badge! (facade/check-surface tabs))
-  (theme/with-tab-bar "mode-tabs"
-    (doseq [tab (filter (fn [t] (= :mode (:kind t)))
-                        (facade/valid-descriptors tabs))]
-      ;; label##id binds descriptor :id into ImGui's ID
-      ;; seed: identical labels cannot collide/steal clicks;
-      ;; bridge passes NoPushId, pane renders decoupled below
-      (theme/with-tab-item [selected? (facade/imgui-label tab)
-                            (:active? tab)]
-        (when (and selected? (not (:active? tab)))
-          (emit! {:cmd :view :view (:id tab)}))))))
+  "Delegates mode-tab rendering to `kit.ui-components/nav-tab-bar!`, which
+   requires caller-owned `:tab-sync-atom` in `ctx` (kit 0.5.1, no hidden global
+   and no `:confirm-atom` fallback)."
+  [tabs emit! ctx]
+  (when-let [id (kit-ui/nav-tab-bar! "mode-tabs" tabs nil ctx)]
+    (when emit!
+      (emit! {:cmd :view :view id}))))
 
 (defn- now-ms [] (* 1000.0 (elapsed-seconds)))
 
@@ -472,7 +464,6 @@
                         (card! (:label a) (:result a) (:width a) (:show-math? a))
                         (card! (nth c 0) (nth c 1) (nth c 2)
                                (when (> (count c) 3) (nth c 3)))))
-   :tab-bar         (fn [_ c ctx] (tab-bar! (nth c 0) (:emit! ctx)))
    :utility-cluster (fn [_ c ctx]
                       (utility-cluster! (nth c 0)
                                         (:emit! ctx)

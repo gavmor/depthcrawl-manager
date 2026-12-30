@@ -108,6 +108,13 @@
                     (keyword (cpp/std.string
                               (getenv "DEPTHCRAWL_HOUSE"))))
            :seed 42 :seed-text "42" :frames 0})))
+
+(defonce tab-sync-state
+  ;; Dedicated tab-bar sync memory for kit 0.5.1 nav-tab-bar! (:tab-sync-atom).
+  ;; Kept separate from app-state / :confirm-armed so resetting one never
+  ;; affects the other.
+  (atom {}))
+
 (defn- refresh-projections [app]
   (assoc app :projections
          (projections/project-all
@@ -566,7 +573,7 @@
         inner-w (- vw 16.0) inner-h (- vh 16.0)]
     (when (begin-root "Depthcrawl Manager")
       (when (= 1 (:frames @app-state)) (debug! "draw header"))
-      (panes/draw-header! (:header view) emit! inner-w)
+      (panes/draw-header! (:header view) emit! inner-w tab-sync-state)
       (panes/draw-pinned-strip! (:pinned-scene view) emit!
                                 inner-w)
       (panes/draw-utilities-bar! (:utilities-bar view) emit!

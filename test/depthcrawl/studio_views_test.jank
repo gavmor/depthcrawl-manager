@@ -405,5 +405,34 @@
       (is (= "Max 8" (:disabled-reason d-dis)))
       (is (nil? (facade/simulate-select d-dis nil))))))
 
+(deftest header-tab-sync-wiring-test
+  (testing "header-render-ctx wires dedicated :tab-sync-atom separate from :confirm-armed and resets on hide/show"
+    (let [tab-sync (atom {"mode-tabs" :delve})
+          armed    {:id [:header "New Adventure"] :expires-at-ms 999999.0}
+          visible  {:tabs-visible? true :confirm-armed armed}
+          hidden   {:tabs-visible? false :confirm-armed armed}
+          ctx-vis  (panes/header-render-ctx visible tab-sync)]
+      (is (identical? tab-sync (:tab-sync-atom ctx-vis)))
+      (is (nil? (:tab-sync-key ctx-vis)))
+      (is (not (contains? ctx-vis :confirm-atom)))
+      (is (= armed (:confirm-armed ctx-vis)))
+      (is (= {"mode-tabs" :delve} @tab-sync)
+          "visible tabs preserve synced state")
+      ;; Hide tabs (:tabs-visible? false, e.g. launchpad): tab-sync resets to {}
+      ;; so a reappearing bar always resyncs; :confirm-armed stays independent.
+      (let [ctx-hid (panes/header-render-ctx hidden tab-sync)]
+        (is (= {} @tab-sync)
+            "hiding tabs clears tab-sync memory so reappearing bar resyncs")
+        (is (= armed (:confirm-armed ctx-hid))
+            "clearing tab-sync on hide must not touch :confirm-armed"))
+      ;; Show tabs again: starts unsynced ({})
+      (let [ctx-reappear (panes/header-render-ctx visible tab-sync)]
+        (is (= {} @tab-sync))
+        (is (identical? tab-sync (:tab-sync-atom ctx-reappear))))
+      ;; Nil tab-sync-atom is never silently replaced with :confirm-atom or a hidden global
+      (let [ctx-nil (panes/header-render-ctx visible nil)]
+        (is (nil? (:tab-sync-atom ctx-nil)))
+        (is (not (contains? ctx-nil :confirm-atom)))))))
+
 (defn -main [& _args]
   (run-ns-main! 'depthcrawl.studio-views-test))
