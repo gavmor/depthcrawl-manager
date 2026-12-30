@@ -599,8 +599,8 @@
   (or (:bonus-dice test-spec) (:bonus-dice state) 0))
 
 (defn- prepaid-auto-ones [state test-spec]
-  (or (:auto-ones test-spec)
-      (get-in state [:skill-test-setup :auto-ones] 0)))
+  (let [char-id (or (:char-id test-spec) (:active-id state))]
+    (count (character/matching-auto-one-credits state char-id (:drive test-spec)))))
 
 (defn- test-allies [test-spec]
   (vec (or (:allies test-spec)
@@ -610,14 +610,17 @@
 
 (defn- test-guard
   "Pre-declaration guard: acting character exists with rated
-   skill/drive, explicit dice (when supplied) are a legal pool,
-   and character/test-blocker passes (crossed drive / unenabled
-   impossible). Runs before defence dice, pools, or ledger, so a
-   refused declaration consumes nothing."
+   skill/drive, caller never injects unpaid :auto-ones, explicit dice
+   (when supplied) are a legal pool, and character/test-blocker passes
+   (crossed drive / unenabled impossible). Runs before defence dice,
+   pools, or ledger, so a refused declaration consumes nothing."
   [state test-spec]
   (let [ch (get (:characters state)
                 (or (:char-id test-spec) (:active-id state)))]
     (cond
+      (contains? test-spec :auto-ones)
+      {:code :test/unpaid-auto-ones
+       :msg "Automatic 1s must be paid via Determination credits, not passed directly."}
       (nil? ch)
       {:code :conflict/unknown-character
        :msg "Action test needs a character."}
@@ -681,15 +684,11 @@
                   (if cleared? nil last-kept)))))
 
 (defn- cleanup-prepaid
-  "Prepaid legacy bonus dice / auto-ones were carried into the
-   declared test at declaration; clear the party counters when
-   it resolves, exactly as the atomic commands always did.
-   Cancelling a declared test leaves them intact."
+  "Prepaid legacy bonus dice were carried into the declared test at
+   declaration; clear :bonus-dice on commit (paid auto-one credits are
+   consumed by ID in character.test/handle-commit without clobbering others)."
   [state]
-  (-> state
-      (assoc :bonus-dice 0)
-      (update :skill-test-setup
-              (fn [setup] (assoc (or setup {}) :auto-ones 0)))))
+  (assoc state :bonus-dice 0))
 
 (def ^:private attack-outcomes
   "Closed dispatch: how a won attack lands, by target tier.
@@ -705,8 +704,7 @@
    (fn [state {:keys [target-id bonus-momentum? asset-id
                       actor-id side]}
         points quality test-id]
-     (let [side (or side :pc)
-           target (get-in state [:conflict :combatants target-id])
+     (let [target (get-in state [:conflict :combatants target-id])
            track (get-in state [:conflict :defeat-tracks target-id]
                          {:progress 0 :requirement 0})
            requirement (defeat-requirement (:conflict state) target)
@@ -1104,7 +1102,6 @@
                 (second result)
                 {:bonus-bought (prepaid-bonus-dice
                                 state test-spec)
-                 :auto-ones (prepaid-auto-ones state test-spec)
                  :allies (test-allies test-spec)
                  :allow-crossed-drive?
                  (boolean (:allow-crossed-drive? test-spec))}))]
@@ -1171,7 +1168,7 @@
                          {:code :conflict/unknown-approach
                           :msg "Choose :subtly or :boldly."}))
         (v/result-bind
-         (v/require-pred (fn [_] (not (and over-limit? (= :none (:pool-access payer))
+         (v/require-pred (fn [_] (not (and over-limit? (character/pool-access-none? payer)
                                            (some? extra-move-payment))))
                          {:code :pool/no-pool-access
                           :msg "Allied NPC has no pool access without player agreement."}))
@@ -1568,7 +1565,7 @@
         side (:side payer)
         pside (character/pool-side payer)
         enemy? (= :enemy side)
-        no-access? (= :none (:pool-access payer))
+        no-access? (character/pool-access-none? payer)
         payment-type (if (contains? spec :payment-type)
                        (:payment-type spec)
                        (:pool payer))
@@ -1682,7 +1679,7 @@
                          {:code :conflict/not-defeated
                           :msg "Lasting Defeat needs a defeated target."}))
         (v/result-bind
-         (v/require-pred (fn [_] (not= :none (:pool-access payer)))
+         (v/require-pred (fn [_] (not (character/pool-access-none? payer)))
                          {:code :pool/no-pool-access
                           :msg "Allied NPC has no pool access without player agreement."}))
         (v/result-bind
@@ -2111,12 +2108,12 @@
 (defn- initiative-transition
   [state spec descriptor-id reason _verb]
   (let [payer (resolve-action-payer state spec)
-        side (or (character/pool-side payer) (:side payer) :pc)
+        side (character/pool-side payer)
         mode (or (:mode spec) :extra-action)
         ctx (assoc spec :side side :mode mode)
         desc (initiative-descriptor descriptor-id)]
     (cond
-      (= :none (:pool-access payer))
+      (or (character/pool-access-none? payer) (nil? side))
       [:invalid {:code :pool/no-pool-access
                  :msg "Allied NPC has no pool access without player agreement."}]
       (nil? desc)
@@ -2165,7 +2162,7 @@
   ([state] (keep-initiative state {}))
   ([state spec]
    (let [payer (resolve-action-payer state spec)
-         side (or (character/pool-side payer) (:side payer) :pc)
+         side (character/pool-side payer)
          payment (or (:payment spec)
                      (when (seq (:prices spec)) :keep-mixed)
                      (if (= :enemy side)
@@ -2178,7 +2175,7 @@
   ([state] (seize-initiative state {}))
   ([state spec]
    (let [payer (resolve-action-payer state spec)
-         side (or (character/pool-side payer) (:side payer) :pc)
+         side (character/pool-side payer)
          payment (or (:payment spec)
                      (if (= :enemy side)
                        :seize-spend-threat :seize-threat))]
@@ -2190,7 +2187,7 @@
    routed through the single `apply-prices` pipeline."
   [state spec]
   (let [payer (resolve-action-payer state spec)
-        side (or (character/pool-side payer) (:side payer) :pc)
+        side (character/pool-side payer)
         payment (or (:payment spec)
                     (if (= :enemy side)
                       :extra-move-spend-threat :extra-move-threat))
@@ -2201,7 +2198,7 @@
     (cond
       (nil? conflict)
       [:invalid {:code :conflict/none :msg "No active Conflict."}]
-      (= :none (:pool-access payer))
+      (or (character/pool-access-none? payer) (nil? side))
       [:invalid {:code :pool/no-pool-access
                  :msg "Allied NPC has no pool access without player agreement."}]
       (or (nil? desc)

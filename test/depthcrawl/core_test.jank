@@ -3657,6 +3657,7 @@
                                    :drive :duty :aligned? true :effect :automatic-1})
                             (c-ev {:type :test/declare :actor-id :hero
                                    :skill :discipline :drive :duty :base-difficulty 2})
+                            (c-ev {:type :test/rule-statement :ruling :applies})
                             (c-ev {:type :test/roll})
                             (c-ev {:type :test/reroll :talent-id :bolster
                                    :source-actor-id :advisor-ally}))
@@ -3823,15 +3824,15 @@
                                      :unagreed-ally unagreed-ally}
                         :order [:hero :advisor-ally :unagreed-ally]
                         :active-id :hero
-                        :pools {:momentum 6 :threat 4}))
+                        :pools {:momentum 5 :threat 4}))
         zones3 (conflict/zone-graph :skirmish {:z0 #{:z1} :z1 #{:z0 :z2} :z2 #{:z1}})
-        ;; #1a: Cancel after buying a die returns Momentum (6 -> 5 -> 6)
+        ;; #1a: Cancel after buying a die returns Momentum (5 -> 4 -> 5, below cap 6 so double-refund cannot hide)
         buy-1 (-> base
                   (c-ev {:type :test/declare :actor-id :hero
                          :skill :discipline :drive :duty :base-difficulty 2})
                   (c-ev {:type :test/buy-die :payment :momentum}))
         buy-1-cancelled (c-ev buy-1 {:type :test/cancel})
-        ;; #1b: Assistant buys die (6->5), lead buys die (5->4), remove-participant refunds assistant (4->5), cancel refunds lead (5->6)
+        ;; #1b: Assistant buys die (5->4), lead buys die (4->3), remove-participant refunds assistant (3->4), cancel refunds lead (4->5)
         asst-bought (-> base
                         (c-ev {:type :test/declare :actor-id :hero
                                :skill :discipline :drive :duty :base-difficulty 2})
@@ -3841,19 +3842,20 @@
                         (c-ev {:type :test/buy-die :payment :momentum}))
         asst-removed (c-ev asst-bought {:type :test/remove-participant :actor-id :advisor-ally})
         asst-cancelled (c-ev asst-removed {:type :test/cancel})
-        ;; #2: :test/declare ignores caller :auto-ones; prepaid :automatic-1 carries, clears on commit, counts for Driven
-        fake-auto-decl (c-ev base {:type :test/declare :actor-id :hero
-                                   :skill :discipline :drive :duty
-                                   :base-difficulty 2 :auto-ones 1})
+        ;; #2: :test/declare rejects caller :auto-ones; prepaid :automatic-1 carries with :applies, clears on commit, counts for Driven
+        fake-auto-decl (c-code base {:type :test/declare :actor-id :hero
+                                     :skill :discipline :drive :duty
+                                     :base-difficulty 2 :auto-ones 1})
         prepaid-driven (-> base
                            (assoc-in [:characters :hero :determination] 1)
                            (c-ev {:type :char/spend-determination :char-id :hero
                                   :drive :duty :aligned? true :effect :automatic-1})
                            (c-ev {:type :test/declare :actor-id :hero
                                   :skill :discipline :drive :duty :base-difficulty 2})
+                           (c-ev {:type :test/rule-statement :ruling :applies})
                            (c-ev {:type :test/resolve :dice [5]})
                            (c-ev {:type :test/driven-regain :talent-id :driven :die 1}))
-        ;; #3: Unagreed allied NPC -> :side :ally :pool-access :none; spends blocked; surplus LOST
+        ;; #3: Unagreed allied NPC -> :side :ally :pool-access [:pool/none]; spends blocked; surplus LOST
         unagreed-payer (character/payer-for base :unagreed-ally)
         unagreed-decl (c-ev base {:type :test/declare :actor-id :unagreed-ally
                                   :skill :discipline :drive :duty :base-difficulty 1})
@@ -3984,26 +3986,26 @@
                        (c-ev {:type :test/reroll :talent-id :pranabindu :die-idx 0 :die 17}))
         conv-rerolled-rej (c-code rerolled-0 {:type :test/convert-die :die-idx 0})
         conv-untouched-ok (c-ev rerolled-0 {:type :test/convert-die :die-idx 1})]
-    [(check "R4 #1 buy-die refund on cancel + assistant remove-participant + cancel net zero"
-            [5 6 4 5 6]
+    [(check "R4 #1 buy-die refund on cancel + assistant remove-participant + cancel net zero (below cap 6)"
+            [4 5 3 4 5]
             [(get-in buy-1 [:pools :momentum])
              (get-in buy-1-cancelled [:pools :momentum])
              (get-in asst-bought [:pools :momentum])
              (get-in asst-removed [:pools :momentum])
              (get-in asst-cancelled [:pools :momentum])])
-     (check "R4 #2 :test/declare ignores caller :auto-ones; prepaid :automatic-1 carries, clears, and enables Driven"
-            [0 0 1 true]
-            [(get-in fake-auto-decl [:pending-test 1 :dice :auto-ones])
+     (check "R4 #2 :test/declare rejects caller :auto-ones; prepaid :automatic-1 carries with :applies, clears, enables Driven"
+            [[:invalid :test/unpaid-auto-ones] 0 1 true]
+            [fake-auto-decl
              (get-in prepaid-driven [:skill-test-setup :auto-ones])
              (get-in prepaid-driven [:characters :hero :determination])
              (true? (get-in prepaid-driven [:pending-test 1 :driven-regain :regained?]))])
-     (check "R4 #3 unagreed allied NPC has :side :ally :pool-access :none; spends blocked; surplus lost"
-            [:ally :none
+     (check "R4 #3 unagreed allied NPC has :side :ally :pool-access [:pool/none]; spends blocked; surplus lost"
+            [:ally [:pool/none]
              [:invalid :pool/no-pool-access]
              [:invalid :pool/no-pool-access]
              [:invalid :pool/no-pool-access]
              [:invalid :pool/no-pool-access]
-             6 4 nil]
+             5 4 nil]
             [(:side unagreed-payer)
              (:pool-access unagreed-payer)
              unagreed-buy-mom
@@ -4066,13 +4068,221 @@
             [conv-rerolled-rej
              (get-in conv-untouched-ok [:pending-test 1 :rolled-input :drawn])])]))
 
+(defn round5-review-checks
+  "PR #2 Round 5 regression checks (Must Fix 1-5 + Should Fix 6-7):
+   1. Reject unpaid caller :auto-ones on :test/declare, :char/skill-test, and conflict :test-spec
+   2. Paid :auto-one-credits {:id :owner-id :drive}: actor/drive/applies scoped; commit removes only consumed IDs
+   3. :test/remove-participant refunds participant buy-die (:on-leave) without refunding Voice; cancel refunds Voice
+   4. Refused contradiction clears Determination spend records & blocks Driven (pre-roll spend & prepaid credit)
+   5. Allied NPC surplus spends & refunds use typed :pool-access (agreed uses :pc fresh; unagreed rejected)
+   6. Un-sided :npc? character outside conflict defaults to :enemy ([:pool/party :threat])"
+  [dataset]
+  (let [c-ev (fn [p cmd]
+               (let [r (character/step dataset p cmd)]
+                 (when (not= :valid (first r))
+                   (throw (ex-info "round5 c-ev failed" {:cmd cmd :res r})))
+                 (second r)))
+        c-code (fn [p cmd]
+                 (let [r (character/step dataset p cmd)]
+                   [(first r) (when (= :invalid (first r)) (:code (second r)))]))
+        k-ev (fn [p cmd]
+               (let [r (conflict/step dataset p cmd)]
+                 (when (not= :valid (first r))
+                   (throw (ex-info "round5 k-ev failed" {:cmd cmd :res r})))
+                 (second r)))
+        k-code (fn [p cmd]
+                 (let [r (conflict/step dataset p cmd)]
+                   [(first r) (when (= :invalid (first r)) (:code (second r)))]))
+        hero {:id :hero :status :complete :determination 2
+              :skills {:battle 6 :communicate 6 :discipline 6 :move 6 :understand 6}
+              :drives {:duty {:rating 8 :status :active :statement "Serve"}
+                       :truth {:rating 6 :status :active :statement "Seek"}}
+              :focuses [{:skill :discipline :label "Control"}]
+              :talents [{:id :driven}]
+              :assets []}
+        voice-ally {:id :voice-ally :status :complete :determination 1
+                    :skills {:battle 5 :communicate 7 :discipline 6 :move 5 :understand 6}
+                    :drives {:duty {:rating 6 :status :active :statement "Speak"}}
+                    :focuses []
+                    :talents [{:id :voice}]
+                    :assets []}
+        agreed-ally {:id :agreed-ally :status :complete :determination 0
+                     :npc? true :side :ally :party-momentum-agreed? true
+                     :skills {:battle 6 :discipline 6 :move 6}
+                     :drives {:duty {:rating 8 :status :active :statement "Stand"}}
+                     :focuses [{:skill :move :label "Stealth"}]
+                     :talents [] :assets []}
+        unagreed-ally {:id :unagreed-ally :status :complete :determination 0
+                       :npc? true :side :ally
+                       :skills {:battle 6 :discipline 6 :move 6}
+                       :drives {:duty {:rating 8 :status :active :statement "Aid"}}
+                       :focuses [] :talents [] :assets []}
+        unsided-npc {:id :unsided-npc :status :complete :determination 0
+                     :npc? true
+                     :skills {:battle 6 :discipline 6 :move 6}
+                     :drives {:duty {:rating 8 :status :active :statement "Hunt"}}
+                     :focuses [] :talents [] :assets []}
+        base (-> (character/new-party)
+                 (assoc :characters {:hero hero :voice-ally voice-ally
+                                     :agreed-ally agreed-ally
+                                     :unagreed-ally unagreed-ally
+                                     :unsided-npc unsided-npc}
+                        :order [:hero :voice-ally :agreed-ally :unagreed-ally :unsided-npc]
+                        :active-id :hero
+                        :pools {:momentum 5 :threat 4}))
+        zones (conflict/zone-graph :skirmish {:z0 #{:z1} :z1 #{:z0}})
+        conf (k-ev base {:type :conflict/start
+                         :spec {:type :skirmish :zones zones
+                                :asset-zones {:blade :z0}
+                                :assets {:blade {:owner :hero :quality 1 :wielded? true :label "Blade"}}
+                                :combatants {:hero {:side :pc :tier :pc :skill 6 :zone :z0}}}})
+        ;; R5 #1: Caller :auto-ones rejected everywhere (declare, skill-test, conflict test-spec)
+        r1-decl (c-code base {:type :test/declare :actor-id :hero
+                              :skill :discipline :drive :duty :auto-ones 1})
+        r1-legacy (c-code base {:type :char/skill-test :skill :discipline
+                                :drive :duty :difficulty 2 :auto-ones 1 :dice [18]})
+        r1-conflict (k-code conf {:type :conflict/declare-move
+                                  :spec {:asset-id :blade :path [:z1] :approach :subtly
+                                         :test-spec {:char-id :hero :skill :move
+                                                     :drive :duty :auto-ones 1}}})
+        ;; R5 #2: Paid credits {:id :owner-id :drive}, :applies gate, non-clobbering commit
+        p-credit (c-ev base {:type :char/spend-determination :char-id :hero
+                             :drive :duty :aligned? true :effect :automatic-1})
+        r2-wrong-actor (-> p-credit
+                           (c-ev {:type :test/declare :actor-id :voice-ally
+                                  :skill :discipline :drive :duty :base-difficulty 2})
+                           (c-ev {:type :test/rule-statement :ruling :applies})
+                           (c-ev {:type :test/resolve :dice [18 19]}))
+        r2-wrong-drive (-> p-credit
+                           (c-ev {:type :test/declare :actor-id :hero
+                                  :skill :discipline :drive :truth :base-difficulty 2})
+                           (c-ev {:type :test/rule-statement :ruling :applies})
+                           (c-ev {:type :test/resolve :dice [18 19]}))
+        r2-unruled (-> p-credit
+                       (c-ev {:type :test/declare :actor-id :hero
+                              :skill :discipline :drive :duty :base-difficulty 2})
+                       (c-ev {:type :test/resolve :dice [18 19]}))
+        ;; Claim hero's :duty credit on roll, then voice-ally pays a second credit BEFORE commit -> commit removes only hero's
+        r2-rolled (-> p-credit
+                      (c-ev {:type :test/declare :actor-id :hero
+                             :skill :discipline :drive :duty :base-difficulty 2})
+                      (c-ev {:type :test/rule-statement :ruling :applies})
+                      (c-ev {:type :test/roll :dice [18]}))
+        r2-later-credit (c-ev r2-rolled {:type :char/spend-determination :char-id :voice-ally
+                                         :drive :duty :aligned? true :effect :automatic-1})
+        r2-committed (c-ev r2-later-credit {:type :test/commit})
+        ;; R5 #3: :test/remove-participant refunds participant die, NOT Voice; cancel refunds Voice
+        r3-setup (-> base
+                     (c-ev {:type :test/declare :actor-id :hero
+                            :skill :communicate :drive :duty :base-difficulty 2})
+                     (c-ev {:type :test/add-participant :actor-id :voice-ally
+                            :skill :communicate :drive :duty})
+                     (c-ev {:type :test/buy-die :participant-id :voice-ally :payment :momentum})
+                     (c-ev {:type :test/add-automatic-successes :kind :voice
+                            :source-actor-id :voice-ally :successes 2}))
+        r3-after-leave (c-ev r3-setup {:type :test/remove-participant :actor-id :voice-ally})
+        r3-after-cancel (c-ev r3-after-leave {:type :test/cancel})
+        ;; R5 #4: Refused contradiction clears spend records & blocks Driven (both pre-roll spend & prepaid credit)
+        r4-refused-det (-> base
+                           (c-ev {:type :test/declare :actor-id :hero
+                                  :skill :discipline :drive :duty :base-difficulty 2})
+                           (c-ev {:type :test/rule-statement :ruling :applies})
+                           (c-ev {:type :test/add-automatic-successes :kind :determination :successes 2})
+                           (c-ev {:type :test/rule-statement :ruling :contradicts})
+                           (c-ev {:type :test/resolve-contradiction :choice :refuse}))
+        r4-driven-rej1 (c-code r4-refused-det {:type :test/driven-regain :talent-id :driven :die 1})
+        r4-refused-prepaid (-> p-credit
+                               (c-ev {:type :test/declare :actor-id :hero
+                                      :skill :discipline :drive :duty :base-difficulty 2})
+                               (c-ev {:type :test/rule-statement :ruling :contradicts})
+                               (c-ev {:type :test/resolve-contradiction :choice :refuse}))
+        r4-driven-rej2 (c-code r4-refused-prepaid {:type :test/driven-regain :talent-id :driven :die 1})
+        ;; R5 #5: Allied NPC surplus spends & refunds use typed :pool-access
+        r5-agreed-open (-> (assoc base :pools {:momentum 6 :threat 4})
+                           (c-ev {:type :test/declare :actor-id :agreed-ally
+                                  :skill :move :drive :duty :base-difficulty 1 :focus? true})
+                           (c-ev {:type :test/resolve :dice [2 3]}))
+        r5-agreed-spend (c-ev r5-agreed-open {:type :test/spend-surplus :on :obtain-information
+                                              :amount 1 :label "Ally intel"})
+        r5-sp-id (get-in r5-agreed-spend [:pending-test 1 :surplus-spends 0 :spend-id])
+        r5-agreed-refund (c-ev r5-agreed-spend {:type :test/refund-obtain-info :spend-id r5-sp-id})
+        r5-unagreed-resolved (-> base
+                                 (c-ev {:type :test/declare :actor-id :unagreed-ally
+                                        :skill :move :drive :duty :base-difficulty 1})
+                                 (c-ev {:type :test/resolve :dice [2 3]}))
+        r5-unagreed-spend-rej (c-code r5-unagreed-resolved {:type :test/spend-surplus
+                                                            :on :obtain-information
+                                                            :amount 1 :label "No access"})
+        ;; R5 #6: Un-sided :npc? outside conflict defaults to :enemy ([:pool/party :threat])
+        r6-payer (character/payer-for base :unsided-npc)
+        r6-decl (c-ev base {:type :test/declare :actor-id :unsided-npc
+                            :skill :discipline :drive :duty :base-difficulty 1})
+        r6-buy-mom-rej (c-code r6-decl {:type :test/buy-die :payment :momentum})
+        r6-buy-thr (c-ev r6-decl {:type :test/buy-die :payment :threat})
+        r6-surplus (-> r6-buy-thr
+                       (c-ev {:type :test/resolve :dice [2 3 4]})
+                       (c-ev {:type :test/clear}))]
+    [(check "R5 #1 caller :auto-ones rejected on :test/declare, :char/skill-test, and conflict :test-spec"
+            [[:invalid :test/unpaid-auto-ones]
+             [:invalid :test/unpaid-auto-ones]
+             [:invalid :test/unpaid-auto-ones]]
+            [r1-decl r1-legacy r1-conflict])
+     (check "R5 #2 paid :auto-one-credits scoped by owner+drive+applies; commit removes only consumed ID"
+            [0 1 0 1 0 1 1 :voice-ally 2]
+            [(get-in r2-wrong-actor [:last-skill-test :auto-ones])
+             (count (character/auto-one-credits r2-wrong-actor))
+             (get-in r2-wrong-drive [:last-skill-test :auto-ones])
+             (count (character/auto-one-credits r2-wrong-drive))
+             (get-in r2-unruled [:last-skill-test :auto-ones])
+             (count (character/auto-one-credits r2-unruled))
+             (count (character/auto-one-credits r2-committed))
+             (:owner-id (first (character/auto-one-credits r2-committed)))
+             (:successes (:last-skill-test r2-committed))])
+     (check "R5 #3 :remove-participant refunds participant die (:on-leave) only; Voice stays until cancel"
+            [4 6 5 6 1 5 4]
+            [(get-in r3-setup [:pools :momentum])
+             (get-in r3-setup [:pools :threat])
+             (get-in r3-after-leave [:pools :momentum])
+             (get-in r3-after-leave [:pools :threat])
+             (count (get-in r3-after-leave [:pending-test 1 :automatic-successes]))
+             (get-in r3-after-cancel [:pools :momentum])
+             (get-in r3-after-cancel [:pools :threat])])
+     (check "R5 #4 refused contradiction clears spend records & blocks Driven (pre-roll spend & prepaid credit)"
+            [2 [:invalid :talent/no-determination-spent]
+             [:invalid :talent/no-determination-spent] 1]
+            [(get-in r4-refused-det [:characters :hero :determination])
+             r4-driven-rej1
+             r4-driven-rej2
+             (count (character/auto-one-credits r4-refused-prepaid))])
+     (check "R5 #5 allied NPC surplus spends & refunds use typed :pool-access (agreed uses :pc fresh; unagreed rejected)"
+            [6 3 6 2 6 3 :pc [:invalid :pool/no-pool-access] 5]
+            [(get-in r5-agreed-open [:pools :momentum])
+             (get-in r5-agreed-open [:fresh-momentum :amount])
+             (get-in r5-agreed-spend [:pools :momentum])
+             (get-in r5-agreed-spend [:fresh-momentum :amount])
+             (get-in r5-agreed-refund [:pools :momentum])
+             (get-in r5-agreed-refund [:fresh-momentum :amount])
+             (get-in r5-agreed-refund [:fresh-momentum :side])
+             r5-unagreed-spend-rej
+             (get-in r5-unagreed-resolved [:pools :momentum])])
+     (check "R5 #6 un-sided :npc? outside conflict defaults to :enemy ([:pool/party :threat])"
+            [:enemy [:pool/party :threat]
+             [:invalid :pool/enemy-cannot-spend-momentum] 3 5 5]
+            [(:side r6-payer)
+             (:pool-access r6-payer)
+             r6-buy-mom-rej
+             (get-in r6-buy-thr [:pools :threat])
+             (get-in r6-surplus [:pools :threat])
+             (get-in r6-surplus [:pools :momentum])])]))
+
     (let [all (into (into (into (into (into (into results
                                             (character-checks dataset))
-                                      (into (into (into (into (into (label-projection-checks dataset)
-                                                                    (batch-c-cluster-a-checks dataset))
-                                                              (round2-review-checks dataset))
-                                                        (round3-review-checks dataset))
-                                                  (round4-review-checks dataset))
+                                      (into (into (into (into (into (into (label-projection-checks dataset)
+                                                                          (batch-c-cluster-a-checks dataset))
+                                                                    (round2-review-checks dataset))
+                                                              (round3-review-checks dataset))
+                                                        (round4-review-checks dataset))
+                                                  (round5-review-checks dataset))
                                             (into (into (observation-law-checks dataset)
                                                   (into (gaps-65-66-checks dataset)
                                                         (into (remaining-affordances-checks dataset)

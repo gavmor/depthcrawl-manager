@@ -326,7 +326,7 @@
         block (validate-spec party spec)
         base-price (route-price (:route spec))
         payer (if (= :gm-threat-spend (:route spec))
-                {:side :enemy :pool-access :threat :pool :threat}
+                {:side :enemy :pool-access [:pool/party :threat] :pool :threat}
                 (pools/payer-for party (or (:actor-id spec) (:active-id party))))
         pside (pools/pool-side payer)
         price (when base-price
@@ -346,7 +346,7 @@
                     (get-in spec [:trigger :waived?]))))
       (invalid :trait/no-trigger
                "Hidden Motives creates its trait when an opponent fails (or the GM waives that roll); record the trigger.")
-      (and price (not (:price-override? spec)) (= :none (:pool-access payer)))
+      (and price (not (:price-override? spec)) (pools/pool-access-none? payer))
       (invalid :pool/no-pool-access
                "Allied NPC has no pool access without player agreement.")
       (and price (not (:price-override? spec))
@@ -449,7 +449,7 @@
     (let [spec (spec-of party ctx route)
           base-price (route-price route)
           payer (if (= :gm-threat-spend route)
-                  {:side :enemy :pool-access :threat :pool :threat}
+                  {:side :enemy :pool-access [:pool/party :threat] :pool :threat}
                   (pools/payer-for party (:actor-id spec)))
           pside (pools/pool-side payer)
           price (when base-price
@@ -457,7 +457,7 @@
                     base-price
                     (assoc base-price :pool (:pool payer))))]
       (or (validate-spec party spec)
-          (when (and price (= :none (:pool-access payer)))
+          (when (and price (pools/pool-access-none? payer))
             {:code :pool/no-pool-access
              :msg "Allied NPC has no pool access without player agreement."})
           (when (and price

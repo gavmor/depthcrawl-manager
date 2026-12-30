@@ -50,9 +50,9 @@
 (defn- restore-fresh-amount
   "Restore `amt` of fresh Momentum for `side`: back into `:fresh-momentum`
    if `window-open?`, otherwise credit the side's pool via `ledger-apply`
-   without reopening a closed window."
+   without reopening a closed window. No-op when `side` is nil."
   [party side amt window-open? source actor-id reason label]
-  (if (not (pos? (or amt 0)))
+  (if (or (nil? side) (not (pos? (or amt 0))))
     [:valid party]
     (if window-open?
       [:valid (if (:fresh-momentum party)
@@ -91,7 +91,7 @@
                                   (fn [p2] [:valid p2]))
                 (fn [p2]
                   (restore-fresh-amount
-                   p2 (or (pools/pool-side (:side debit)) :pc)
+                   p2 (pools/pool-side (:side debit))
                    (:fresh-used debit)
                    (some? (:fresh-window-test-id p2))
                    {:kind :pending-test :test-id test-id}
@@ -280,23 +280,26 @@
 
 (defn determination-spend-count
   "Total Determination points spent on pending test `t`:
-   pre-roll `:automatic-successes`, prepaid `:auto-ones`, pre-/post-roll
-   conversions (without double-counting `:pending-conversion` once realized),
-   and `:determination-rerolls`."
+   pre-roll `:automatic-successes`, paid consumed `:auto-one-credit-ids`,
+   pre-/post-roll conversions (without double-counting `:pending-conversion`
+   once realized), and `:determination-rerolls`. Returns 0 if the test was
+   refused on contradiction (all spends were refunded)."
   [t]
-  (let [auto-cnt (count (filter #(= :determination (:kind %))
-                                (:automatic-successes t)))
-        prepaid-cnt (get-in t [:dice :auto-ones] 0)
-        conv-cnt (let [cs (count (:conversions t))]
-                   (cond
-                     (pos? cs) cs
-                     (or (:pending-conversion t) (:conversion t)) 1
-                     :else 0))
-        reroll-cnt (let [rs (count (:determination-rerolls t))]
-                     (if (pos? rs)
-                       rs
-                       (if (:determination-reroll t) 1 0)))]
-    (+ auto-cnt prepaid-cnt conv-cnt reroll-cnt)))
+  (if (= :refuse (:contradiction-choice t))
+    0
+    (let [auto-cnt (count (filter #(= :determination (:kind %))
+                                  (:automatic-successes t)))
+          prepaid-cnt (count (get-in t [:dice :auto-one-credit-ids]))
+          conv-cnt (let [cs (count (:conversions t))]
+                     (cond
+                       (pos? cs) cs
+                       (or (:pending-conversion t) (:conversion t)) 1
+                       :else 0))
+          reroll-cnt (let [rs (count (:determination-rerolls t))]
+                       (if (pos? rs)
+                         rs
+                         (if (:determination-reroll t) 1 0)))]
+      (+ auto-cnt prepaid-cnt conv-cnt reroll-cnt))))
 
 (defn determination-spent?
   "True when at least one Determination point was spent on pending test `t`."
@@ -339,7 +342,7 @@
     :guard-fn (fn [_ party t]
                 (let [b (total-extra-dice t)
                       payer (actor-payer party t)]
-                  (cond (= :none (:pool-access payer))
+                  (cond (pools/pool-access-none? payer)
                         {:code :pool/no-pool-access
                          :msg "Allied NPC has no pool access without player agreement."}
                         (= :enemy (:side payer))
@@ -369,7 +372,7 @@
                 (let [b (total-extra-dice t)
                       payer (actor-payer party t)
                       enemy? (= :enemy (:side payer))]
-                  (cond (= :none (:pool-access payer))
+                  (cond (pools/pool-access-none? payer)
                         {:code :pool/no-pool-access
                          :msg "Allied NPC has no pool access without player agreement."}
                         (>= b 3) {:code :bonus-cap :msg "Max 3 extra dice already added."}
@@ -844,7 +847,7 @@
               :guard-fn (fn [_ party t]
                           (let [payer (actor-payer party t)]
                             (cond
-                              (= :none (:pool-access payer))
+                              (pools/pool-access-none? payer)
                               {:code :pool/no-pool-access
                                :msg "Allied NPC has no pool access without player agreement."}
                               (= :enemy (:side payer))
@@ -1202,7 +1205,7 @@
                                      pside (pools/pool-side payer)
                                      pool (:pool payer)]
                                  (cond
-                                   (= :none (:pool-access payer))
+                                   (pools/pool-access-none? payer)
                                    {:code :pool/no-pool-access
                                     :msg "Allied NPC has no pool access without player agreement."}
                                    (< (pools/available-for-spend p pool pside)
@@ -1380,6 +1383,9 @@
         skill (or (:skill cmd) :communicate)
         drive (or (:drive cmd) :duty)]
     (cond
+      (contains? cmd :auto-ones)
+      (invalid :test/unpaid-auto-ones
+               "Automatic 1s must be paid via Determination credits, not passed directly.")
       (nil? ch) (invalid :party/no-active-character "No such actor.")
       (not (and (integer? (get (:skills ch) skill))
                 (integer? (get-in ch [:drives drive :rating]))))
@@ -1400,7 +1406,8 @@
                                              :enablers (vec (:enablers cmd))}}
                   :dice {:bonus-bought 0 :free-bonus-dice 0 :momentum-dice-bought 0
                          :bonus-ledger-seqs []
-                         :auto-ones (or (get-in p0 [:skill-test-setup :auto-ones]) 0)
+                         :auto-ones 0
+                         :auto-one-credit-ids []
                          :bonus-sources (vec (:bonus-sources cmd))
                          :allies []}
                   :automatic-successes []
@@ -1457,20 +1464,33 @@
         :refuse
         (v/result-bind (refund-test-debits party t "Contradiction refused")
                        (fn [p]
-                         [:valid (assoc (put p :resolved
-                                             (assoc t :contradiction-choice :refuse
-                                                    :result {:valid? true :passed? false
-                                                             :surplus 0 :excess-successes 0
-                                                             :dice [] :complications 0
-                                                             :successes 0
-                                                             :difficulty (effective t)}
-                                                    :surplus-spends []))
-                                        :last-skill-test
-                                        {:valid? true :passed? false :surplus 0
-                                         :excess-successes 0 :dice []
-                                         :complications 0 :successes 0
-                                         :difficulty (effective t)
-                                         :char-id actor-id})]))
+                         (let [cleared-t
+                               (-> t
+                                   (assoc :contradiction-choice :refuse
+                                          :automatic-successes
+                                          (vec (remove #(= :determination (:kind %))
+                                                       (:automatic-successes t)))
+                                          :pending-conversion nil
+                                          :conversion nil
+                                          :conversions []
+                                          :determination-reroll nil
+                                          :determination-rerolls []
+                                          :debits []
+                                          :result {:valid? true :passed? false
+                                                   :surplus 0 :excess-successes 0
+                                                   :dice [] :complications 0
+                                                   :successes 0
+                                                   :difficulty (effective t)}
+                                          :surplus-spends [])
+                                   (assoc-in [:dice :auto-ones] 0)
+                                   (assoc-in [:dice :auto-one-credit-ids] []))]
+                           [:valid (assoc (put p :resolved cleared-t)
+                                          :last-skill-test
+                                          {:valid? true :passed? false :surplus 0
+                                           :excess-successes 0 :dice []
+                                           :complications 0 :successes 0
+                                           :difficulty (effective t)
+                                           :char-id actor-id})])))
         :comply
         (v/result-bind
          (pools/ledger-apply party {:pool :determination :delta 1
@@ -1672,7 +1692,7 @@
                                (when-not participant-id (get-in t [:intent :side])))
         pside (pools/pool-side payer)
         enemy? (= :enemy (:side payer))
-        no-access? (= :none (:pool-access payer))
+        no-access? (pools/pool-access-none? payer)
         amount (when (< extra-slot 3) (nth pools/bonus-die-costs extra-slot))
         block (cond
                 (not (contains? #{:momentum :threat} (:payment cmd)))
@@ -1707,7 +1727,11 @@
                                    :actor-id actor-id
                                    :reason :bonus-die
                                    :fresh-used (or fresh-used 0)
-                                   :ref [:buy-die actor-id]}
+                                   :refund-policy (if participant-id :on-leave :on-cancel)
+                                   :ref (if participant-id
+                                          [:participant-buy-die participant-id]
+                                          [:buy-die actor-id])}
+                            participant-id (assoc :participant-id participant-id)
                             seq-n (assoc :ledger-seq seq-n))
                     t1 (update t :debits (fn [ds] (conj (vec ds) debit)))]
                 [:valid (put p :declared
@@ -1979,7 +2003,7 @@
             surplus (if passed? (- successes difficulty) 0)
             payer (actor-payer party t)
             momentum (get-in party [:pools :momentum] 0)
-            banked-mom (if (= :momentum (:pool-access payer))
+            banked-mom (if (= [:pool/party :momentum] (:pool-access payer))
                          (min surplus (max 0 (- 6 momentum)))
                          0)
             participants
@@ -2043,11 +2067,17 @@
            (not (:allow-crossed-drive? t)))
       (invalid :drive/locked "Drive is crossed out and locked until recovered.")
       :else
-      (let [auto-ones (get-in t [:dice :auto-ones] 0)
-            allies0 (vec (get-in t [:dice :allies]))
+      (let [allies0 (vec (get-in t [:dice :allies]))
             participants0 (vec (:participants t))
             explicit (:dice cmd)
             pool-size (v/clamp (+ 2 (total-extra-dice t)) 2 5)
+            max-auto (max 0 (- pool-size (replaced-dice t)))
+            eligible-credits (if (= :applies (get-in t [:statement :ruling]))
+                               (pools/matching-auto-one-credits party (:actor-id t) (:drive t))
+                               [])
+            consumed-credits (vec (take max-auto eligible-credits))
+            consumed-ids (mapv :id consumed-credits)
+            auto-ones (count consumed-credits)
             participant-pool (fn [participant]
                                (v/clamp (+ (if (:assistant? participant) 1 2)
                                            (get-in participant [:dice :bonus-bought] 0))
@@ -2092,13 +2122,15 @@
                                (:ledger-seq pending-conv)
                                (assoc :ledger-seq (:ledger-seq pending-conv))))
                 drawn (if conv-idx (assoc drawn0 conv-idx 1) drawn0)
-                t1 (cond-> (assoc t
-                                  :pending-conversion nil
-                                  :conversion conversion
-                                  :rolled-input {:drawn drawn
-                                                 :ally-dice ally-dice
-                                                 :participant-dice participant-dice})
-                     conversion (update :conversions (fn [cs] (conj (vec cs) conversion))))
+                t1 (-> (cond-> (assoc t
+                                      :pending-conversion nil
+                                      :conversion conversion
+                                      :rolled-input {:drawn drawn
+                                                     :ally-dice ally-dice
+                                                     :participant-dice participant-dice})
+                         conversion (update :conversions (fn [cs] (conj (vec cs) conversion))))
+                       (assoc-in [:dice :auto-ones] auto-ones)
+                       (assoc-in [:dice :auto-one-credit-ids] consumed-ids))
                 party1 (assoc party :rng rng)]
             (v/result-bind
              (evaluate-test dataset party1 t1 (:rolled-input t1))
@@ -2111,8 +2143,8 @@
 (defn handle-commit
   "Apply the final :rolled evaluation once: record access-scoped surplus
    (:fresh-momentum + PC banking up to 6; unagreed allied NPC surplus is lost),
-   bank complications, record compelled action if failed, clear consumed
-   prepaid :auto-ones, and invoke the intent continuation."
+   bank complications, record compelled action if failed, remove ONLY the
+   consumed paid automatic-1 credits, and invoke the intent continuation."
   [deps dataset party t _cmd]
   (let [intent-kind (get-in t [:intent :kind] :skill-test)
         cont (get (:continuations deps) intent-kind)
@@ -2161,9 +2193,7 @@
                      (assoc p2 :compelled-action
                             (assoc (:compelled-action t) :item-id (:id item))))
                    p)
-               p (if (pos? (get-in t [:dice :auto-ones] 0))
-                   (assoc-in p [:skill-test-setup :auto-ones] 0)
-                   p)
+               p (pools/consume-auto-one-credits p (get-in t [:dice :auto-one-credit-ids]))
                resolved-t (assoc t :surplus-spends [])
                p2 (assoc (put p :resolved resolved-t)
                          :last-skill-test result)]
@@ -2200,8 +2230,11 @@
                              (:participants t)))]
     (if (nil? entry)
       (invalid :test/no-participant "No such participant.")
-      (let [matching (vec (filter #(= pid (:actor-id %)) (:debits t)))
-            remaining (vec (remove #(= pid (:actor-id %)) (:debits t)))]
+      (let [on-leave? (fn [d]
+                        (and (= :on-leave (:refund-policy d))
+                             (= pid (:participant-id d))))
+            matching (vec (filter on-leave? (:debits t)))
+            remaining (vec (remove on-leave? (:debits t)))]
         (v/result-bind
          (refund-debits-list party (:id t) matching "Participant withdrawn")
          (fn [p]
@@ -2863,10 +2896,13 @@
       (invalid :conflict/none
                "Carrier placement needs an active conflict.")
       :else
-      (let [side (actor-side party t)
+      (let [payer (actor-payer party t)
+            pside (pools/pool-side payer)
             raw-pool (or (:pool item) :momentum)
             spend-dir (or (:direction item) :spend)
-            spend-pool (if (and (= :enemy side) (= :spend spend-dir) (= :momentum raw-pool))
+            spend-pool (if (and (= [:pool/party :threat] (:pool-access payer))
+                                (= :spend spend-dir)
+                                (= :momentum raw-pool))
                          :threat
                          raw-pool)
             spend-label (or (:label cmd) (:label item) (:verb item))
@@ -2875,140 +2911,143 @@
                        :test-id (:id t)
                        :spend-id spend-id
                        :menu-id (:id item)
-                       :talent-id (:talent-id item)}
-            pay-res (if (= :gain spend-dir)
-                      (pools/ledger-apply party {:pool spend-pool
-                                                 :delta amount
-                                                 :reason (:reason item)
-                                                 :label spend-label
-                                                 :source spend-src
-                                                 :actor-id (:actor-id t)})
-                      (pools/spend-with-fresh party {:pool spend-pool
-                                                     :amount amount
-                                                     :side side
+                       :talent-id (:talent-id item)}]
+        (if (pools/pool-access-none? payer)
+          (invalid :pool/no-pool-access
+                   "Allied NPC has no pool access without player agreement.")
+          (let [pay-res (if (= :gain spend-dir)
+                          (pools/ledger-apply party {:pool spend-pool
+                                                     :delta amount
                                                      :reason (:reason item)
                                                      :label spend-label
                                                      :source spend-src
-                                                     :actor-id (:actor-id t)}))]
-        (v/result-bind
-         pay-res
-         (fn [p]
-           (let [ledger-added? (> (count (:pool-ledger p))
-                                  (count (:pool-ledger party)))
-                 seq-n (when ledger-added? (:seq (peek (:pool-ledger p))))
-                 fresh-used (max 0 (- (pools/fresh-for-side party side)
-                                      (pools/fresh-for-side p side)))
-                 spend (cond-> {:spend-id spend-id
-                                :on (:on cmd) :amount amount :label (:label cmd)
-                                :seq seq-n}
-                         (pos? fresh-used) (assoc :fresh-used fresh-used))
-                 asset-id (or (:conflict-asset-id cmd)
-                              (:asset-id cmd)
-                              (keyword (str "asset-"
-                                            (or seq-n (name spend-id)))))
-               ;; Linked benefit trait first, so the asset can
-               ;; name it; price already ledgered above.
-               benefit (when benefit-spec
-                         (let [r (traits/create-trait
-                                  p (assoc benefit-spec
-                                           :asset-id asset-id
-                                           :price-override? true
-                                           :ledger-seq seq-n))]
-                           (when (= :valid (first r))
-                             [(second r)
-                              (:last-trait (second r))])))
-               p (if benefit (first benefit) p)
-               benefit-trait (when benefit (second benefit))
-               asset-record
-               {:id asset-id
-                :label (or (:label cmd) "Asset")
-                :kind (or (:asset-kind cmd)
-                          (if person? :person :equipment))
-                :tangible? (if (contains? cmd :tangible?)
-                             (boolean (:tangible? cmd))
-                             (not person?))
-                :quality 0
-                :permanent? (= amount 4)
-                :benefit-trait-id (:id benefit-trait)
-                :provenance {:kind :surplus-spend
-                             :test-id (:id t)
-                             :spend-id spend-id
-                             :ledger-seq seq-n
-                             :price {:pool spend-pool
-                                     :direction spend-dir
-                                     :amount amount}}}
-               p2 (cond
-                    ;; Owed questions are banked items: the
-                    ;; question survives the scene until answered
-                    ;; or refunded.
-                    (= :obtain-information (:on cmd))
-                    (first (banked/add-item
-                            p :pending
-                            {:kind :question
-                             :label (or (:label cmd)
-                                        "Owed information")
-                             :actor-id (:actor-id t)
-                             :source {:kind :pending-test
-                                      :test-id (:id t)
-                                      :spend-id spend-id
-                                      :ledger-seq seq-n}}))
-                    ;; Surplus create-trait, unified with every
-                    ;; other route: one named record, scope /
-                    ;; delta / expiry / provenance / price.
-                    ;; Zone scope mirrors onto the zone for
-                    ;; conflict difficulty provenance.
-                    trait-spec
-                    (second (traits/create-trait
-                             p (assoc trait-spec
-                                      :price-override? true
-                                      :ledger-seq seq-n)))
-                    ;; Captives becoming assets for 2+2 Momentum:
-                    ;; create-asset with a carrier placement.
-                    (and asset? (:carrier-id cmd))
-                    (let [carrier-zone (get-in p [:conflict
-                                                  :combatants
-                                                  (:carrier-id cmd)
-                                                  :zone])]
-                      (-> p
-                          (assoc-in [:conflict :assets asset-id]
-                                    {:owner (:carrier-id cmd)
-                                     :label (:label asset-record)
-                                     :kind (:kind asset-record)
-                                     :quality 0 :defensive? false
-                                     :wielded? false})
-                          (assoc-in [:conflict :asset-placements
-                                     asset-id]
-                                    [:carrier (:carrier-id cmd)])
-                          (assoc-in [:conflict :asset-zones asset-id]
-                                    carrier-zone)
-                          (update-in [:characters (:actor-id t) :assets]
-                                     (fn [as]
-                                       (conj (vec as)
-                                             (assoc asset-record
-                                                    :tangible? true
-                                                    :carrier-id
-                                                    (:carrier-id cmd)))))))
-                    asset?
-                    (update-in p [:characters (:actor-id t) :assets]
-                               (fn [as] (conj (vec as)
-                                              asset-record)))
-                    ;; Talent surplus spends (Binding Promise):
-                    ;; the promise is a banked active item.
-                    (:talent-id item)
-                    (first (banked/add-item
-                            p :active
-                            {:kind :binding-promise
-                             :label (or (:label cmd) (:verb item))
-                             :actor-id (:actor-id t)
-                             :pinned? true
-                             :source {:kind :talent
-                                      :talent-id (:talent-id item)
-                                      :test-id (:id t)
-                                      :ledger-seq seq-n}}))
-                    :else p)]
-           [:valid (put p2 :resolved
-                        (update t :surplus-spends
-                                (fn [ss] (conj (vec ss) spend))))])))))))
+                                                     :actor-id (:actor-id t)})
+                          (pools/spend-with-fresh party {:pool spend-pool
+                                                         :amount amount
+                                                         :pool-access (:pool-access payer)
+                                                         :reason (:reason item)
+                                                         :label spend-label
+                                                         :source spend-src
+                                                         :actor-id (:actor-id t)}))]
+            (v/result-bind
+             pay-res
+             (fn [p]
+               (let [ledger-added? (> (count (:pool-ledger p))
+                                      (count (:pool-ledger party)))
+                     seq-n (when ledger-added? (:seq (peek (:pool-ledger p))))
+                     fresh-used (max 0 (- (pools/fresh-for-side party pside)
+                                          (pools/fresh-for-side p pside)))
+                     spend (cond-> {:spend-id spend-id
+                                    :on (:on cmd) :amount amount :label (:label cmd)
+                                    :seq seq-n}
+                             (pos? fresh-used) (assoc :fresh-used fresh-used))
+                     asset-id (or (:conflict-asset-id cmd)
+                                  (:asset-id cmd)
+                                  (keyword (str "asset-"
+                                                (or seq-n (name spend-id)))))
+                     ;; Linked benefit trait first, so the asset can
+                     ;; name it; price already ledgered above.
+                     benefit (when benefit-spec
+                               (let [r (traits/create-trait
+                                        p (assoc benefit-spec
+                                                 :asset-id asset-id
+                                                 :price-override? true
+                                                 :ledger-seq seq-n))]
+                                 (when (= :valid (first r))
+                                   [(second r)
+                                    (:last-trait (second r))])))
+                     p (if benefit (first benefit) p)
+                     benefit-trait (when benefit (second benefit))
+                     asset-record
+                     {:id asset-id
+                      :label (or (:label cmd) "Asset")
+                      :kind (or (:asset-kind cmd)
+                                (if person? :person :equipment))
+                      :tangible? (if (contains? cmd :tangible?)
+                                   (boolean (:tangible? cmd))
+                                   (not person?))
+                      :quality 0
+                      :permanent? (= amount 4)
+                      :benefit-trait-id (:id benefit-trait)
+                      :provenance {:kind :surplus-spend
+                                   :test-id (:id t)
+                                   :spend-id spend-id
+                                   :ledger-seq seq-n
+                                   :price {:pool spend-pool
+                                           :direction spend-dir
+                                           :amount amount}}}
+                     p2 (cond
+                          ;; Owed questions are banked items: the
+                          ;; question survives the scene until answered
+                          ;; or refunded.
+                          (= :obtain-information (:on cmd))
+                          (first (banked/add-item
+                                  p :pending
+                                  {:kind :question
+                                   :label (or (:label cmd)
+                                              "Owed information")
+                                   :actor-id (:actor-id t)
+                                   :source {:kind :pending-test
+                                            :test-id (:id t)
+                                            :spend-id spend-id
+                                            :ledger-seq seq-n}}))
+                          ;; Surplus create-trait, unified with every
+                          ;; other route: one named record, scope /
+                          ;; delta / expiry / provenance / price.
+                          ;; Zone scope mirrors onto the zone for
+                          ;; conflict difficulty provenance.
+                          trait-spec
+                          (second (traits/create-trait
+                                   p (assoc trait-spec
+                                            :price-override? true
+                                            :ledger-seq seq-n)))
+                          ;; Captives becoming assets for 2+2 Momentum:
+                          ;; create-asset with a carrier placement.
+                          (and asset? (:carrier-id cmd))
+                          (let [carrier-zone (get-in p [:conflict
+                                                        :combatants
+                                                        (:carrier-id cmd)
+                                                        :zone])]
+                            (-> p
+                                (assoc-in [:conflict :assets asset-id]
+                                          {:owner (:carrier-id cmd)
+                                           :label (:label asset-record)
+                                           :kind (:kind asset-record)
+                                           :quality 0 :defensive? false
+                                           :wielded? false})
+                                (assoc-in [:conflict :asset-placements
+                                           asset-id]
+                                          [:carrier (:carrier-id cmd)])
+                                (assoc-in [:conflict :asset-zones asset-id]
+                                          carrier-zone)
+                                (update-in [:characters (:actor-id t) :assets]
+                                           (fn [as]
+                                             (conj (vec as)
+                                                   (assoc asset-record
+                                                          :tangible? true
+                                                          :carrier-id
+                                                          (:carrier-id cmd)))))))
+                          asset?
+                          (update-in p [:characters (:actor-id t) :assets]
+                                     (fn [as] (conj (vec as)
+                                                    asset-record)))
+                          ;; Talent surplus spends (Binding Promise):
+                          ;; the promise is a banked active item.
+                          (:talent-id item)
+                          (first (banked/add-item
+                                  p :active
+                                  {:kind :binding-promise
+                                   :label (or (:label cmd) (:verb item))
+                                   :actor-id (:actor-id t)
+                                   :pinned? true
+                                   :source {:kind :talent
+                                            :talent-id (:talent-id item)
+                                            :test-id (:id t)
+                                            :ledger-seq seq-n}}))
+                          :else p)]
+                 [:valid (put p2 :resolved
+                              (update t :surplus-spends
+                                      (fn [ss] (conj (vec ss) spend))))])))))))))
 
 (defn handle-refund-obtain-info [_dataset party t cmd]
   (let [spend-id (:spend-id cmd)
@@ -3028,7 +3067,7 @@
                          :spend-id (:spend-id spend)}
                         (fn [p]
                           (let [fresh-used (or (:fresh-used spend) 0)
-                                side (actor-side p t)
+                                pside (actor-pool-side p t)
                                 window-open? (pools/fresh-window-open? p (:id t))
                                 match-item? (fn [item]
                                               (and (= :question (:kind item))
@@ -3045,7 +3084,7 @@
                                                       (= (:seq spend) (:seq s)))))]
                             (v/result-bind
                              (restore-fresh-amount
-                              p side fresh-used window-open?
+                              p pside fresh-used window-open?
                               {:kind :pending-test :test-id (:id t)
                                :spend-id (:spend-id spend)}
                               (:actor-id t) :obtain-information
@@ -3368,93 +3407,100 @@
    :declared, :contradicted, or :rolled test without refund."
   [deps dataset party cmd]
   (let [tg (tag party)]
-    (if-not (contains? #{nil :resolved} tg)
+    (cond
+      (contains? cmd :auto-ones)
+      (invalid :test/unpaid-auto-ones
+               "Automatic 1s must be paid via Determination credits, not passed directly.")
+      (not (contains? #{nil :resolved} tg))
       [:invalid {:code :test/invalid-state
                  :expected #{nil :resolved}
                  :actual tg
                  :msg "Finish or cancel the pending test before rolling."}]
+      :else
       (let [setup (or (:skill-test-setup party) {})
-        ch (creation/active-character party)
-        skill (or (:skill cmd) (:skill setup))
-        drive (or (:drive cmd) (:drive setup))
-        difficulty (if (contains? cmd :difficulty) (:difficulty cmd)
-                       (or (:difficulty setup) 1))
-        modifiers (if (contains? cmd :modifiers) (:modifiers cmd)
-                      (:modifiers setup))
-        impossible? (if (contains? cmd :impossible?) (:impossible? cmd)
-                        (:impossible? setup))
-        auto-ones (+ (or (:auto-ones setup) 0) (or (:auto-ones cmd) 0))
-        bonus (or (:bonus-dice cmd) (:bonus-dice party) 0)
-        allies (or (:allies cmd)
-                   (when (:ally-id cmd)
-                     (let [a (creation/ally-opts party (:ally-id cmd) skill drive
-                                                 (:ally-focus? cmd))]
-                       (when a [a]))))
-        must-change? (and (:must-change-drive? setup)
-                          (= drive (:contradicted-drive setup)))
-        blocker (cond
-                  (nil? ch) {:code :party-active :msg "No active character"}
-                  must-change? {:code :drive/must-change
-                                :msg "Refused contradiction: choose a different drive."}
-                  :else (resolution/test-blocker
-                         ch {:drive drive :impossible? impossible?
-                             :modifiers modifiers
-                             :allow-crossed-drive?
-                             (= drive (:challenge-override-drive setup))}))]
-    (if blocker
-      [:invalid {:skill-test [(creation/err (:code blocker) (:msg blocker))]}]
-      (let [declared (handle-declare dataset party
-                                     {:actor-id (:active-id party)
-                                      :skill skill :drive drive
-                                      :base-difficulty difficulty
-                                      :focus? (:focus? cmd)
-                                      :focus-label (:focus-label cmd)
-                                      :comp-level (:comp-level cmd)
-                                      :intent {:label "Skill test" :kind :skill-test}})]
-        (if (not= :valid (first declared))
-          declared
-          (let [p1 (second declared)
-                ;; prepaid bonus/auto-ones + modifiers/feasibility/allies
-                t0 (test-data p1)
-                enablers (mapv (fn [m] {:label (or (:label m) "Enabler")
-                                        :source {:kind :legacy-modifier}})
-                               (filter #(= :enable (:effect %)) modifiers))
-                contribs (vec (keep-indexed (fn [idx m]
-                                      (case (:effect m)
-                                        :reduce-diff {:id (keyword (str "dc-legacy-" idx))
-                                                      :delta -1 :kind :trait
-                                                      :label (or (:label m) "Modifier (-1)")
-                                                      :source {:kind :legacy-modifier}}
-                                        :increase-diff {:id (keyword (str "dc-legacy-" idx))
-                                                        :delta 1 :kind :trait
-                                                        :label (or (:label m) "Modifier (+1)")
-                                                        :source {:kind :legacy-modifier}}
-                                        nil))
-                                    modifiers))
-                t1 (-> t0
-                       (assoc-in [:difficulty :contributions] contribs)
-                       (assoc-in [:difficulty :feasibility]
-                                 {:impossible? (boolean impossible?)
-                                  :enablers enablers})
-                       (assoc-in [:dice :bonus-bought] bonus)
-                       (assoc-in [:dice :auto-ones] auto-ones)
-                       (assoc-in [:dice :allies] (vec allies))
-                       (assoc :modifiers (vec modifiers)
-                              :allow-crossed-drive?
-                              (= drive (:challenge-override-drive setup))))
-                p2 (put p1 :declared t1)
-                resolved (handle-resolve deps dataset p2 t1
-                                         {:dice (:dice cmd)})]
-            (if (= :valid (first resolved))
-              [:valid (-> (second resolved)
-                          (assoc :bonus-dice 0
-                                 :skill-test-setup
-                                 (assoc setup :skill skill :drive drive
-                                        :difficulty difficulty
-                                        :modifiers modifiers
-                                        :impossible? impossible?
-                                        :auto-ones 0
-                                        :must-change-drive? false
-                                        :contradicted-drive nil
-                                        :challenge-override-drive nil)))]
-              resolved)))))))))
+            ch (creation/active-character party)
+            skill (or (:skill cmd) (:skill setup))
+            drive (or (:drive cmd) (:drive setup))
+            difficulty (if (contains? cmd :difficulty) (:difficulty cmd)
+                           (or (:difficulty setup) 1))
+            modifiers (if (contains? cmd :modifiers) (:modifiers cmd)
+                          (:modifiers setup))
+            impossible? (if (contains? cmd :impossible?) (:impossible? cmd)
+                            (:impossible? setup))
+            bonus (or (:bonus-dice cmd) (:bonus-dice party) 0)
+            allies (or (:allies cmd)
+                       (when (:ally-id cmd)
+                         (let [a (creation/ally-opts party (:ally-id cmd) skill drive
+                                                     (:ally-focus? cmd))]
+                           (when a [a]))))
+            must-change? (and (:must-change-drive? setup)
+                              (= drive (:contradicted-drive setup)))
+            blocker (cond
+                      (nil? ch) {:code :party-active :msg "No active character"}
+                      must-change? {:code :drive/must-change
+                                    :msg "Refused contradiction: choose a different drive."}
+                      :else (resolution/test-blocker
+                             ch {:drive drive :impossible? impossible?
+                                 :modifiers modifiers
+                                 :allow-crossed-drive?
+                                 (= drive (:challenge-override-drive setup))}))]
+        (if blocker
+          [:invalid {:skill-test [(creation/err (:code blocker) (:msg blocker))]}]
+          (let [declared (handle-declare dataset party
+                                         {:actor-id (:active-id party)
+                                          :skill skill :drive drive
+                                          :base-difficulty difficulty
+                                          :focus? (:focus? cmd)
+                                          :focus-label (:focus-label cmd)
+                                          :comp-level (:comp-level cmd)
+                                          :intent {:label "Skill test" :kind :skill-test}})]
+            (if (not= :valid (first declared))
+              declared
+              (let [p1 (second declared)
+                    t0 (test-data p1)
+                    has-matching-credits?
+                    (boolean (seq (pools/matching-auto-one-credits p1 (:active-id party) drive)))
+                    enablers (mapv (fn [m] {:label (or (:label m) "Enabler")
+                                            :source {:kind :legacy-modifier}})
+                                   (filter #(= :enable (:effect %)) modifiers))
+                    contribs (vec (keep-indexed (fn [idx m]
+                                          (case (:effect m)
+                                            :reduce-diff {:id (keyword (str "dc-legacy-" idx))
+                                                          :delta -1 :kind :trait
+                                                          :label (or (:label m) "Modifier (-1)")
+                                                          :source {:kind :legacy-modifier}}
+                                            :increase-diff {:id (keyword (str "dc-legacy-" idx))
+                                                            :delta 1 :kind :trait
+                                                            :label (or (:label m) "Modifier (+1)")
+                                                            :source {:kind :legacy-modifier}}
+                                            nil))
+                                        modifiers))
+                    t1 (cond-> (-> t0
+                                   (assoc-in [:difficulty :contributions] contribs)
+                                   (assoc-in [:difficulty :feasibility]
+                                             {:impossible? (boolean impossible?)
+                                              :enablers enablers})
+                                   (assoc-in [:dice :bonus-bought] bonus)
+                                   (assoc-in [:dice :allies] (vec allies))
+                                   (assoc :modifiers (vec modifiers)
+                                          :allow-crossed-drive?
+                                          (= drive (:challenge-override-drive setup))))
+                         has-matching-credits?
+                         (assoc-in [:statement :ruling] :applies))
+                    p2 (put p1 :declared t1)
+                    resolved (handle-resolve deps dataset p2 t1
+                                             {:dice (:dice cmd)})]
+                (if (= :valid (first resolved))
+                  (let [p-res (second resolved)
+                        setup' (or (:skill-test-setup p-res) setup)]
+                    [:valid (-> p-res
+                                (assoc :bonus-dice 0
+                                       :skill-test-setup
+                                       (assoc setup' :skill skill :drive drive
+                                              :difficulty difficulty
+                                              :modifiers modifiers
+                                              :impossible? impossible?
+                                              :must-change-drive? false
+                                              :contradicted-drive nil
+                                              :challenge-override-drive nil)))])
+                  resolved)))))))))

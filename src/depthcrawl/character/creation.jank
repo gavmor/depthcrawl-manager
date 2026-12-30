@@ -668,7 +668,8 @@
    :house nil
    :pools {:momentum 0 :threat 0} :bonus-dice 0
    :skill-test-setup {:skill nil :drive nil :difficulty 1
-                      :auto-ones 0 :modifiers [] :impossible? false
+                      :auto-ones 0 :auto-one-credits [] :next-auto-one-id 1
+                      :modifiers [] :impossible? false
                       :must-change-drive? false
                       :contradicted-drive nil
                       :challenge-override-drive nil}

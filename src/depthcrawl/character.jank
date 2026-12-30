@@ -119,18 +119,24 @@
 (def fresh-for-side pools/fresh-for-side)
 (def available-for-spend pools/available-for-spend)
 (def payer-for pools/payer-for)
+(def pool-access-none? pools/pool-access-none?)
 (def pool-side pools/pool-side)
+(def auto-one-credits pools/auto-one-credits)
+(def matching-auto-one-credits pools/matching-auto-one-credits)
+(def add-auto-one-credit pools/add-auto-one-credit)
+(def consume-auto-one-credits pools/consume-auto-one-credits)
 (def spend-with-fresh pools/spend-with-fresh)
 (def close-fresh-momentum pools/close-fresh-momentum)
 (def default-continuations
   {:skill-test (fn [_dataset party _resolved] [:valid party])})
 (defn configure-pending-test
   "Carry prepaid dice state into a declared pending test without
-   charging the ledger again: legacy bonus dice / auto-ones were
-   already paid for before declaration, allies are precomputed
-   resolution opts, and :extra-move-payment records a paid second-move
-   override inside :debits so cancel and refuse both refund it. No-op unless [:declared ...]."
-  [party {:keys [bonus-bought auto-ones allies
+   charging the ledger again: legacy bonus dice were already paid for before
+   declaration (paid auto-one credits are consumed at :test/roll when :applies),
+   allies are precomputed resolution opts, and :extra-move-payment records a
+   paid second-move override inside :debits so cancel and refuse both refund it.
+   No-op unless [:declared ...]."
+  [party {:keys [bonus-bought allies
                  allow-crossed-drive? extra-move-payment]}]
   (if (not= :declared (first (:pending-test party)))
     party
@@ -138,8 +144,6 @@
       (cond-> party
         (some? bonus-bought)
         (assoc-in [:pending-test 1 :dice :bonus-bought] bonus-bought)
-        (some? auto-ones)
-        (assoc-in [:pending-test 1 :dice :auto-ones] auto-ones)
         (some? allies)
         (assoc-in [:pending-test 1 :dice :allies] (vec allies))
         (some? allow-crossed-drive?)
@@ -152,6 +156,7 @@
                          (conj (vec ds)
                                (assoc extra-move-payment
                                       :reason :extra-move
+                                      :refund-policy :on-cancel
                                       :actor-id (or (:actor-id extra-move-payment) aid))))))))))
 (def succeed-at-cost pools/succeed-at-cost)
 (def momentum-cap pools/momentum-cap)
