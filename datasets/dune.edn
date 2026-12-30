@@ -1483,6 +1483,17 @@
        :summary "When buying dice with Momentum on a melee duel or skirmish attack, ignore one enemy asset in the same zone."
        :effects [{:kind :ignore-enemy-asset :phase :declared
                   :skill :battle :requires-momentum-die? true :count 1}]}
+      {:id :deliberate-motion :label "Deliberate Motion" :param-type nil
+       :summary "Spend 1 Momentum per rolled complication to ignore it on a Move test."
+       :effects [{:kind :complication-buyoff-price :phase :banked-item
+                  :skill :move
+                  :prices [{:pool :momentum :direction :spend :amount 1}]}]}
+      {:id :rapid-recovery :label "Rapid Recovery" :param-type nil
+       :summary "Once per scene at turn start, add 2 Threat to remove an injury complication; may pay to Resist Defeat one additional time per conflict."
+       :effects [{:kind :trait-removal-price :phase :banked-item
+                  :requires-injury? true :timing :turn-start
+                  :uses-per-scene 1
+                  :price {:pool :threat :direction :gain :amount 2}}]}
       {:id :talent-placeholder-01 :label "Talent (placeholder)" :placeholder? true
        :summary "Placeholder talent; the table adjudicates." :effects []}
       {:id :talent-placeholder-02 :label "Talent (placeholder)" :placeholder? true

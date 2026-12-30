@@ -67,13 +67,15 @@
 
 (defn effective-traits
   "Derived, never stored: role trait + faction bonus trait +
-   reputation trait. Clearing a faction leaves no orphan trait."
+   reputation trait + declared traits + active canonical character traits.
+   Clearing a faction or expiring/removing a canonical trait leaves no orphan."
   [dataset ch]
   (vec (filter (fn [t] (not (blank? t)))
-               (into [(:role-trait ch)
-                      (:bonus-trait (faction-def dataset (:faction-id ch)))
-                      (:reputation-trait ch)]
-                     (:declared-traits ch)))))
+               (concat [(:role-trait ch)
+                        (:bonus-trait (faction-def dataset (:faction-id ch)))
+                        (:reputation-trait ch)]
+                       (:declared-traits ch)
+                       (:active-character-traits ch)))))
 
 (defn effective-traits-with-house
   "Trait stack (gap 50): house domain + reputation traits under

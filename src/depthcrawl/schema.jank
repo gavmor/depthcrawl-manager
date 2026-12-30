@@ -137,7 +137,9 @@
                                                      :scene-free-question
                                                      :determination-regain
                                                      :free-bonus-die
-                                                     :ignore-enemy-asset}
+                                                     :ignore-enemy-asset
+                                                     :complication-buyoff-price
+                                                     :trait-removal-price}
                                                    (:kind e)))
                                                 (:effects t)))
                                       (:talents c))

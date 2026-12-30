@@ -133,7 +133,23 @@
     (:npc? combatant) (assoc :npc? true)
     (:non-pc? combatant) (assoc :non-pc? true)
     (:party-momentum-agreed? combatant) (assoc :party-momentum-agreed? true)
-    (:use-party-momentum? combatant) (assoc :use-party-momentum? true)))
+    (:use-party-momentum? combatant) (assoc :use-party-momentum? true)
+    (some? (:pending-defeat-quality combatant))
+    (assoc :pending-defeat-quality (:pending-defeat-quality combatant))))
+
+(defn- attachment-cycle?
+  "Returns true if any :attached chain in `placements` forms a cycle
+   (e.g. A -> A or A -> B -> A)."
+  [placements]
+  (boolean
+   (some (fn [start-id]
+           (loop [cur start-id seen #{}]
+             (let [[tag target] (get placements cur)]
+               (when (= :attached tag)
+                 (if (or (= target cur) (contains? seen target))
+                   true
+                   (recur target (conj seen cur)))))))
+         (keys placements))))
 
 ;; ---------- carrier placement (RFC section 6) ----------
 ;; Asset placement is a tagged union; the effective zone is
@@ -245,131 +261,144 @@
    Optional :assets (quality / defensive? / wielded? / owner)
    and :combatants (side / tier / skill / zone) seed section 3.3
    attacks; assets default to quality 0 from :asset-zones keys.
+   Optional :secondary-types is a descriptive set of overlapping
+   conflict domains (renamed from :secondary-domains to avoid
+   colliding with House fields, Issue #19).
    engine.jank seeds zones straight from crawl DepthNodes.
    [:valid state] / [:invalid {:code :msg}]."
-  [state {:keys [type zones asset-zones asset-placements assets combatants zone-traits round asset-move-limit]}]
-  (cond
-    (not (contains? conflict-domains type))
-    [:invalid {:code :conflict/unknown-domain
-               :msg "Unsupported Conflict domain."}]
-    (not (and (map? zones) (seq zones)
-              (every? (fn [[id zone]]
-                        (and (conflict-zone? zone)
-                             (= id (kernel/node-id zone))))
-                      zones)))
-    [:invalid {:code :conflict/invalid-zones
-               :msg "Conflict needs a non-empty {id ConflictZone} graph (zone-graph / make-conflict-zone); plain maps have no fallback."}]
-    (not (every? (fn [[_ zone]] (contains? zones zone))
-                 (or asset-zones {})))
-    [:invalid {:code :conflict/invalid-asset-zones
-               :msg "Every asset must start in a known zone."}]
-    (not (every? (fn [[_ [tag target]]]
-                   (case tag
-                     :zone (contains? zones target)
-                     :carrier (contains? (or combatants {}) target)
-                     :attached (contains? (merge (or asset-zones {})
-                                                 (or assets {}))
-                                          target)
-                     :scene true
-                     false))
-                 (or asset-placements {})))
-    [:invalid {:code :conflict/invalid-placement
-               :msg "Placements are [:zone z], [:carrier actor], [:attached asset], or [:scene], naming known targets."}]
-    :else
-    (let [assets (into {}
-                       (map (fn [[id asset]]
-                              [id (normalize-asset asset)])
-                            (merge (into {}
-                                         (map (fn [id] [id {}])
-                                              (concat
-                                               (keys (or asset-zones {}))
-                                               (keys (or asset-placements {})))))
-                                   (or assets {}))))
-          combatants (into {}
-                           (map (fn [[id combatant]]
-                                  [id (normalize-combatant combatant)])
-                                (or combatants {})))
-          gen (inc (or (:next-conflict-gen state) 0))
-          conflict {:type type
-                    :generation gen
-                    :zones (into {}
-                                 (map (fn [[id zone]]
-                                        [id (assoc zone
-                                                   :domain type)])
-                                      zones))
-                    :asset-placements
-                    (merge (into {}
-                                 (map (fn [[id zone]]
-                                        [id [:zone zone]])
-                                      (or asset-zones {})))
-                           (or asset-placements {}))
-                    :asset-zones (or asset-zones {})
-                    ;; seeded zone traits become canonical
-                    ;; named traits below; mirror re-derived
-                    :zone-traits {}
-                    :round (or round 1)
-                    :initiative-holder nil
-                    :assets assets
-                    :combatants combatants
-                    :defeat-tracks {}
-                    :keep-initiative-cost 2
-                    :can-keep-initiative? true
-                    :last-kept-side nil
-                    :next-action-diff-mod 0
-                    :active-actor nil
-                    :last-attack nil
-                    :last-attacking-quality 0
-                    :pending-opposing-shift? false
-                    :pending-enemy-shift? false
-                    :extra-action-granted? false
-                    :asset-moves-this-turn 0
-                    :asset-move-limit (or asset-move-limit 1)
-                    :talent-uses {}}
-          tracks (into {}
-                       (keep (fn [[id combatant]]
-                               (when (not= :minor (:tier combatant))
-                                 [id {:progress 0
-                                      :requirement
-                                      (defeat-requirement
-                                       conflict combatant)}]))
-                             combatants))]
-      [:valid (sync-asset-zones
-               (reduce (fn [st [zone seeded]]
-                         (reduce (fn [st2 trait]
-                                   (first
-                                    (traits/add-trait
-                                     st2
-                                     {:label (or (:label trait)
-                                                 "Zone trait")
-                                      :scope :zone :zone zone
-                                      :delta (or (:delta trait) 1)
-                                      :expiry (or (:expiry trait)
-                                                  :scene-end)
-                                      :route :declared
-                                      :provenance
-                                      (or (:provenance trait)
-                                          {:kind :declared
-                                           :source
-                                           (:source trait)})
-                                      :price (:price trait)})))
-                                 st seeded))
-                       (-> state
-                           (assoc :next-conflict-gen gen)
-                           (assoc :conflict
-                                  (assoc conflict :defeat-tracks tracks)))
-                       (or zone-traits {})))])))
+  [state {:keys [type secondary-types zones asset-zones asset-placements assets combatants zone-traits round asset-move-limit]}]
+  (let [sec-types (when secondary-types (set secondary-types))]
+    (cond
+      (not (contains? conflict-domains type))
+      [:invalid {:code :conflict/unknown-domain
+                 :msg "Unsupported Conflict domain."}]
+      (and (some? sec-types)
+           (not (every? #(contains? conflict-domains %) sec-types)))
+      [:invalid {:code :conflict/unknown-domain
+                 :msg "Every secondary conflict type must be a supported Conflict domain."}]
+      (not (and (map? zones) (seq zones)
+                (every? (fn [[id zone]]
+                          (and (conflict-zone? zone)
+                               (= id (kernel/node-id zone))))
+                        zones)))
+      [:invalid {:code :conflict/invalid-zones
+                 :msg "Conflict needs a non-empty {id ConflictZone} graph (zone-graph / make-conflict-zone); plain maps have no fallback."}]
+      (not (every? (fn [[_ zone]] (contains? zones zone))
+                   (or asset-zones {})))
+      [:invalid {:code :conflict/invalid-asset-zones
+                 :msg "Every asset must start in a known zone."}]
+      (not (every? (fn [[_ [tag target]]]
+                     (case tag
+                       :zone (contains? zones target)
+                       :carrier (contains? (or combatants {}) target)
+                       :attached (contains? (merge (or asset-zones {})
+                                                   (or assets {}))
+                                            target)
+                       :scene true
+                       false))
+                   (or asset-placements {})))
+      [:invalid {:code :conflict/invalid-placement
+                 :msg "Placements are [:zone z], [:carrier actor], [:attached asset], or [:scene], naming known targets."}]
+      :else
+      (let [assets (into {}
+                         (map (fn [[id asset]]
+                                [id (normalize-asset asset)])
+                              (merge (into {}
+                                           (map (fn [id] [id {}])
+                                                (concat
+                                                 (keys (or asset-zones {}))
+                                                 (keys (or asset-placements {})))))
+                                     (or assets {}))))
+            combatants (into {}
+                             (map (fn [[id combatant]]
+                                    [id (normalize-combatant combatant)])
+                                  (or combatants {})))
+            gen (inc (or (:next-conflict-gen state) 0))
+            conflict {:type type
+                      :secondary-types (disj (or sec-types #{}) type)
+                      :generation gen
+                      :zones (into {}
+                                   (map (fn [[id zone]]
+                                          [id (assoc zone
+                                                     :domain type)])
+                                        zones))
+                      :asset-placements
+                      (merge (into {}
+                                   (map (fn [[id zone]]
+                                          [id [:zone zone]])
+                                        (or asset-zones {})))
+                             (or asset-placements {}))
+                      :asset-zones (or asset-zones {})
+                      ;; seeded zone traits become canonical
+                      ;; named traits below; mirror re-derived
+                      :zone-traits {}
+                      :round (or round 1)
+                      :initiative-holder nil
+                      :assets assets
+                      :combatants combatants
+                      :defeat-tracks {}
+                      :keep-initiative-cost 2
+                      :can-keep-initiative? true
+                      :last-kept-side nil
+                      :next-action-diff-mod 0
+                      :active-actor nil
+                      :last-attack nil
+                      :last-attacking-quality 0
+                      :pending-opposing-shift? false
+                      :pending-enemy-shift? false
+                      :extra-action-granted? false
+                      :asset-moves-this-turn 0
+                      :asset-move-limit (or asset-move-limit 1)
+                      :talent-uses {}
+                      :env-log []
+                      :transition-history []}
+            tracks (into {}
+                         (keep (fn [[id combatant]]
+                                 (when (not= :minor (:tier combatant))
+                                   [id {:progress 0
+                                        :requirement
+                                        (defeat-requirement
+                                         conflict combatant)}]))
+                               combatants))]
+        [:valid (sync-asset-zones
+                 (reduce (fn [st [zone seeded]]
+                           (reduce (fn [st2 trait]
+                                     (first
+                                      (traits/add-trait
+                                       st2
+                                       {:label (or (:label trait)
+                                                   "Zone trait")
+                                        :scope :zone :zone zone
+                                        :delta (or (:delta trait) 1)
+                                        :expiry (or (:expiry trait)
+                                                    :scene-end)
+                                        :route :declared
+                                        :provenance
+                                        (or (:provenance trait)
+                                            {:kind :declared
+                                             :source
+                                             (:source trait)})
+                                        :price (:price trait)})))
+                                   st seeded))
+                         (-> state
+                             (assoc :next-conflict-gen gen)
+                             (assoc :conflict
+                                    (assoc conflict :defeat-tracks tracks)))
+                         (or zone-traits {})))]))))
 
 (defn end-conflict
   "Clear the scene-scoped conflict, closing any pending :fresh-momentum
-   window first. Zone/combatant traits expire with the conflict; scene/character
-   traits live until End Scene or their own expiry."
+   window first. Unpinned zone/combatant traits expire with the conflict;
+   pinned traits (e.g. lasting defeat wounds) and scene/character traits
+   survive until their own expiry."
   [state]
   (v/result-bind
    (character/close-fresh-momentum state)
    (fn [s0]
      (let [s1 (reduce (fn [st trait]
-                        (if (contains? #{:zone :combatant}
-                                       (:scope trait))
+                        (if (and (contains? #{:zone :combatant}
+                                            (:scope trait))
+                                 (not (:pinned? trait)))
                           (traits/expire-trait
                            st (:id trait) :conflict-ended)
                           st))
@@ -1588,7 +1617,12 @@
         quality (or (:pending-defeat-quality target)
                     (:last-attacking-quality conflict)
                     (get-in conflict [:last-attack :quality]) 0)
-        cost (inc quality)]
+        cost (inc quality)
+        has-rapid-recovery? (boolean (some #(= :rapid-recovery (:id %))
+                                           (get-in state [:characters target-id :talents])))
+        resist-limit (if has-rapid-recovery? 2 1)
+        resist-count (or (:resist-defeat-count target)
+                         (if (:resisted-defeat? target) 1 0))]
     (-> [:valid state]
         (v/result-bind
          (v/require-pred (fn [_] (some? conflict))
@@ -1600,9 +1634,9 @@
                           :msg "No such combatant."}))
         (v/result-bind
          (v/require-pred
-          (fn [_] (not (:resisted-defeat? target)))
+          (fn [_] (< resist-count resist-limit))
           {:code :conflict/already-resisted
-           :msg "Already Resisted Defeat this scene."}))
+           :msg "Already Resisted Defeat the maximum times this conflict."}))
         (v/result-bind
          (v/require-pred
           (fn [_] (= :pending-defeat (:status target)))
@@ -1648,14 +1682,18 @@
              (v/result-bind
               (pay s cost target-id)
               (fn [paid]
-                (let [s1 (-> paid
+                (let [next-count (inc resist-count)
+                      s1 (-> paid
                              (assoc-in [:conflict :combatants
                                         target-id :status]
                                        :active)
                              (assoc-in [:conflict :combatants
+                                        target-id :resist-defeat-count]
+                                       next-count)
+                             (assoc-in [:conflict :combatants
                                         target-id
                                         :resisted-defeat?]
-                                       true)
+                                       (>= next-count resist-limit))
                              (update-in [:conflict :combatants
                                          target-id
                                          :complications]
@@ -1668,19 +1706,26 @@
                      s1)])))))))))
 
 (defn inflict-lasting-defeat
-  "Section 3.3 Lasting Defeat: victor spends 2 Momentum (PC/agreed ally) or
-   2 Threat (enemy), drawing matching-side :fresh-momentum first;
-   the defeated combatant gains a lasting Trait (injury, disgrace, capture).
-   spec {:victor-id :target-id :trait}."
-  [state {:keys [victor-id target-id trait]
-          :or {trait "Lasting defeat"}}]
+  "Section 3.3 Lasting Defeat (Core 177): victor spends 2 Momentum (PC/agreed
+   ally) or 2 Threat (enemy), drawing matching-side :fresh-momentum first;
+   the defeated combatant gains a lasting :pinned canonical Trait (injury,
+   disgrace, capture). A lasting wound must never be :scene-end (Issue #22).
+   Single source of truth: stored once in canonical `:traits` (synced to
+   `:active-character-traits` and `:lasting-traits` by `traits/sync-mirrors`,
+   never duplicated into `:declared-traits`).
+   Lasting defeats may be long-term or permanent (default `:permanent? false`);
+   GM decides recovery via optional `:recovery-condition` string or `:permanent? true`.
+   spec {:victor-id :target-id :trait :delta :permanent? :injury? :recovery-condition :severity :rationale}."
+  [state {:keys [victor-id target-id trait delta expiry permanent? injury? recovery-condition severity rationale]
+          :or {trait "Lasting defeat" delta 1}}]
   (let [conflict (:conflict state)
         target (get (:combatants conflict) target-id)
         payer (character/payer-for state victor-id
                                    (get-in conflict [:combatants victor-id :side]))
         victor-side (:side payer)
         pside (character/pool-side payer)
-        spend-pool (:pool payer)]
+        spend-pool (:pool payer)
+        perm? (boolean permanent?)]
     (-> [:valid state]
         (v/result-bind
          (v/require-pred (fn [_] (some? conflict))
@@ -1694,6 +1739,22 @@
          (v/require-pred (fn [_] (= :defeated (:status target)))
                          {:code :conflict/not-defeated
                           :msg "Lasting Defeat needs a defeated target."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (not= :scene-end expiry))
+                         {:code :conflict/lasting-must-be-pinned
+                          :msg "A lasting defeat trait must persist (:pinned), not expire at :scene-end."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (or (nil? severity) (string? severity)))
+                         {:code :trait/bad-severity
+                          :msg "Lasting defeat severity must be a free-text string (no price ladder)."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (or (nil? rationale) (string? rationale)))
+                         {:code :trait/bad-rationale
+                          :msg "Lasting defeat rationale must be a string."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (or (nil? recovery-condition) (string? recovery-condition)))
+                         {:code :trait/bad-recovery-condition
+                          :msg "Lasting defeat recovery-condition must be a string."}))
         (v/result-bind
          (v/require-pred (fn [_] (not (character/pool-access-none? payer)))
                          {:code :pool/no-pool-access
@@ -1713,21 +1774,35 @@
              s {:pool spend-pool :amount 2 :side pside
                 :reason :lasting-defeat
                 :label (str "Lasting defeat: " trait)
-                :source {:kind :conflict :target-id target-id
-                         :victor-id victor-id :side pside}
+                :source (cond-> {:kind :conflict :target-id target-id
+                                 :victor-id victor-id :side pside}
+                          rationale (assoc :rationale rationale))
                 :actor-id victor-id})
             (fn [paid]
-              (let [s1 (update-in paid [:conflict :combatants
-                                        target-id
-                                        :lasting-traits]
-                                  conj trait)]
-                [:valid
-                 (if (contains? (:characters s1) target-id)
-                   (update-in s1 [:characters target-id
-                                  :declared-traits]
-                              (fn [traits]
-                                (conj (vec traits) trait)))
-                   s1)]))))))))
+              (let [ledger-added? (> (count (:pool-ledger paid))
+                                     (count (:pool-ledger s)))
+                    seq-n (when ledger-added? (:seq (peek (:pool-ledger paid))))
+                    in-roster? (contains? (:characters paid) target-id)
+                    [paid2 added-trait]
+                    (traits/add-trait
+                     paid (cond-> {:label trait
+                                   :scope (if in-roster? :character :combatant)
+                                   :target-id target-id
+                                   :delta (if (integer? delta) delta 1)
+                                   :expiry :pinned
+                                   :pinned? true
+                                   :route :declared
+                                   :price {:pool spend-pool :direction :spend :amount 2}
+                                   :provenance (cond-> {:kind :lasting-defeat
+                                                        :victor-id victor-id
+                                                        :target-id target-id}
+                                                 seq-n (assoc :ledger-seq seq-n))}
+                            perm? (assoc :permanent? true)
+                            injury? (assoc :injury? true)
+                            recovery-condition (assoc :recovery-condition recovery-condition)
+                            severity (assoc :severity severity)
+                            rationale (assoc :rationale rationale)))]
+                [:valid (assoc paid2 :last-trait added-trait)]))))))))
 
 (defn- clear-opposing-initiative-lock
   "ADR-009: acting side clears the lock only when the other
@@ -2359,13 +2434,321 @@
           :route :declared
           :provenance {:kind :declared :source {:kind :gm}}}))
 
+(defn env-effect
+  "GM-driven environmental effect (Issue #17 / Gap 77): explicitly invoked by
+   the GM with provenance and an optional Threat amount (Core 165). Never
+   invents a fixed cost, never requires a roll, and never fires automatically
+   on round advance. Optional :trait-spec creates an environmental trait
+   atomically with any Threat debit.
+   spec {:label :kind :threat-amount :zone :trait-spec :gm-override? :note :rationale}."
+  [state {:keys [label kind threat-amount zone trait-spec gm-override? note rationale]}]
+  (let [conflict (:conflict state)
+        t-amt (or threat-amount 0)
+        norm-trait (when trait-spec
+                     (merge {:scope (if zone :zone :scene)
+                             :zone zone
+                             :delta 1
+                             :expiry :scene-end
+                             :route :declared
+                             :kind :trait}
+                            trait-spec))
+        trait-block (when norm-trait (traits/validate-spec state norm-trait))]
+    (cond
+      (nil? conflict)
+      [:invalid {:code :conflict/none :msg "No active Conflict."}]
+      (character/blank? label)
+      [:invalid {:code :env/no-label :msg "Environmental effect requires a non-blank :label."}]
+      (not (and (integer? t-amt) (not (neg? t-amt))))
+      [:invalid {:code :env/bad-threat-amount
+                 :msg "Optional :threat-amount must be a non-negative integer."}]
+      (and (some? zone) (not (contains? (:zones conflict) zone)))
+      [:invalid {:code :conflict/unknown-zone
+                 :msg "Environmental effect :zone must name a zone in the active conflict."}]
+      (and (some? rationale) (not (string? rationale)))
+      [:invalid {:code :env/bad-rationale :msg "Rationale must be a string."}]
+      trait-block
+      [:invalid trait-block]
+      (and (pos? t-amt)
+           (< (character/available-for-spend state :threat :enemy) t-amt))
+      [:invalid {:code :pool/insufficient
+                 :msg (str "Need " t-amt " Threat.")}]
+      :else
+      (let [pay-res (if (pos? t-amt)
+                      (character/spend-with-fresh
+                       state {:pool :threat :amount t-amt :side :enemy
+                              :reason :env-effect
+                              :label (str "Environment (GM): " label)
+                              :source (cond-> {:kind :env-effect
+                                               :env-kind (or kind :hazard)
+                                               :round (:round conflict)}
+                                        zone (assoc :zone zone)
+                                        gm-override? (assoc :gm-override? true)
+                                        rationale (assoc :rationale rationale))})
+                      [:valid state])]
+        (v/result-bind
+         pay-res
+         (fn [s1]
+           (let [ledger-added? (> (count (:pool-ledger s1))
+                                  (count (:pool-ledger state)))
+                 seq-n (when ledger-added? (:seq (peek (:pool-ledger s1))))
+                 [s2 added-trait]
+                 (if norm-trait
+                   (traits/add-trait
+                    s1 (cond-> (assoc norm-trait
+                                      :provenance
+                                      (cond-> {:kind :env-effect
+                                               :env-kind (or kind :hazard)}
+                                        seq-n (assoc :ledger-seq seq-n)
+                                        gm-override? (assoc :gm-override? true)))
+                         (pos? t-amt) (assoc :price {:pool :threat :direction :spend :amount t-amt})
+                         rationale (assoc :rationale rationale)))
+                   [s1 nil])
+                 entry (cond-> {:round (:round conflict)
+                                :label label
+                                :kind (or kind :hazard)
+                                :threat-amount t-amt
+                                :provenance :gm-fiat}
+                         seq-n (assoc :ledger-seq seq-n)
+                         zone (assoc :zone zone)
+                         gm-override? (assoc :gm-override? true :gm-discretion? true)
+                         note (assoc :note note)
+                         rationale (assoc :rationale rationale)
+                         added-trait (assoc :trait-id (:id added-trait)))
+                 s3 (-> s2
+                        (update-in [:conflict :env-log] (fn [xs] (conj (vec xs) entry)))
+                        (cond-> added-trait (assoc :last-trait added-trait)))]
+             [:valid s3])))))))
+
+(defn- placement-valid-in?
+  [zones combatants asset-ids [tag target]]
+  (case tag
+    :zone (contains? zones target)
+    :carrier (contains? combatants target)
+    :attached (contains? asset-ids target)
+    :scene true
+    false))
+
+(defn transition-conflict
+  "GM-invoked conflict-type transition (Issue #19 / Gap 85, e.g. espionage
+   breaking down into skirmish or duel; Core 172, 187, 195).
+   No automatic trigger and no pool price. Does NOT assume old zones,
+   placements, traits, or defeat tracks survive across conflict types:
+   - Requires a valid new :zones graph.
+   - Validates explicit GM mapping or drop resolution for every combatant and
+     asset placement incompatible with the new conflict (never silently carries
+     or silently deletes incompatible entries).
+   - Increments :generation so any pending conflict test from the old conflict
+     is automatically superseded by `conflict-superseded?` and cannot mutate
+     the replacement conflict."
+  [state {:keys [to-type secondary-types zones combatants combatant-zones
+                 drop-combatants assets asset-zones asset-placements
+                 drop-assets keep-defeat-tracks? keep-zone-traits? reason]}]
+  (let [old (:conflict state)
+        old-type (:type old)
+        sec-types (when secondary-types (set secondary-types))
+        drop-c (set drop-combatants)
+        drop-a (set drop-assets)]
+    (cond
+      (nil? old)
+      [:invalid {:code :conflict/none :msg "No active Conflict to transition."}]
+      (not (contains? conflict-domains to-type))
+      [:invalid {:code :conflict/unknown-domain
+                 :msg "Unsupported target Conflict domain."}]
+      (= to-type old-type)
+      [:invalid {:code :conflict/same-domain
+                 :msg "Target Conflict domain must differ from the current domain."}]
+      (and (some? sec-types)
+           (not (every? #(contains? conflict-domains %) sec-types)))
+      [:invalid {:code :conflict/unknown-domain
+                 :msg "Every secondary conflict type must be a supported Conflict domain."}]
+      (not (and (map? zones) (seq zones)
+                (every? (fn [[id zone]]
+                          (and (conflict-zone? zone)
+                               (= id (kernel/node-id zone))))
+                        zones)))
+      [:invalid {:code :conflict/invalid-zones
+                 :msg "Conflict transition requires a valid new {id ConflictZone} graph; old zones are not assumed to survive."}]
+      :else
+      (let [;; Resolve combatants: explicit :combatants override, :combatant-zones remap,
+            ;; :drop-combatants explicit drop, or compatible zone carry-over.
+            old-combatants (:combatants old)
+            unresolved-c
+            (vec (keep (fn [[cid c]]
+                         (when (and (not (contains? drop-c cid))
+                                    (not (contains? (or combatants {}) cid))
+                                    (not (contains? (or combatant-zones {}) cid))
+                                    (not (contains? zones (:zone c))))
+                           cid))
+                       old-combatants))
+            merged-combatants
+            (into {}
+                  (concat
+                   (keep (fn [[cid c]]
+                           (when-not (contains? drop-c cid)
+                             (let [override (get combatants cid)
+                                   mapped-z (get combatant-zones cid)
+                                   c1 (cond-> (if override
+                                                (merge c override)
+                                                c)
+                                        (some? mapped-z) (assoc :zone mapped-z))]
+                               [cid (normalize-combatant c1)])))
+                         old-combatants)
+                   (keep (fn [[cid c]]
+                           (when (and (not (contains? old-combatants cid))
+                                      (not (contains? drop-c cid)))
+                             [cid (normalize-combatant c)]))
+                         (or combatants {}))))
+            bad-c-zone (first (filter (fn [[_ c]] (not (contains? zones (:zone c))))
+                                      merged-combatants))
+            ;; Resolve assets & placements
+            old-assets (:assets old)
+            old-placements (:asset-placements old)
+            explicit-placements (merge (into {} (map (fn [[aid z]] [aid [:zone z]])
+                                                     (or asset-zones {})))
+                                       (or asset-placements {}))
+            new-asset-ids (set (concat (remove drop-a (keys old-assets))
+                                       (keys (or assets {}))
+                                       (keys explicit-placements)))
+            unresolved-a
+            (vec (keep (fn [[aid _]]
+                         (when (and (not (contains? drop-a aid))
+                                    (not (contains? explicit-placements aid)))
+                           (let [old-p (get old-placements aid)]
+                             (when (or (nil? old-p)
+                                       (not (placement-valid-in? zones merged-combatants new-asset-ids old-p)))
+                               aid))))
+                       old-assets))
+            merged-assets
+            (into {}
+                  (concat
+                   (keep (fn [[aid a]]
+                           (when-not (contains? drop-a aid)
+                             [aid (normalize-asset (merge a (get assets aid)))]))
+                         old-assets)
+                   (keep (fn [[aid a]]
+                           (when (and (not (contains? old-assets aid))
+                                      (not (contains? drop-a aid)))
+                             [aid (normalize-asset a)]))
+                         (merge (into {} (map (fn [id] [id {}]) (keys explicit-placements)))
+                                (or assets {})))))
+            merged-placements
+            (into {}
+                  (map (fn [aid]
+                         [aid (or (get explicit-placements aid)
+                                  (get old-placements aid))])
+                       (keys merged-assets)))
+            bad-placement (first (filter (fn [[_ p]]
+                                           (not (placement-valid-in? zones merged-combatants
+                                                                     (set (keys merged-assets)) p)))
+                                         merged-placements))]
+        (cond
+          (seq unresolved-c)
+          [:invalid {:code :conflict/unresolved-combatants
+                     :unresolved unresolved-c
+                     :msg (str "Resolve incompatible combatants via :combatant-zones, :combatants, or :drop-combatants: " unresolved-c)}]
+          bad-c-zone
+          [:invalid {:code :conflict/invalid-combatant-zone
+                     :combatant (first bad-c-zone)
+                     :msg "Every combatant in the transitioned conflict must be in a known zone of the new graph."}]
+          (seq unresolved-a)
+          [:invalid {:code :conflict/unresolved-placements
+                     :unresolved unresolved-a
+                     :msg (str "Resolve incompatible asset placements via :asset-placements, :asset-zones, or :drop-assets: " unresolved-a)}]
+          bad-placement
+          [:invalid {:code :conflict/invalid-placement
+                     :asset-id (first bad-placement)
+                     :msg "Every asset placement in the transitioned conflict must target a known zone, combatant, or asset."}]
+          (attachment-cycle? merged-placements)
+          [:invalid {:code :conflict/cyclic-attachment
+                     :msg "Cyclic asset attachment is invalid."}]
+          :else
+          (v/result-bind
+           (character/close-fresh-momentum state)
+           (fn [s0]
+             (let [gen (inc (or (:next-conflict-gen s0) (:generation old) 0))
+                   s1 (reduce (fn [st trait]
+                                (cond
+                                  (and (= :zone (:scope trait))
+                                       (not (:pinned? trait))
+                                       (or (not keep-zone-traits?)
+                                           (not (contains? zones (:zone trait)))))
+                                  (traits/expire-trait st (:id trait) :conflict-transition)
+                                  (and (= :combatant (:scope trait))
+                                       (not (contains? merged-combatants (:target-id trait))))
+                                  (if (:pinned? trait)
+                                    ;; Pinned lasting consequence on a dropped combatant: detach
+                                    ;; to :scope :detached so it is preserved as a record without
+                                    ;; colliding with a reused combatant ID OR applying to every
+                                    ;; actor as a :scene trait.
+                                    (assoc st :traits
+                                           (mapv (fn [t]
+                                                   (if (= (:id t) (:id trait))
+                                                     (assoc t
+                                                            :scope :detached
+                                                            :target-id nil
+                                                            :detached-from {:combatant-id (:target-id trait)
+                                                                            :conflict-gen (:generation old)})
+                                                     t))
+                                                 (:traits st)))
+                                    (traits/expire-trait st (:id trait) :conflict-transition))
+                                  :else st))
+                              s0 (traits/active-traits s0))
+                   new-zones (into {} (map (fn [[id z]] [id (assoc z :domain to-type)]) zones))
+                   next-sec (disj (or sec-types (:secondary-types old) #{}) to-type)
+                   base-conflict (-> old
+                                     (assoc :type to-type
+                                            :secondary-types next-sec
+                                            :generation gen
+                                            :zones new-zones
+                                            :combatants merged-combatants
+                                            :assets merged-assets
+                                            :asset-placements merged-placements
+                                            :asset-zones {}
+                                            :keep-initiative-cost 2
+                                            :initiative-holder nil
+                                            :last-kept-side nil
+                                            :can-keep-initiative? true
+                                            :next-action-diff-mod 0
+                                            :active-actor nil
+                                            :last-attack nil
+                                            :last-attacking-quality 0
+                                            :pending-opposing-shift? false
+                                            :pending-enemy-shift? false
+                                            :extra-action-granted? false
+                                            :asset-moves-this-turn 0)
+                                     (update :transition-history
+                                             (fn [hs]
+                                               (conj (vec hs)
+                                                     (cond-> {:from old-type
+                                                              :to to-type
+                                                              :round (:round old)
+                                                              :generation gen}
+                                                       reason (assoc :reason reason))))))
+                   tracks (into {}
+                                (keep (fn [[cid c]]
+                                        (when (not= :minor (:tier c))
+                                          (let [req (defeat-requirement base-conflict c)
+                                                old-prog (if keep-defeat-tracks?
+                                                           (get-in old [:defeat-tracks cid :progress] 0)
+                                                           0)]
+                                            [cid {:progress (min req old-prog)
+                                                  :requirement req}])))
+                                      merged-combatants))
+                   s2 (-> s1
+                          (assoc :next-conflict-gen gen
+                                 :conflict (assoc base-conflict :defeat-tracks tracks))
+                          (sync-asset-zones)
+                          (traits/ensure-traits))]
+               [:valid s2]))))))))
+
 ;; ---------- unified step (ADR-006): defmulti on :type ----------
 
 (defn- step-dispatch [_dataset _state cmd] (:type cmd))
 
 (defmulti step
   "ADR-006 unified contract over party/conflict state.
-   Commands: :conflict/start, :conflict/end, :conflict/move-asset,
+   Commands: :conflict/start, :conflict/end, :conflict/transition,
+   :conflict/env-effect, :conflict/move-asset,
    :conflict/declare-move, :conflict/shift-asset,
    :conflict/keep-initiative, :conflict/attack,
    :conflict/declare-attack, :conflict/target-asset,
@@ -2382,6 +2765,12 @@
 
 (defmethod step :conflict/end [_dataset state _cmd]
   (end-conflict state))
+
+(defmethod step :conflict/transition [_dataset state cmd]
+  (transition-conflict state (:spec cmd)))
+
+(defmethod step :conflict/env-effect [_dataset state cmd]
+  (env-effect state (:spec cmd)))
 
 (defmethod step :conflict/move-asset [dataset state cmd]
   (move-asset dataset state (:spec cmd)))

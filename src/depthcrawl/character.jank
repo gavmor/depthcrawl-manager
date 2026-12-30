@@ -128,7 +128,31 @@
 (def spend-with-fresh pools/spend-with-fresh)
 (def close-fresh-momentum pools/close-fresh-momentum)
 (def default-continuations
-  {:skill-test (fn [_dataset party _resolved] [:valid party])})
+  {:skill-test (fn [_dataset party _resolved] [:valid party])
+   :remove-trait
+   (fn [dataset party resolved]
+     (let [trait-id (get-in resolved [:intent :trait-id])
+           tr (when trait-id (traits/find-trait party trait-id))]
+       (cond
+         (not (and (get-in resolved [:result :passed?]) trait-id))
+         [:valid party]
+         (or (nil? tr) (not= :active (:status tr)))
+         ;; Trait already removed/expired before post-commit pass: keep roll result
+         ;; cleanly with a visible :skipped-intent record rather than failing mid-settlement.
+         [:valid (assoc-in party [:pending-test 1 :skipped-intent]
+                           {:kind :remove-trait :trait-id trait-id
+                            :reason :trait-already-inactive})]
+         :else
+         (traits/remove-trait-internal
+          dataset party
+          (cond-> {:trait-id trait-id
+                   :route :test-removal
+                   :actor-id (:actor-id resolved)
+                   :test-id (:id resolved)}
+            (get-in resolved [:difficulty :gm-override?])
+            (assoc :gm-override? true)
+            (get-in resolved [:difficulty :recovery-met?])
+            (assoc :recovery-met? true))))))})
 (defn configure-pending-test
   "Carry prepaid dice state into a declared pending test without
    charging the ledger again: legacy bonus dice were already paid for before
@@ -213,18 +237,20 @@
 
 (def ^:private test-step-events
   [:test/declare :test/amend :test/add-difficulty :test/remove-difficulty
-   :test/set-feasibility :test/buy-die :test/add-ally :test/remove-ally
+   :test/set-feasibility :test/buy-die :test/buy-postroll-die
+   :test/add-ally :test/remove-ally
    :test/add-automatic-successes :test/voice-compulsion
    :test/remove-automatic-successes :test/rule-statement
    :test/resolve-contradiction :test/roll :test/commit :test/resolve :test/cancel
-   :test/succeed-at-cost :test/spend-surplus :test/refund-obtain-info
+   :test/succeed-at-cost :test/spend-surplus :test/allocate-surplus
+   :test/refund-obtain-info
    :test/clear :test/add-participant :test/remove-participant
    :test/apply-talent :test/apply-house-trait :test/apply-trait
    :test/reroll :test/convert-die :test/driven-regain
-   :test/failure-consequence :scene/free-question])
+   :test/failure-consequence :scene/enter :scene/free-question])
 
 (def ^:private trait-step-events
-  [:trait/create :trait/pin :trait/unpin :trait/expire :trait/next-round])
+  [:trait/create :trait/change :trait/remove :trait/pin :trait/unpin :trait/expire :trait/next-round])
 
 (def ^:private banked-step-events
   [:banked/apply :banked/add :banked/hold :banked/pin :banked/unpin
@@ -462,6 +488,7 @@
           (assoc (traits/expire-scene-end
                   (banked/expire-unpinned (second r)))
                  :scene-talent-uses {}
+                 :scene-talent-uses-by-actor {}
                  :last-result [:valid :end-scene])
           (assoc party :last-result r))))
 
@@ -566,7 +593,70 @@
       (apply-party-result party
                           (resolution/advance-extended-test party (:id event)
                                                             (:points event))
-                          :extended-advanced))}))
+                          :extended-advanced))
+
+    :asset/transfer
+    (fn [_ _ party event]
+      (let [from-id (:from event)
+            to-id (:to event)
+            has-id? (some? (:asset-id event))
+            has-label? (not (creation/blank? (:label event)))
+            has-selector? (or has-id? has-label?)
+            from-ch (get (:characters party) from-id)
+            to-ch (get (:characters party) to-id)
+            assets (vec (:assets from-ch))
+            id-idx (when has-id?
+                     (first (keep-indexed
+                             (fn [i a] (when (= (:asset-id event) (:id a)) i))
+                             assets)))
+            label-idx (when (and (not has-id?) has-label?)
+                        (first (keep-indexed
+                                (fn [i a] (when (= (:label event) (:label a)) i))
+                                assets)))
+            idx (if has-id? id-idx label-idx)
+            asset (when (some? idx) (nth assets idx))
+            selector-conflict? (and has-id? has-label? (some? asset)
+                                    (not= (:label event) (:label asset)))]
+        (cond
+          (not has-selector?)
+          (assoc party :last-result
+                 [:invalid {:code :asset/missing-selector
+                            :msg "Asset transfer requires :asset-id or a non-blank :label."}])
+          (or (nil? from-ch) (nil? to-ch))
+          (assoc party :last-result
+                 [:invalid {:code :asset/unknown-character
+                            :msg "Asset transfer requires known :from and :to characters."}])
+          (= from-id to-id)
+          (assoc party :last-result
+                 [:invalid {:code :asset/same-character
+                            :msg "Cannot transfer an asset to the same character."}])
+          (nil? asset)
+          (assoc party :last-result
+                 [:invalid {:code :asset/not-found
+                            :msg "Source character does not hold that asset."}])
+          selector-conflict?
+          (assoc party :last-result
+                 [:invalid {:code :asset/conflicting-selector
+                            :msg "Supplied :asset-id and :label do not match the same asset."}])
+          (false? (:tangible? asset))
+          (assoc party :last-result
+                 [:invalid {:code :asset/not-tangible
+                            :msg "Only tangible assets can be transferred between characters (Core 196)."}])
+          :else
+          (let [remaining (into (subvec assets 0 idx)
+                                (subvec assets (inc idx)))
+                transfer-rec {:from from-id :to to-id
+                              :provenance (:provenance event)}
+                moved (update asset :transfer-history
+                              (fn [hs] (conj (vec hs) transfer-rec)))]
+            (-> party
+                (assoc-in [:characters from-id :assets] remaining)
+                (update-in [:characters to-id :assets]
+                           (fn [as] (conj (vec as) moved)))
+                (assoc :last-transfer (assoc transfer-rec
+                                             :asset-id (:id moved)
+                                             :label (:label moved))
+                       :last-result [:valid :asset-transferred]))))))}))
 
 (defn party-step
   "Pure roster transitions; shell renders and persists."

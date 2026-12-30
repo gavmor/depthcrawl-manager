@@ -6,6 +6,7 @@
             [depthcrawl.conflict-test]
             [depthcrawl.projections-test]
             [depthcrawl.batch-c-test]
+            [depthcrawl.batch-c-cluster-c-test]
             [depthcrawl.scenarios-test]
             [depthcrawl.test-support :refer [run-ns-main!]]))
 
@@ -15,4 +16,5 @@
                 'depthcrawl.conflict-test
                 'depthcrawl.projections-test
                 'depthcrawl.batch-c-test
+                'depthcrawl.batch-c-cluster-c-test
                 'depthcrawl.scenarios-test))

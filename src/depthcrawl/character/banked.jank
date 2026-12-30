@@ -14,6 +14,7 @@
    checked at conflict continuation time, not scripted."
   (:require [depthcrawl.kernel :as v]
             [depthcrawl.descriptors :as descriptors]
+            [depthcrawl.character.rules :as rules]
             [depthcrawl.character.pools :as pools]))
 
 (defn invalid [code msg] [:invalid {:code code :msg msg}])
@@ -155,16 +156,41 @@
          :msg (str "Need " (:amount short) " "
                    (descriptors/pool-label (:pool short)) ".")}))))
 
-(defn- priced-row [id verb prices reason resolution]
-  {:id id :phase :banked-item :verb verb
-   :teach-key (keyword "teach" (name id))
-   :relevant? (fn [_ _ item] (and (complication? item) (open? item)))
-   :prices-fn (fn [_ _] prices)
-   :guard-fn (afford-guard prices)
-   :reason reason :resolution resolution
-   :to-cmd (fn [_ [_ item]]
-             {:type :banked/apply :item-id (:id item)
-              :descriptor id})})
+(defn- buyoff-side-guard [expected-side prices]
+  (fn [_ party [_ item]]
+    (let [actor-id (:actor-id item)
+          side (when actor-id (:side (pools/payer-for party actor-id)))
+          short (first (filter (fn [{:keys [pool direction amount]}]
+                                 (and (= :spend direction)
+                                      (< (get-in party [:pools pool] 0)
+                                         amount)))
+                               prices))]
+      (cond
+        (and side (= :pc expected-side) (= :enemy side))
+        {:code :banked/wrong-side
+         :msg "Enemy NPC complications are bought off by the GM spending 2 Threat, not adding Threat."}
+        (and side (= :enemy expected-side) (not= :enemy side))
+        {:code :banked/wrong-side
+         :msg "PC complications are bought off by adding 2 Threat, not spending Threat."}
+        short
+        {:code :pool/insufficient
+         :msg (str "Need " (:amount short) " "
+                   (descriptors/pool-label (:pool short)) ".")}
+        :else nil))))
+
+(defn- priced-row
+  ([id verb prices reason resolution]
+   (priced-row id verb prices reason resolution (afford-guard prices)))
+  ([id verb prices reason resolution guard-fn]
+   {:id id :phase :banked-item :verb verb
+    :teach-key (keyword "teach" (name id))
+    :relevant? (fn [_ _ item] (and (complication? item) (open? item)))
+    :prices-fn (fn [_ _] prices)
+    :guard-fn guard-fn
+    :reason reason :resolution resolution
+    :to-cmd (fn [_ [_ item]]
+              {:type :banked/apply :item-id (:id item)
+               :descriptor id})}))
 
 (def banked-descriptors
   [(priced-row :manifest-complication-1 "Manifest complication"
@@ -173,16 +199,17 @@
    (priced-row :manifest-complication-2 "Manifest complication"
                [{:pool :threat :direction :spend :amount 2}]
                :complication-manifest :manifested)
-   (priced-row :buyoff-complication-momentum "Buy off complication"
-               [{:pool :momentum :direction :spend :amount 2}]
-               :complication-buyoff :bought-off)
-   (priced-row :buyoff-complication-mixed "Buy off complication"
-               [{:pool :momentum :direction :spend :amount 1}
-                {:pool :threat :direction :spend :amount 1}]
-               :complication-buyoff :bought-off)
-   (priced-row :buyoff-complication-threat "Buy off complication"
+   ;; RAW (Core 162, 164): buying off a rolled complication adds 2 Threat for
+   ;; a PC or spends 2 Threat for an NPC. Momentum does not buy off rolled
+   ;; complications (2 Momentum is the separate trait-removal spend, Core 161).
+   (priced-row :buyoff-complication-pc "Buy off complication (PC)"
+               [{:pool :threat :direction :gain :amount 2}]
+               :complication-buyoff :bought-off
+               (buyoff-side-guard :pc [{:pool :threat :direction :gain :amount 2}]))
+   (priced-row :buyoff-complication-npc "Buy off complication (NPC, GM)"
                [{:pool :threat :direction :spend :amount 2}]
-               :complication-buyoff :bought-off)
+               :complication-buyoff :bought-off
+               (buyoff-side-guard :enemy [{:pool :threat :direction :spend :amount 2}]))
    {:id :hold-banked-item :phase :banked-item
     :label "Hold for later"
     :teach-key :teach/hold-banked
@@ -268,7 +295,85 @@
 
 ;; ---------- handlers ----------
 
-(defn- apply-priced [party cmd]
+(defn- has-talent? [party actor-id talent-id]
+  (boolean (some #(= talent-id (:id %))
+                 (:talents (get (:characters party) actor-id)))))
+
+(defn- resolve-buyoff-prices
+  "Separate effect from payment (Issue #16, Findings #1 & #2): if `:talent-id` is
+   supplied on a buy-off, derive actor and test skill from the complication's
+   authoritative provenance (never letting caller-supplied :actor-id or :skill
+   forge eligibility), validate the actor holds the talent, check its
+   data-directed `:complication-buyoff-price` conditions (`:skill`,
+   `:uses-per-scene` per actor), and return [:valid {:prices ps :uses-per-scene cap :actor-id aid}]
+   or [:invalid err]."
+  [dataset party [_ item] desc cmd]
+  (let [base-prices (descriptors/prices-of desc party [:pending item])
+        talent-id (:talent-id cmd)]
+    (if (or (nil? talent-id) (not= :complication-buyoff (:reason desc)))
+      [:valid {:prices base-prices :uses-per-scene nil :actor-id (:actor-id item)}]
+      (let [item-actor (:actor-id item)
+            cmd-actor (:actor-id cmd)
+            actor-id (or item-actor cmd-actor (:active-id party))
+            tdef (rules/talent-def dataset talent-id)
+            eff (first (filter #(= :complication-buyoff-price (:kind %))
+                               (:effects tdef)))
+            item-skill (get-in item [:source :skill])
+            cmd-skill (:skill cmd)
+            cap (:uses-per-scene eff)
+            used (get-in party [:scene-talent-uses-by-actor actor-id talent-id] 0)
+            payer (pools/payer-for party actor-id)
+            raw-prices (vec (or (:prices eff)
+                                (when (:price eff) [(:price eff)])
+                                []))
+            ;; Opposing NPCs spend Threat instead of Momentum (Core Stilgar statblock:
+            ;; Deliberate Motion spends 1 Threat per complication on Move tests).
+            resolved-prices (if (= :enemy (:side payer))
+                              (mapv (fn [p]
+                                      (if (and (= :momentum (:pool p))
+                                               (= :spend (:direction p)))
+                                        (assoc p :pool :threat)
+                                        p))
+                                    raw-prices)
+                              raw-prices)
+            any-spend? (some #(= :spend (:direction %)) resolved-prices)
+            mom-spend-total (reduce + 0 (map :amount
+                                             (filter #(and (= :spend (:direction %))
+                                                           (= :momentum (:pool %)))
+                                                     resolved-prices)))
+            only-mom-spends? (every? #(or (not= :spend (:direction %))
+                                          (= :momentum (:pool %)))
+                                     resolved-prices)
+            ally-own-fresh-ok? (and (= :ally (:side payer))
+                                    (pools/pool-access-none? payer)
+                                    only-mom-spends?
+                                    (<= mom-spend-total
+                                        (pools/own-fresh-for-actor party actor-id)))]
+        (cond
+          (and item-actor cmd-actor (not= item-actor cmd-actor))
+          (invalid :talent/actor-mismatch
+                   "Command :actor-id does not match the complication's owning actor.")
+          (and (some? cmd-skill) (some? item-skill) (not= cmd-skill item-skill))
+          (invalid :talent/skill-mismatch
+                   "Command :skill does not match the complication's originating test skill.")
+          (not (has-talent? party actor-id talent-id))
+          (invalid :talent/not-held "The actor does not have that talent.")
+          (nil? eff)
+          (invalid :talent/unknown-effect
+                   "That talent has no complication buy-off pricing effect.")
+          (and (:skill eff) (not= (:skill eff) item-skill))
+          (invalid :talent/condition-not-met
+                   (str (:label tdef) " only applies to complications from a " (name (:skill eff)) " test."))
+          (and cap (>= used cap))
+          (invalid :talent/scene-budget-exhausted
+                   (str (:label tdef) " is limited to " cap " use(s) per scene per character."))
+          (and any-spend? (pools/pool-access-none? payer) (not ally-own-fresh-ok?))
+          (invalid :pool/no-pool-access
+                   "Actor has no pool access to pay this spend.")
+          :else
+          [:valid {:prices resolved-prices :uses-per-scene cap :actor-id actor-id}])))))
+
+(defn- apply-priced [dataset party cmd]
   (let [tagged (find-item party (:item-id cmd))
         desc (descriptor (or (:descriptor cmd) (:descriptor-id cmd)))]
     (cond
@@ -277,65 +382,109 @@
       (or (nil? desc) (nil? (:reason desc)))
       (invalid :banked/unknown-descriptor
                "Priced banked actions must name a descriptor.")
-      (not (descriptors/relevant? desc nil party tagged))
+      (not (descriptors/relevant? desc dataset party tagged))
       (invalid :banked/not-open
                "That complication is not pending or held.")
       :else
-      (let [block (descriptors/guard desc nil party tagged)]
-        (if block
-          [:invalid block]
-          (let [prices (descriptors/prices-of desc party tagged)
-                label (descriptors/label-of desc party tagged)
-                ;; validate every pool before any movement, so a
-                ;; mixed price never half-charges
-                short (first (filter (fn [p]
-                                       (and (= :spend (:direction p))
-                                            (< (get-in party
-                                                       [:pools (:pool p)] 0)
-                                               (:amount p))))
-                                     prices))]
-            (if short
-              (invalid :pool/insufficient
-                       (str "Need " (:amount short) " "
-                            (descriptors/pool-label (:pool short)) "."))
-              (v/result-bind
-               (reduce (fn [acc price]
-                         (v/result-bind
-                          acc
-                          (fn [p]
-                            (pools/ledger-apply
-                             p (descriptors/movement
-                                price (:reason desc) label
-                                {:kind :banked-item
-                                 :item-id (:item-id cmd)
-                                 :descriptor (:id desc)}
-                                (:actor-id (second tagged)))))))
-                       [:valid (ensure-items party)] prices)
-               (fn [p]
-                 (let [seq-n (:seq (peek (:pool-ledger p)))
-                       [_ item] tagged
-                       manifested? (= :manifested (:resolution desc))
-                       next-tag (if manifested? :active :resolved)
-                       next-item (cond-> (assoc item
-                                                :ledger-seq seq-n
-                                                :price-descriptor (:id desc))
-                                   manifested?
-                                   (assoc :range-widening
-                                          (or (:range-widening cmd)
-                                              (:range-widening item) 0))
-                                   (not manifested?)
-                                   (assoc :resolution
-                                          (:resolution desc)))]
-                   [:valid (put-item p [next-tag next-item])]))))))))))
+      (v/result-bind
+       (resolve-buyoff-prices dataset party tagged desc cmd)
+       (fn [{:keys [prices uses-per-scene actor-id]}]
+         (let [;; When a talent overrides buy-off pricing, still enforce side guard
+               ;; but check affordability against the talent-resolved prices.
+               block (if (:talent-id cmd)
+                       (let [side (when-let [aid (:actor-id (second tagged))]
+                                    (:side (pools/payer-for party aid)))]
+                         (cond
+                           (and side (= :buyoff-complication-pc (:id desc)) (= :enemy side))
+                           {:code :banked/wrong-side
+                            :msg "Enemy NPC complications are bought off by the GM spending Threat, not PC buy-off."}
+                           (and side (= :buyoff-complication-npc (:id desc)) (not= :enemy side))
+                           {:code :banked/wrong-side
+                            :msg "PC complications use PC buy-off, not NPC Threat spend."}
+                           :else nil))
+                       (descriptors/guard desc dataset party tagged))]
+           (if block
+             [:invalid block]
+             (let [label (descriptors/label-of desc party tagged)
+                   payer (when actor-id (pools/payer-for party actor-id))
+                   pside (when payer (pools/pool-side payer))
+                   ally-own-fresh? (and payer (= :ally (:side payer))
+                                        (pools/pool-access-none? payer))
+                   ;; validate every pool before any movement, so a
+                   ;; mixed price never half-charges
+                   short (first (filter (fn [p]
+                                          (and (= :spend (:direction p))
+                                               (< (cond
+                                                    (and ally-own-fresh? (= :momentum (:pool p)))
+                                                    (pools/own-fresh-for-actor party actor-id)
+                                                    (and (contains? #{:momentum :threat} (:pool p)) pside)
+                                                    (pools/available-for-spend party (:pool p) pside)
+                                                    :else
+                                                    (get-in party [:pools (:pool p)] 0))
+                                                  (:amount p))))
+                                        prices))]
+               (if short
+                 (invalid :pool/insufficient
+                          (str "Need " (:amount short) " "
+                               (descriptors/pool-label (:pool short)) "."))
+                 (v/result-bind
+                  (reduce (fn [acc price]
+                            (v/result-bind
+                             acc
+                             (fn [p]
+                               (if (and (= :spend (:direction price))
+                                        (or (and (contains? #{:momentum :threat} (:pool price)) pside)
+                                            (and ally-own-fresh? (= :momentum (:pool price)))))
+                                 (pools/spend-with-fresh
+                                  p {:pool (:pool price) :amount (:amount price)
+                                     :side pside :pool-access (:pool-access payer)
+                                     :reason (:reason desc) :label label
+                                     :source (cond-> {:kind :banked-item
+                                                      :item-id (:item-id cmd)
+                                                      :descriptor (:id desc)}
+                                               (:talent-id cmd) (assoc :talent-id (:talent-id cmd)))
+                                     :actor-id actor-id})
+                                 (pools/ledger-apply
+                                  p (descriptors/movement
+                                     price (:reason desc) label
+                                     (cond-> {:kind :banked-item
+                                              :item-id (:item-id cmd)
+                                              :descriptor (:id desc)}
+                                       (:talent-id cmd) (assoc :talent-id (:talent-id cmd)))
+                                     (:actor-id (second tagged))))))))
+                          [:valid (ensure-items party)] prices)
+                  (fn [p]
+                    (let [ledger-added? (> (count (:pool-ledger p))
+                                           (count (:pool-ledger party)))
+                          seq-n (when ledger-added? (:seq (peek (:pool-ledger p))))
+                          [_ item] tagged
+                          manifested? (= :manifested (:resolution desc))
+                          next-tag (if manifested? :active :resolved)
+                          next-item (cond-> (assoc item
+                                                   :price-descriptor (:id desc))
+                                      seq-n (assoc :ledger-seq seq-n)
+                                      (:talent-id cmd) (assoc :talent-id (:talent-id cmd))
+                                      manifested?
+                                      (assoc :range-widening
+                                             (or (:range-widening cmd)
+                                                 (:range-widening item) 0))
+                                      (not manifested?)
+                                      (assoc :resolution
+                                             (:resolution desc)))
+                          p1 (if (and (:talent-id cmd) uses-per-scene actor-id)
+                               (update-in p [:scene-talent-uses-by-actor actor-id (:talent-id cmd)]
+                                          (fn [n] (inc (or n 0))))
+                               p)]
+                      [:valid (put-item p1 [next-tag next-item])]))))))))))))
 
 (defn step
   "Unified contract: (step dataset party cmd)."
-  [_dataset party cmd]
+  [dataset party cmd]
   (let [party (ensure-items party)
         tagged (find-item party (:item-id cmd))
         [_ item] tagged]
     (case (:type cmd)
-      :banked/apply (apply-priced party cmd)
+      :banked/apply (apply-priced dataset party cmd)
       :banked/add
       (let [[p added] (add-item party (or (:tag cmd) :pending)
                                 (merge {:kind (or (:kind cmd)
