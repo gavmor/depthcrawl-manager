@@ -1384,20 +1384,44 @@
   {:text (get-in party [:characters actor-id :drives drive :statement])
    :ruling nil})
 
+(defn- validate-remove-trait-intent
+  "Shared guard for :remove-trait tests across :test/declare and :test/amend
+   (Finding #3 & lasting recovery): requires an active target trait, prescribed
+   base Difficulty >= 2 (unless :gm-override? true), and GM recovery approval
+   for lasting defeat / permanent traits."
+  [party intent base-diff gm-override? recovery-met?]
+  (when (= :remove-trait (:kind intent))
+    (let [tid (:trait-id intent)
+          tr (when tid (traits/find-trait party tid))
+          lasting? (= :lasting-defeat (get-in tr [:provenance :kind]))]
+      (cond
+        (or (nil? tr) (not= :active (:status tr)))
+        (invalid :trait/no-trait "Trait removal test requires an active :trait-id.")
+        (and (:permanent? tr) (not gm-override?))
+        (invalid :trait/permanent-not-d2-curable
+                 "Permanent lasting consequences cannot be automatically removed by an ordinary D2 test (requires explicit :gm-override? true).")
+        (and lasting? (not (or gm-override? recovery-met?)))
+        (invalid :trait/lasting-requires-gm-recovery
+                 "Lasting defeat consequences require GM-approved recovery (:recovery-met? true or :gm-override? true).")
+        (and (some? base-diff) (< base-diff 2) (not gm-override?))
+        (invalid :trait/removal-base-difficulty
+                 "Trait removal has prescribed base Difficulty 2 (Core 179); apply legitimate modifiers separately or record :gm-override? true.")
+        :else nil))))
+
 (defn handle-declare [_dataset party cmd]
   (let [actor-id (or (:actor-id cmd) (:active-id party))
         ch (get (:characters party) actor-id)
         skill (or (:skill cmd) :communicate)
         drive (or (:drive cmd) :duty)
         intent (or (:intent cmd) {:label "Skill test" :kind :skill-test})
-        remove-trait-id (when (= :remove-trait (:kind intent)) (:trait-id intent))
-        remove-trait-rec (when remove-trait-id (traits/find-trait party remove-trait-id))
         ext-id (:extended-task-id cmd)
         ext-task (when ext-id (get-in party [:extended-tests ext-id]))
         asset-quality (:asset-quality cmd)
         default-diff (if (= :remove-trait (:kind intent)) 2 1)
         req-base (or (:base-difficulty cmd) (:difficulty cmd))
-        gm-override? (boolean (:gm-override? cmd))]
+        gm-override? (boolean (or (:gm-override? cmd) (:gm-override? intent)))
+        recovery-met? (boolean (or (:recovery-met? cmd) (:recovery-met? intent)))
+        remove-block (validate-remove-trait-intent party intent req-base gm-override? recovery-met?)]
     (cond
       (contains? cmd :auto-ones)
       (invalid :test/unpaid-auto-ones
@@ -1406,21 +1430,7 @@
       (not (and (integer? (get (:skills ch) skill))
                 (integer? (get-in ch [:drives drive :rating]))))
       (invalid :skill-test-invalid "Need rated skill and drive.")
-      (and (= :remove-trait (:kind intent))
-           (or (nil? remove-trait-rec)
-               (not= :active (:status remove-trait-rec))))
-      (invalid :trait/no-trait "Trait removal test requires an active :trait-id.")
-      (and (= :remove-trait (:kind intent))
-           (:permanent? remove-trait-rec)
-           (not gm-override?))
-      (invalid :trait/permanent-not-d2-curable
-               "Permanent lasting consequences cannot be automatically removed by an ordinary D2 test (requires explicit :gm-override? true).")
-      (and (= :remove-trait (:kind intent))
-           (some? req-base)
-           (< req-base 2)
-           (not gm-override?))
-      (invalid :trait/removal-base-difficulty
-               "Trait removal has prescribed base Difficulty 2 (Core 179); apply legitimate modifiers separately or record :gm-override? true.")
+      remove-block remove-block
       (and (some? ext-id) (nil? ext-task))
       (invalid :extended/not-found "Extended task not found.")
       (and (some? ext-id) (not= :active (:status ext-task)))
@@ -1441,7 +1451,8 @@
                                                :contributions (vec (:contributions cmd))
                                                :feasibility {:impossible? (boolean (:impossible? cmd))
                                                              :enablers (vec (:enablers cmd))}}
-                                        gm-override? (assoc :gm-override? true))
+                                        gm-override? (assoc :gm-override? true)
+                                        recovery-met? (assoc :recovery-met? true))
                           :dice {:bonus-bought 0 :free-bonus-dice 0 :momentum-dice-bought 0
                                  :bonus-ledger-seqs []
                                  :auto-ones 0
@@ -1469,15 +1480,33 @@
 (defn handle-amend [_dataset party t cmd]
   (let [drive (or (:drive cmd) (:drive t))
         ch (actor party t)
-        skill (or (:skill cmd) (:skill t))]
-    (if (not (and (integer? (get (:skills ch) skill))
-                  (integer? (get-in ch [:drives drive :rating]))))
+        skill (or (:skill cmd) (:skill t))
+        next-intent (if (contains? cmd :intent) (:intent cmd) (:intent t))
+        next-base (if (contains? cmd :base-difficulty)
+                    (max 0 (:base-difficulty cmd))
+                    (get-in t [:difficulty :base]))
+        gm-override? (or (boolean (:gm-override? cmd))
+                         (boolean (:gm-override? next-intent))
+                         (boolean (get-in t [:difficulty :gm-override?])))
+        recovery-met? (or (boolean (:recovery-met? cmd))
+                          (boolean (:recovery-met? next-intent))
+                          (boolean (get-in t [:difficulty :recovery-met?])))
+        remove-block (validate-remove-trait-intent party next-intent next-base gm-override? recovery-met?)]
+    (cond
+      (not (and (integer? (get (:skills ch) skill))
+                (integer? (get-in ch [:drives drive :rating]))))
       (invalid :skill-test-invalid "Need rated skill and drive.")
+      remove-block remove-block
+      :else
       [:valid (put party :declared
                    (cond-> t
                      true (assoc :skill skill :drive drive)
                      (contains? cmd :base-difficulty)
-                     (assoc-in [:difficulty :base] (max 0 (:base-difficulty cmd)))
+                     (assoc-in [:difficulty :base] next-base)
+                     gm-override?
+                     (assoc-in [:difficulty :gm-override?] true)
+                     recovery-met?
+                     (assoc-in [:difficulty :recovery-met?] true)
                      (contains? cmd :focus?) (assoc :focus? (boolean (:focus? cmd)))
                      (contains? cmd :focus-label) (assoc :focus-label (:focus-label cmd))
                      (contains? cmd :comp-level) (assoc :comp-level (:comp-level cmd))
@@ -1991,7 +2020,7 @@
         widening (banked/range-widening-for party (:actor-id t))
         allies0 (vec (get-in t [:dice :allies]))
         allies (mapv (fn [a d] (assoc a :die d)) allies0 ally-dice)
-        participants0 (vec (:participants t))
+        participants0 (vec (or (:pre-roll-participants t) (:participants t)))
         participant-results
         (mapv (fn [participant dice]
                 (score-participant
@@ -2166,6 +2195,7 @@
                 t1 (-> (cond-> (assoc t
                                       :pending-conversion nil
                                       :conversion conversion
+                                      :pre-roll-participants participants0
                                       :rolled-input {:drawn drawn
                                                      :ally-dice ally-dice
                                                      :participant-dice participant-dice})
@@ -2558,13 +2588,14 @@
 
 (defn handle-scene-enter
   "Explicit scene-entry transition (Issue #16): advances :scene-entry-id and
-   resets :scene-talent-uses so scene-entry talents like Passive Scrutiny can
-   trigger once per scene entry without duplicate triggers from ordinary actions."
+   resets :scene-talent-uses and :scene-talent-uses-by-actor so scene-entry
+   and per-scene talents reset cleanly without duplicate triggers from ordinary actions."
   [_dataset party _t cmd]
   (let [next-entry (inc (or (:scene-entry-id party) 0))]
     [:valid (cond-> (assoc party
                            :scene-entry-id next-entry
-                           :scene-talent-uses {})
+                           :scene-talent-uses {}
+                           :scene-talent-uses-by-actor {})
               (:scene-label cmd) (assoc :scene-label (:scene-label cmd)))]))
 
 (defn handle-scene-free-question
@@ -3641,44 +3672,47 @@
   "Opt-in table variant (Issue #21 / Gap 87): allocate remaining test surplus
    Momentum to other roster actors as a single Momentum spend with recipient
    lines. Requires :pool-policy {:allow-distributed-successes? true}; never
-   presented as RAW. Validates all entry types before summing, subtracts BOTH
-   prior surplus spends (non-refunded) AND prior allocations so historical
-   surplus cannot be double-spent, draws from :fresh-momentum first then banked
-   Momentum, and always records ONE :distributed-successes audit ledger entry
-   carrying recipient lines (even when funded wholly from :fresh-momentum)."
+   presented as RAW. Validates collection type and every element with a boolean
+   predicate before aggregation (never throwing on [nil], non-collections, or
+   string amounts), reads authoritative remaining test surplus from
+   `:test-surplus-budget` (decremented by ALL spend paths and cleared when the
+   window closes, so intervening spends, lost cap overflow, and pre-existing
+   banked Momentum cannot be double-spent), and always records ONE
+   `:distributed-successes` audit ledger entry carrying recipient lines."
   [_dataset party t cmd]
   (let [policy (pool-policy party)
-        allocs (vec (:allocations cmd))
-        bad-entry (first (filter (fn [a]
-                                   (or (not (map? a))
-                                       (not (contains? (:characters party) (:to a)))
-                                       (not (integer? (:amount a)))
-                                       (not (pos? (:amount a)))))
-                                 allocs))]
+        raw-allocs (:allocations cmd)
+        seq-allocs? (sequential? raw-allocs)
+        allocs (when seq-allocs? (vec raw-allocs))
+        valid-entry? (fn [a]
+                       (and (map? a)
+                            (contains? (:characters party) (:to a))
+                            (integer? (:amount a))
+                            (pos? (:amount a))))]
     (cond
       (not (true? (:allow-distributed-successes? policy)))
       (invalid :test/distributed-successes-disabled
                "Distributed successes is a table variant (opt in via :pool-policy {:allow-distributed-successes? true}). Use Momentum spends or :extended-task-progress for RAW.")
+      (not seq-allocs?)
+      (invalid :test/bad-allocation
+               ":allocations must be a sequential collection of {:to actor-id :amount pos-int}.")
       (empty? allocs)
       (invalid :test/empty-allocations "Provide at least one recipient allocation.")
-      bad-entry
+      (not (every? valid-entry? allocs))
       (invalid :test/bad-allocation
                "Each allocation needs a known roster :to actor and positive integer :amount (for clocks, use RAW :extended-task-progress).")
       :else
       (let [total (reduce + 0 (map :amount allocs))
-            surplus (or (get-in t [:result :surplus]) 0)
-            prior-spends (reduce + 0
-                                 (map (fn [s]
-                                        (if (:refunded? s) 0 (or (:amount s) 0)))
-                                      (:surplus-spends t)))
-            prior-allocs (reduce + 0 (map :total (:success-allocations t)))
-            remaining (max 0 (- surplus prior-spends prior-allocs))
+            budget (:test-surplus-budget party)
+            remaining (if (and (map? budget) (= (:id t) (:test-id budget)))
+                        (+ (or (:fresh budget) 0) (or (:banked budget) 0))
+                        0)
             payer (actor-payer party t)
             pside (pools/pool-side payer)]
         (cond
           (> total remaining)
           (invalid :test/exceeds-surplus
-                   (str "Allocation total (" total ") exceeds remaining test surplus (" remaining ")."))
+                   (str "Allocation total (" total ") exceeds remaining authoritative test surplus (" remaining ")."))
           (pools/pool-access-none? payer)
           (invalid :pool/no-pool-access
                    "Allied NPC has no pool access without player agreement.")
@@ -3704,9 +3738,6 @@
              (fn [p0]
                (let [fresh-used (max 0 (- fresh-before (pools/fresh-for-side p0 pside)))
                      ledger-added? (> (count (:pool-ledger p0)) pre-count)]
-                 ;; When funded wholly from :fresh-momentum, spend-with-fresh wrote no
-                 ;; pool-ledger entry; emit a delta-0 audit entry so every allocation
-                 ;; produces exactly one :distributed-successes ledger record with recipient lines.
                  (v/result-bind
                   (if ledger-added?
                     [:valid p0]

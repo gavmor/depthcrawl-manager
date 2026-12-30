@@ -292,10 +292,11 @@
         pside (pool-side payer-or-side)]
     (cond
       (or (nil? surplus) (not (pos? surplus)) (nil? pside))
-      [:valid (dissoc party :fresh-momentum :fresh-window-test-id)]
+      [:valid (dissoc party :fresh-momentum :fresh-window-test-id :test-surplus-budget)]
       (= :enemy pside)
       [:valid (assoc party
                      :fresh-window-test-id test-id
+                     :test-surplus-budget {:test-id test-id :side :enemy :banked 0 :fresh surplus}
                      :fresh-momentum
                      {:amount surplus :side :enemy
                       :source (or source {:kind :skill-test})
@@ -314,21 +315,27 @@
                                 :actor-id actor-id})
            [:valid party])
          (fn [p]
-           [:valid (if (pos? overflow)
-                     (assoc p
-                            :fresh-window-test-id test-id
-                            :fresh-momentum
-                            {:amount overflow :side :pc
-                             :source (or source {:kind :skill-test})
-                             :actor-id actor-id
-                             :label (or label "Fresh Momentum overflow")})
-                     (-> p
-                         (dissoc :fresh-momentum)
-                         (assoc :fresh-window-test-id test-id)))]))))))
+           (let [budget {:test-id test-id :side :pc :banked banked :fresh overflow}]
+             [:valid (if (pos? overflow)
+                       (assoc p
+                              :fresh-window-test-id test-id
+                              :test-surplus-budget budget
+                              :fresh-momentum
+                              {:amount overflow :side :pc
+                               :source (or source {:kind :skill-test})
+                               :actor-id actor-id
+                               :label (or label "Fresh Momentum overflow")})
+                       (-> p
+                           (dissoc :fresh-momentum)
+                           (assoc :fresh-window-test-id test-id
+                                  :test-surplus-budget budget)))])))))))
 
 (defn spend-with-fresh
   "Spend `amount` for `side` (or typed `:pool-access`) on `pool`, drawing
    matching-side `:fresh-momentum` first and the remainder from `ledger-apply`.
+   Also decrements `:test-surplus-budget` when spending the matching side's
+   pool so any spend path (keep-initiative, trait removal, surplus spend,
+   allocation) keeps the test's remaining surplus balance authoritative.
    Validates pool access and total affordability before mutating either balance.
    Never defaults `nil` / `[:pool/none]` to `:pc`."
   [party {:keys [pool amount side pool-access reason label source actor-id]}]
@@ -352,12 +359,22 @@
                     0)
             use-fresh (min amount fresh)
             rem-pool (- amount use-fresh)
-            p1 (if (pos? use-fresh)
+            p0 (if (pos? use-fresh)
                  (let [left (- fresh use-fresh)]
                    (if (pos? left)
                      (assoc-in party [:fresh-momentum :amount] left)
                      (dissoc party :fresh-momentum)))
-                 party)]
+                 party)
+            budget (:test-surplus-budget p0)
+            p1 (if (and budget
+                        (= pside (:side budget))
+                        (or (and (= :pc pside) (= :momentum pool))
+                            (and (= :enemy pside) (= :threat pool))))
+                 (let [next-fresh (max 0 (- (or (:fresh budget) 0) use-fresh))
+                       next-banked (max 0 (- (or (:banked budget) 0) rem-pool))]
+                   (assoc p0 :test-surplus-budget
+                          (assoc budget :fresh next-fresh :banked next-banked)))
+                 p0)]
         (if (pos? rem-pool)
           (ledger-apply p1 {:pool pool :delta (- rem-pool)
                             :reason reason :label label
@@ -373,7 +390,7 @@
    - :pc unspent overflow logs `:surplus-overflow` (applied 0) and expires."
   [party]
   (let [fm (:fresh-momentum party)
-        p0 (dissoc party :fresh-momentum :fresh-window-test-id)]
+        p0 (dissoc party :fresh-momentum :fresh-window-test-id :test-surplus-budget)]
     (if (or (nil? fm) (not (pos? (or (:amount fm) 0))))
       [:valid p0]
       (if (= :enemy (:side fm))

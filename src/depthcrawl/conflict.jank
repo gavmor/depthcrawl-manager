@@ -1617,7 +1617,12 @@
         quality (or (:pending-defeat-quality target)
                     (:last-attacking-quality conflict)
                     (get-in conflict [:last-attack :quality]) 0)
-        cost (inc quality)]
+        cost (inc quality)
+        has-rapid-recovery? (boolean (some #(= :rapid-recovery (:id %))
+                                           (get-in state [:characters target-id :talents])))
+        resist-limit (if has-rapid-recovery? 2 1)
+        resist-count (or (:resist-defeat-count target)
+                         (if (:resisted-defeat? target) 1 0))]
     (-> [:valid state]
         (v/result-bind
          (v/require-pred (fn [_] (some? conflict))
@@ -1629,9 +1634,9 @@
                           :msg "No such combatant."}))
         (v/result-bind
          (v/require-pred
-          (fn [_] (not (:resisted-defeat? target)))
+          (fn [_] (< resist-count resist-limit))
           {:code :conflict/already-resisted
-           :msg "Already Resisted Defeat this scene."}))
+           :msg "Already Resisted Defeat the maximum times this conflict."}))
         (v/result-bind
          (v/require-pred
           (fn [_] (= :pending-defeat (:status target)))
@@ -1677,14 +1682,18 @@
              (v/result-bind
               (pay s cost target-id)
               (fn [paid]
-                (let [s1 (-> paid
+                (let [next-count (inc resist-count)
+                      s1 (-> paid
                              (assoc-in [:conflict :combatants
                                         target-id :status]
                                        :active)
                              (assoc-in [:conflict :combatants
+                                        target-id :resist-defeat-count]
+                                       next-count)
+                             (assoc-in [:conflict :combatants
                                         target-id
                                         :resisted-defeat?]
-                                       true)
+                                       (>= next-count resist-limit))
                              (update-in [:conflict :combatants
                                          target-id
                                          :complications]
@@ -1703,11 +1712,11 @@
    disgrace, capture). A lasting wound must never be :scene-end (Issue #22).
    Single source of truth: stored once in canonical `:traits` (synced to
    `:active-character-traits` and `:lasting-traits` by `traits/sync-mirrors`,
-   never duplicated into `:declared-traits`, Finding #5).
-   Defaults `:permanent? true` so permanent lasting consequences are not
-   automatically curable by an ordinary D2 test unless marked `:permanent? false`.
-   spec {:victor-id :target-id :trait :delta :permanent? :injury? :severity :rationale}."
-  [state {:keys [victor-id target-id trait delta expiry permanent? injury? severity rationale]
+   never duplicated into `:declared-traits`).
+   Lasting defeats may be long-term or permanent (default `:permanent? false`);
+   GM decides recovery via optional `:recovery-condition` string or `:permanent? true`.
+   spec {:victor-id :target-id :trait :delta :permanent? :injury? :recovery-condition :severity :rationale}."
+  [state {:keys [victor-id target-id trait delta expiry permanent? injury? recovery-condition severity rationale]
           :or {trait "Lasting defeat" delta 1}}]
   (let [conflict (:conflict state)
         target (get (:combatants conflict) target-id)
@@ -1716,7 +1725,7 @@
         victor-side (:side payer)
         pside (character/pool-side payer)
         spend-pool (:pool payer)
-        perm? (if (some? permanent?) (boolean permanent?) true)]
+        perm? (boolean permanent?)]
     (-> [:valid state]
         (v/result-bind
          (v/require-pred (fn [_] (some? conflict))
@@ -1742,6 +1751,10 @@
          (v/require-pred (fn [_] (or (nil? rationale) (string? rationale)))
                          {:code :trait/bad-rationale
                           :msg "Lasting defeat rationale must be a string."}))
+        (v/result-bind
+         (v/require-pred (fn [_] (or (nil? recovery-condition) (string? recovery-condition)))
+                         {:code :trait/bad-recovery-condition
+                          :msg "Lasting defeat recovery-condition must be a string."}))
         (v/result-bind
          (v/require-pred (fn [_] (not (character/pool-access-none? payer)))
                          {:code :pool/no-pool-access
@@ -1778,14 +1791,15 @@
                                    :delta (if (integer? delta) delta 1)
                                    :expiry :pinned
                                    :pinned? true
-                                   :permanent? perm?
                                    :route :declared
                                    :price {:pool spend-pool :direction :spend :amount 2}
                                    :provenance (cond-> {:kind :lasting-defeat
                                                         :victor-id victor-id
                                                         :target-id target-id}
                                                  seq-n (assoc :ledger-seq seq-n))}
+                            perm? (assoc :permanent? true)
                             injury? (assoc :injury? true)
+                            recovery-condition (assoc :recovery-condition recovery-condition)
                             severity (assoc :severity severity)
                             rationale (assoc :rationale rationale)))]
                 [:valid (assoc paid2 :last-trait added-trait)]))))))))
@@ -2660,9 +2674,22 @@
                                            (not (contains? zones (:zone trait)))))
                                   (traits/expire-trait st (:id trait) :conflict-transition)
                                   (and (= :combatant (:scope trait))
-                                       (not (:pinned? trait))
                                        (not (contains? merged-combatants (:target-id trait))))
-                                  (traits/expire-trait st (:id trait) :conflict-transition)
+                                  (if (:pinned? trait)
+                                    ;; Pinned lasting consequence on a dropped combatant: detach
+                                    ;; from stale conflict-local ID so a later unrelated combatant
+                                    ;; reusing that ID never inherits it (Finding #7).
+                                    (assoc st :traits
+                                           (mapv (fn [t]
+                                                   (if (= (:id t) (:id trait))
+                                                     (assoc t
+                                                            :scope :scene
+                                                            :target-id nil
+                                                            :detached-from {:combatant-id (:target-id trait)
+                                                                            :conflict-gen (:generation old)})
+                                                     t))
+                                                 (:traits st)))
+                                    (traits/expire-trait st (:id trait) :conflict-transition))
                                   :else st))
                               s0 (traits/active-traits s0))
                    new-zones (into {} (map (fn [[id z]] [id (assoc z :domain to-type)]) zones))

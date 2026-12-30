@@ -315,7 +315,8 @@
                 (:severity spec) (assoc :severity (:severity spec))
                 (:rationale spec) (assoc :rationale (:rationale spec))
                 (:permanent? spec) (assoc :permanent? true)
-                (:injury? spec) (assoc :injury? true))
+                (:injury? spec) (assoc :injury? true)
+                (:recovery-condition spec) (assoc :recovery-condition (:recovery-condition spec)))
         party (if (= :form (:kind trait))
                 (let [old-id (get-in party
                                      [:characters
@@ -566,11 +567,12 @@
     nil))
 
 (defn- resolve-removal-price
-  "Separate trait-removal effect from payment (Issue #16, Finding #7): if
-   `:talent-id` is provided, validate the actor holds the talent, check its
-   data-directed `:trait-removal-price` effect conditions (`:requires-injury?`,
-   `:timing`, `:uses-per-scene`), and return [:valid {:price p :uses-per-scene cap}]
-   or [:invalid err]."
+  "Separate trait-removal effect from payment (Issue #16, Findings #1 & #2): if
+   `:talent-id` is provided, validate the actor holds the talent, owns any
+   character/combatant-scoped target trait, satisfies `:requires-injury?`,
+   satisfies `:timing :turn-start` via active conflict turn state OR explicit
+   `:gm-attested-turn-start? true`, and has remaining per-actor `:uses-per-scene`.
+   Returns [:valid {:price p :uses-per-scene cap}] or [:invalid err]."
   [dataset party actor-id trait route spec]
   (let [talent-id (:talent-id spec)]
     (if (nil? talent-id)
@@ -579,23 +581,37 @@
             eff (first (filter #(= :trait-removal-price (:kind %))
                                (:effects tdef)))
             cap (:uses-per-scene eff)
-            used (get-in party [:scene-talent-uses talent-id] 0)]
+            used (get-in party [:scene-talent-uses-by-actor actor-id talent-id] 0)
+            active-actor (get-in party [:conflict :active-actor])
+            turn-start-ok? (or (and (some? active-actor) (= actor-id active-actor))
+                               (true? (:gm-attested-turn-start? spec)))
+            target-id (:target-id trait)]
         (cond
           (not (has-talent? party actor-id talent-id))
           (invalid :talent/not-held "The actor does not have that talent.")
           (nil? eff)
           (invalid :talent/unknown-effect
                    "That talent has no trait-removal pricing effect.")
+          (and (contains? #{:character :combatant} (:scope trait))
+               (some? target-id)
+               (not= actor-id target-id))
+          (invalid :talent/actor-mismatch
+                   "Talent can only remove a trait belonging to its holder.")
           (and (:requires-injury? eff)
                (not (or (:injury? trait) (= :injury (:category trait)))))
           (invalid :talent/condition-not-met
                    "That talent only applies to injury complications/traits.")
-          (and (:timing eff) (not= (:timing eff) (:timing spec)))
+          (and (= :turn-start (:timing eff))
+               (not (and (= :turn-start (:timing spec)) turn-start-ok?)))
+          (invalid :talent/turn-start-unverified
+                   "Rapid Recovery requires :timing :turn-start on the holder's active conflict turn or explicit :gm-attested-turn-start? true.")
+          (and (:timing eff) (not= :turn-start (:timing eff))
+               (not= (:timing eff) (:timing spec)))
           (invalid :talent/condition-not-met
                    (str "That talent only applies at " (name (:timing eff)) "."))
           (and cap (>= used cap))
           (invalid :talent/scene-budget-exhausted
-                   (str (:label tdef) " is limited to " cap " use(s) per scene."))
+                   (str (:label tdef) " is limited to " cap " use(s) per scene per character."))
           :else
           [:valid {:price (:price eff) :uses-per-scene cap}])))))
 
@@ -614,7 +630,8 @@
          payer (if (= :gm-threat-spend route)
                  {:side :enemy :pool-access [:pool/party :threat] :pool :threat}
                  (pools/payer-for party actor-id))
-         pside (pools/pool-side payer)]
+         pside (pools/pool-side payer)
+         lasting? (= :lasting-defeat (get-in trait [:provenance :kind]))]
      (cond
        (or (nil? trait) (not= :active (:status trait)))
        (invalid :trait/no-trait "No active trait to remove.")
@@ -624,6 +641,10 @@
        (and (= :test-removal route) (:permanent? trait) (not (:gm-override? spec)))
        (invalid :trait/permanent-not-d2-curable
                 "Permanent lasting consequences cannot be automatically removed by an ordinary D2 test.")
+       (and (= :test-removal route) lasting?
+            (not (or (:gm-override? spec) (:recovery-met? spec))))
+       (invalid :trait/lasting-requires-gm-recovery
+                "Lasting defeat consequences require GM-approved recovery (:recovery-met? true or :gm-override? true).")
        :else
        (v/result-bind
         (resolve-removal-price dataset party actor-id trait route spec)
@@ -634,7 +655,7 @@
                 price-amt (:amount base-price)
                 bump-talent-use (fn [p]
                                   (if (and (:talent-id spec) uses-per-scene)
-                                    (update-in p [:scene-talent-uses (:talent-id spec)]
+                                    (update-in p [:scene-talent-uses-by-actor actor-id (:talent-id spec)]
                                                (fn [n] (inc (or n 0))))
                                     p))]
             (cond
@@ -643,6 +664,11 @@
                    (= :enemy (:side payer)))
               (invalid :pool/enemy-cannot-spend-momentum
                        "Opposing NPCs spend Threat instead of party Momentum.")
+              (and base-price (= :threat price-pool) (= :gain price-dir)
+                   (not (:price-override? spec))
+                   (= :enemy (:side payer)))
+              (invalid :pool/wrong-side
+                       "Opposing NPCs cannot add Threat as a PC cost.")
               (and base-price (= :spend price-dir) (not (:price-override? spec))
                    (pools/pool-access-none? payer))
               (invalid :pool/no-pool-access
@@ -928,10 +954,13 @@
                                               (:expiry trait))))]
           (invalid :trait/no-trait "No such trait.")))
       :trait/expire
+      ;; Explicit GM/administrative expiration (distinct from paid :trait/remove
+      ;; and D2 test removal); records :expiration-authority :gm-admin.
       (let [trait (find-trait party (:trait-id cmd))]
         (if (and trait (= :active (:status trait)))
           [:valid (expire-trait party (:id trait)
-                                (or (:resolution cmd) :dropped))]
+                                (or (:resolution cmd) :dropped)
+                                {:expiration-authority :gm-admin})]
           (invalid :trait/no-trait "No active trait to expire.")))
       :trait/next-round
       [:valid (advance-round party

@@ -300,24 +300,41 @@
                  (:talents (get (:characters party) actor-id)))))
 
 (defn- resolve-buyoff-prices
-  "Separate effect from payment (Issue #16, Finding #7): if `:talent-id` is
-   supplied on a buy-off, validate the actor holds the talent, check its
+  "Separate effect from payment (Issue #16, Findings #1 & #2): if `:talent-id` is
+   supplied on a buy-off, derive actor and test skill from the complication's
+   authoritative provenance (never letting caller-supplied :actor-id or :skill
+   forge eligibility), validate the actor holds the talent, check its
    data-directed `:complication-buyoff-price` conditions (`:skill`,
-   `:uses-per-scene`), and return [:valid {:prices ps :uses-per-scene cap}]
+   `:uses-per-scene` per actor), and return [:valid {:prices ps :uses-per-scene cap :actor-id aid}]
    or [:invalid err]."
   [dataset party [_ item] desc cmd]
   (let [base-prices (descriptors/prices-of desc party [:pending item])
         talent-id (:talent-id cmd)]
     (if (or (nil? talent-id) (not= :complication-buyoff (:reason desc)))
-      [:valid {:prices base-prices :uses-per-scene nil}]
-      (let [actor-id (or (:actor-id cmd) (:actor-id item) (:active-id party))
+      [:valid {:prices base-prices :uses-per-scene nil :actor-id (:actor-id item)}]
+      (let [item-actor (:actor-id item)
+            cmd-actor (:actor-id cmd)
+            actor-id (or item-actor cmd-actor (:active-id party))
             tdef (rules/talent-def dataset talent-id)
             eff (first (filter #(= :complication-buyoff-price (:kind %))
                                (:effects tdef)))
-            item-skill (or (:skill cmd) (get-in item [:source :skill]))
+            item-skill (get-in item [:source :skill])
+            cmd-skill (:skill cmd)
             cap (:uses-per-scene eff)
-            used (get-in party [:scene-talent-uses talent-id] 0)]
+            used (get-in party [:scene-talent-uses-by-actor actor-id talent-id] 0)
+            payer (pools/payer-for party actor-id)
+            resolved-prices (vec (or (:prices eff)
+                                     (when (:price eff) [(:price eff)])
+                                     []))
+            spends-momentum? (some #(and (= :momentum (:pool %)) (= :spend (:direction %)))
+                                   resolved-prices)]
         (cond
+          (and item-actor cmd-actor (not= item-actor cmd-actor))
+          (invalid :talent/actor-mismatch
+                   "Command :actor-id does not match the complication's owning actor.")
+          (and (some? cmd-skill) (some? item-skill) (not= cmd-skill item-skill))
+          (invalid :talent/skill-mismatch
+                   "Command :skill does not match the complication's originating test skill.")
           (not (has-talent? party actor-id talent-id))
           (invalid :talent/not-held "The actor does not have that talent.")
           (nil? eff)
@@ -325,15 +342,18 @@
                    "That talent has no complication buy-off pricing effect.")
           (and (:skill eff) (not= (:skill eff) item-skill))
           (invalid :talent/condition-not-met
-                   (str (:label tdef) " only applies to " (name (:skill eff)) " tests."))
+                   (str (:label tdef) " only applies to complications from a " (name (:skill eff)) " test."))
           (and cap (>= used cap))
           (invalid :talent/scene-budget-exhausted
-                   (str (:label tdef) " is limited to " cap " use(s) per scene."))
+                   (str (:label tdef) " is limited to " cap " use(s) per scene per character."))
+          (and spends-momentum? (= :enemy (:side payer)))
+          (invalid :pool/enemy-cannot-spend-momentum
+                   "Opposing NPCs cannot spend party Momentum.")
+          (and spends-momentum? (pools/pool-access-none? payer))
+          (invalid :pool/no-pool-access
+                   "Allied NPC has no pool access without player agreement.")
           :else
-          [:valid {:prices (vec (or (:prices eff)
-                                    (when (:price eff) [(:price eff)])
-                                    []))
-                   :uses-per-scene cap}])))))
+          [:valid {:prices resolved-prices :uses-per-scene cap :actor-id actor-id}])))))
 
 (defn- apply-priced [dataset party cmd]
   (let [tagged (find-item party (:item-id cmd))
@@ -350,7 +370,7 @@
       :else
       (v/result-bind
        (resolve-buyoff-prices dataset party tagged desc cmd)
-       (fn [{:keys [prices uses-per-scene]}]
+       (fn [{:keys [prices uses-per-scene actor-id]}]
          (let [;; When a talent overrides buy-off pricing, still enforce side guard
                ;; but check affordability against the talent-resolved prices.
                block (if (:talent-id cmd)
@@ -368,12 +388,15 @@
            (if block
              [:invalid block]
              (let [label (descriptors/label-of desc party tagged)
+                   payer (when actor-id (pools/payer-for party actor-id))
+                   pside (when payer (pools/pool-side payer))
                    ;; validate every pool before any movement, so a
                    ;; mixed price never half-charges
                    short (first (filter (fn [p]
                                           (and (= :spend (:direction p))
-                                               (< (get-in party
-                                                          [:pools (:pool p)] 0)
+                                               (< (if (and (= :momentum (:pool p)) pside)
+                                                    (pools/available-for-spend party :momentum pside)
+                                                    (get-in party [:pools (:pool p)] 0))
                                                   (:amount p))))
                                         prices))]
                (if short
@@ -385,14 +408,25 @@
                             (v/result-bind
                              acc
                              (fn [p]
-                               (pools/ledger-apply
-                                p (descriptors/movement
-                                   price (:reason desc) label
-                                   (cond-> {:kind :banked-item
-                                            :item-id (:item-id cmd)
-                                            :descriptor (:id desc)}
-                                     (:talent-id cmd) (assoc :talent-id (:talent-id cmd)))
-                                   (:actor-id (second tagged)))))))
+                               (if (and (= :spend (:direction price))
+                                        (= :momentum (:pool price))
+                                        pside)
+                                 (pools/spend-with-fresh
+                                  p {:pool :momentum :amount (:amount price) :side pside
+                                     :reason (:reason desc) :label label
+                                     :source (cond-> {:kind :banked-item
+                                                      :item-id (:item-id cmd)
+                                                      :descriptor (:id desc)}
+                                               (:talent-id cmd) (assoc :talent-id (:talent-id cmd)))
+                                     :actor-id actor-id})
+                                 (pools/ledger-apply
+                                  p (descriptors/movement
+                                     price (:reason desc) label
+                                     (cond-> {:kind :banked-item
+                                              :item-id (:item-id cmd)
+                                              :descriptor (:id desc)}
+                                       (:talent-id cmd) (assoc :talent-id (:talent-id cmd)))
+                                     (:actor-id (second tagged))))))))
                           [:valid (ensure-items party)] prices)
                   (fn [p]
                     (let [ledger-added? (> (count (:pool-ledger p))
@@ -412,8 +446,8 @@
                                       (not manifested?)
                                       (assoc :resolution
                                              (:resolution desc)))
-                          p1 (if (and (:talent-id cmd) uses-per-scene)
-                               (update-in p [:scene-talent-uses (:talent-id cmd)]
+                          p1 (if (and (:talent-id cmd) uses-per-scene actor-id)
+                               (update-in p [:scene-talent-uses-by-actor actor-id (:talent-id cmd)]
                                           (fn [n] (inc (or n 0))))
                                p)]
                       [:valid (put-item p1 [next-tag next-item])]))))))))))))

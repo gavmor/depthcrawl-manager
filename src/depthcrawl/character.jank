@@ -131,8 +131,18 @@
   {:skill-test (fn [_dataset party _resolved] [:valid party])
    :remove-trait
    (fn [dataset party resolved]
-     (let [trait-id (get-in resolved [:intent :trait-id])]
-       (if (and (get-in resolved [:result :passed?]) trait-id)
+     (let [trait-id (get-in resolved [:intent :trait-id])
+           tr (when trait-id (traits/find-trait party trait-id))]
+       (cond
+         (not (and (get-in resolved [:result :passed?]) trait-id))
+         [:valid party]
+         (or (nil? tr) (not= :active (:status tr)))
+         ;; Trait already removed/expired before post-commit pass: keep roll result
+         ;; cleanly with a visible :skipped-intent record rather than failing mid-settlement.
+         [:valid (assoc-in party [:pending-test 1 :skipped-intent]
+                           {:kind :remove-trait :trait-id trait-id
+                            :reason :trait-already-inactive})]
+         :else
          (traits/remove-trait-internal
           dataset party
           (cond-> {:trait-id trait-id
@@ -140,8 +150,9 @@
                    :actor-id (:actor-id resolved)
                    :test-id (:id resolved)}
             (get-in resolved [:difficulty :gm-override?])
-            (assoc :gm-override? true)))
-         [:valid party])))})
+            (assoc :gm-override? true)
+            (get-in resolved [:difficulty :recovery-met?])
+            (assoc :recovery-met? true))))))})
 (defn configure-pending-test
   "Carry prepaid dice state into a declared pending test without
    charging the ledger again: legacy bonus dice were already paid for before
@@ -477,6 +488,7 @@
           (assoc (traits/expire-scene-end
                   (banked/expire-unpinned (second r)))
                  :scene-talent-uses {}
+                 :scene-talent-uses-by-actor {}
                  :last-result [:valid :end-scene])
           (assoc party :last-result r))))
 
@@ -593,16 +605,18 @@
             from-ch (get (:characters party) from-id)
             to-ch (get (:characters party) to-id)
             assets (vec (:assets from-ch))
-            idx (when has-selector?
-                  (first (keep-indexed
-                          (fn [i a]
-                            (when (or (and has-id?
-                                           (= (:asset-id event) (:id a)))
-                                      (and has-label?
-                                           (= (:label event) (:label a))))
-                              i))
-                          assets)))
-            asset (when (some? idx) (nth assets idx))]
+            id-idx (when has-id?
+                     (first (keep-indexed
+                             (fn [i a] (when (= (:asset-id event) (:id a)) i))
+                             assets)))
+            label-idx (when (and (not has-id?) has-label?)
+                        (first (keep-indexed
+                                (fn [i a] (when (= (:label event) (:label a)) i))
+                                assets)))
+            idx (if has-id? id-idx label-idx)
+            asset (when (some? idx) (nth assets idx))
+            selector-conflict? (and has-id? has-label? (some? asset)
+                                    (not= (:label event) (:label asset)))]
         (cond
           (not has-selector?)
           (assoc party :last-result
@@ -620,6 +634,10 @@
           (assoc party :last-result
                  [:invalid {:code :asset/not-found
                             :msg "Source character does not hold that asset."}])
+          selector-conflict?
+          (assoc party :last-result
+                 [:invalid {:code :asset/conflicting-selector
+                            :msg "Supplied :asset-id and :label do not match the same asset."}])
           (false? (:tangible? asset))
           (assoc party :last-result
                  [:invalid {:code :asset/not-tangible
