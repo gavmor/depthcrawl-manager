@@ -28,9 +28,9 @@ jobs:
     with:
       artifact-name: depthcrawl-ape
       test-command: |
-        "$JANK_BIN" --no-debug -O 0 --module-path src:test:$KIT_DIR/src run-main depthcrawl.core-test
-        "$JANK_BIN" --no-debug -O 0 -I "$KIT_DIR/cpp" --module-path src:test:$KIT_DIR/src run-main depthcrawl.studio-views-test
-        "$JANK_BIN" -I "$KIT_DIR/cpp" --module-path src:test:$KIT_DIR/src run-main depthcrawl.gui-acceptance-test
+        export CPLUS_INCLUDE_PATH="$KIT_DIR/cpp${CPLUS_INCLUDE_PATH:+:$CPLUS_INCLUDE_PATH}"
+        "$JANK_BIN" --no-debug -O 0 --module-path "src:test:$KIT_DIR/src" run-main depthcrawl.test-runner
+        "$JANK_BIN" --no-debug -O 0 --module-path "src:test:$KIT_DIR/src" run-main depthcrawl.gui-acceptance-test
 
   smoke-linux:
     needs: build

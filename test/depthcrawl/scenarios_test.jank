@@ -1,0 +1,83 @@
+(ns depthcrawl.scenarios-test
+  "ADR-006 acceptance scenario catalog, declarative interpreter semantics,
+   and expected-red naive-agent ledgers."
+  (:require [clojure.test :refer [deftest is testing]]
+            [depthcrawl.scenarios :as scenarios]
+            [depthcrawl.naive-pilot :as naive-pilot]
+            [depthcrawl.naive-ledger :as naive-ledger]
+            [depthcrawl.test-support :refer [dune-dataset run-ns-main!]]))
+
+(def ^:private expected-scenario-count 202)
+
+(deftest scenarios-catalog-test
+  (testing "catalog loads expected scenario count and every scenario passes"
+    (is (= expected-scenario-count (count scenarios/catalog))
+        "scenarios.edn catalog count mismatch")
+    (let [dataset (dune-dataset)
+          results (scenarios/run-all dataset)]
+      (is (= expected-scenario-count (count results))
+          "scenarios/run-all result count mismatch")
+      (doseq [[n ok] results]
+        (is (true? ok) n)))))
+
+(deftest scenario-interpreter-semantics-test
+  (let [dataset (dune-dataset)]
+    (testing "static validator rejects unbound symbols in unexecuted branches"
+      (let [threw? (atom false)]
+        (try
+          (scenarios/validate-catalog!
+           [{:name "bad/unbound"
+             :context :character
+             :init '[_ (character/new-party)]
+             :cmds []
+             :expect '[p (if true true (nonexistent-fn p))]}])
+          (catch cpp/jank.runtime.object_ref _
+            (reset! threw? true))
+          (catch cpp/std.exception _
+            (reset! threw? true)))
+        (is (true? @threw?) "expected validate-catalog! to reject unbound symbol")))
+
+    (testing "lexical capture and shadowing in let and fn"
+      (is (= ["interp/lexical-shadowing" true]
+             (scenarios/run-scenario
+              dataset
+              {:name "interp/lexical-shadowing"
+               :context :character
+               :init '[_ (character/new-party)]
+               :cmds []
+               :expect '[p (let [x 10
+                                 f (fn [y] (+ x y))
+                                 x 99
+                                 shadow (let [x 2] (+ x (f 5)))]
+                             (and (= 15 (f 5))
+                                  (= 17 shadow)
+                                  (= 99 x)))]}))))
+
+    (testing "short-circuiting in and, or, and if"
+      ;; If the dead branch were evaluated, (first 42) would throw at runtime.
+      (is (= ["interp/short-circuit" true]
+             (scenarios/run-scenario
+              dataset
+              {:name "interp/short-circuit"
+               :context :character
+               :init '[_ (character/new-party)]
+               :cmds []
+               :expect '[p (and (not (and false (first 42)))
+                                (or true (first 42))
+                                (if true true (first 42))
+                                (if false (first 42) true))]}))))))
+
+(deftest naive-ledgers-expected-red-test
+  ;; Naive-agent pilot is an expected-red ledger:
+  ;; blind scenarios must fail raw and context-
+  ;; adapted until a judged mutation lands, at
+  ;; which point this check fails on purpose and
+  ;; the scenario is promoted or reclassified.
+  (let [dataset (dune-dataset)]
+    (testing "naive pilot expected-red (raw+adapted)"
+      (is (true? (naive-pilot/all-red? dataset))))
+    (testing "naive ledger expected-red (23, raw+adapted)"
+      (is (true? (naive-ledger/all-red? dataset))))))
+
+(defn -main [& _args]
+  (run-ns-main! 'depthcrawl.scenarios-test))

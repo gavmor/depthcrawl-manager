@@ -1,0 +1,60 @@
+(ns depthcrawl.test-runner
+  "Single-process clojure.test runner for CI (where cljn-cosmo build-app.yml
+   invokes JANK_BIN directly without mise/lein) and warm REPL TDD loops.
+   For local CLI runs, prefer `lein test` (see project.clj).
+
+   REPL usage (~1-2s warm loop):
+     (require 'depthcrawl.test-runner)
+     (depthcrawl.test-runner/run-all)"
+  (:include "cstdlib")
+  (:require [clojure.string :as str]
+            [clojure.test :refer [run-tests]]))
+
+(def core-suites
+  ['depthcrawl.engine-test
+   'depthcrawl.characters-test
+   'depthcrawl.conflict-test
+   'depthcrawl.projections-test
+   'depthcrawl.batch-c-test
+   'depthcrawl.scenarios-test])
+
+(def default-suites
+  (conj core-suites 'depthcrawl.studio-views-test))
+
+(defn- expand-suite-aliases
+  "Expand aggregate suite aliases such as depthcrawl.core-test into their
+   constituent clojure.test namespaces, deduplicating while preserving order."
+  [ns-syms]
+  (let [expanded (mapcat (fn [s]
+                           (if (= s 'depthcrawl.core-test)
+                             core-suites
+                             [s]))
+                         ns-syms)]
+    (vec (distinct expanded))))
+
+(defn run-suites
+  "Require and run clojure.test on the given namespace symbols.
+   Returns the clojure.test summary map."
+  [ns-syms]
+  (let [resolved (expand-suite-aliases ns-syms)]
+    (println (str "depthcrawl.test-runner: running " (count resolved) " suite(s): "
+                  (str/join ", " (map str resolved))))
+    (doseq [ns-sym resolved]
+      (require ns-sym))
+    (apply run-tests resolved)))
+
+(defn run-all
+  "Run all default unit test suites in the current process (ideal for warm REPL loops)."
+  []
+  (run-suites default-suites))
+
+(defn -main [& args]
+  (let [ns-syms (if (seq args)
+                  (mapv symbol args)
+                  default-suites)
+        {:keys [test fail error]} (run-suites ns-syms)]
+    (when (zero? (or test 0))
+      (println "ERROR: depthcrawl.test-runner executed 0 tests!")
+      (cpp/std.exit 1))
+    (when (pos? (+ (or fail 0) (or error 0)))
+      (cpp/std.exit 1))))

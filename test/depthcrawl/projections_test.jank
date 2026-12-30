@@ -1,0 +1,654 @@
+(ns depthcrawl.projections-test
+  "Unit tests for ADR-011 theme tokens/contrast, Maguire projection observation laws,
+   ui-facade contract checks, RFC affordances, and label projections."
+  (:require [clojure.test :refer [deftest]]
+            [depthcrawl.core :as router]
+            [depthcrawl.engine :as engine]
+            [depthcrawl.character :as character]
+            [depthcrawl.kernel :as kernel]
+            [depthcrawl.conflict :as conflict]
+            [studio.labels :as labels]
+            [studio.projections :as projections]
+            [kit.ui-facade :as facade]
+            [ui.theme :as theme]
+            [depthcrawl.test-support :refer [act active check dice dune-dataset
+                                             party-event planned-party quiet
+                                             step! run-ns-main!]]))
+
+(defn adr011-checks []
+  ;; Palette invariants (ADR-011 s3): closed vocabulary,
+  ;; Header not interactive, Tab slot indices (1.91.5 names),
+  ;; explicit Ibad canvas/inset, TextDisabled floor, dimmed
+  ;; omits interactive, projections semantic-only.
+  (let [parch (theme/resolve-palette :parchment)
+        ibad (theme/resolve-palette :ibad-night)
+        pp (:palette parch) ip (:palette ibad)
+        slots (fn [r tok]
+                (set (map first
+                          (get-in r [:scoped-tokens tok
+                                     :colors]))))]
+    [(check "adr011 closed token vocabulary resolves"
+            true
+            (every? (fn [tok]
+                      (or (contains? (:scoped-tokens parch) tok)
+                          (contains? (:draw-col32 parch) tok)))
+                    (keys theme/token-vocabulary)))
+     (check "adr011 header is not interactive accent"
+            [true true]
+            [(not= (get-in parch [:imgui-style :header])
+                   (get-in parch [:imgui-style :accent]))
+             (not= (get-in ibad [:imgui-style :header])
+                   (get-in ibad [:imgui-style :accent]))])
+     (check "adr011 tab/textlink slot indices 1.91.5"
+            [34 35 37 38 50 24]
+            [(:tab theme/imgui-col)
+             (:tab-selected theme/imgui-col)
+             (:tab-dimmed theme/imgui-col)
+             (:tab-dimmed-selected theme/imgui-col)
+             (:text-link theme/imgui-col)
+             (:header theme/imgui-col)])
+     (check "adr011 warm canvas defeats HSV inversion"
+            [true true]
+            ;; S>=0.10 parchment canvas is skipped by
+            ;; invert-neutral, so Ibad canvas must be explicit
+            [(= (:bg pp) (theme/invert-neutral (:bg pp)))
+             (not= (:bg ip) (theme/invert-neutral (:bg pp)))])
+     (check "adr011 mid-grey inversion trap + floor"
+            [true true]
+            [(and (= [0.5 0.5 0.5]
+                     (theme/invert-neutral [0.5 0.5 0.5]))
+                  (< (theme/contrast [0.5 0.5 0.5]
+                                     (:surface pp)) 4.5))
+             (>= (nth (theme/rgb->hsv (:muted ip)) 2) 0.55)])
+     (check "adr011 ibad muted contrast floor"
+            true
+            (>= (theme/contrast (:muted ip) (:surface ip))
+                4.5))
+     (check "adr011 ibad canvas/inset explicit dark"
+            [true true]
+            [(< (nth (theme/rgb->hsv (:bg ip)) 2) 0.2)
+             (< (nth (theme/rgb->hsv (:read-bg ip)) 2) 0.2)])
+     (check "adr011 dimmed omits interactive slots"
+            true
+            (empty? (filter (slots parch :state/dimmed)
+                            [(:button theme/imgui-col)
+                             (:text-link theme/imgui-col)])))
+     (check "adr011 current pairs fill+border"
+            true
+            (and (contains? (slots parch :state/current)
+                            (:button theme/imgui-col))
+                 (contains? (slots parch :state/current)
+                            (:border theme/imgui-col))))
+     (check "border discipline insets carry no Border slot"
+            [true true]
+            [(empty? (filter (slots parch :surface/inset-read)
+                             [(:border theme/imgui-col)]))
+             (empty? (filter (slots parch :surface/inset-gm)
+                             [(:border theme/imgui-col)]))])
+     (check "adr011 inset-read carries font push"
+            :default
+            (get-in parch [:scoped-tokens
+                           :surface/inset-read :font]))
+     (check "adr011 dashed segments unit stepper"
+            4
+            (count (theme/dashed-segments [0 0] [30 40]
+                                          8.0 5.0)))
+     (check "adr011 edge tokens"
+            [:map/route-standard :map/route-side
+             :state/dimmed]
+            [(theme/edge-token :progression :active)
+             (theme/edge-token :domain-pivot :active)
+             (theme/edge-token :progression :dimmed)])
+     (check "adr011 projections house tone not rgb"
+            [:atreides true]
+            [(:tone (:atreides projections/houses))
+             (nil? (:primary (:atreides
+                              projections/houses)))])
+     (check "adr011 textures gap not faked"
+            {}
+            (:textures ibad))]))
+
+
+(defn- law-escalated
+  "Seed -> [session party] with a pinned Two Factions scene
+   escalated via Run Conflict and (mod seed 3) hero attacks
+   landed on foe-1."
+  [dataset seed]
+  (let [c0 (router/new-campaign dataset)
+        c1 (second (router/campaign-step
+                    dataset c0 {:type :campaign/start
+                                :world :ix}))
+        c2 (second (router/campaign-step
+                    dataset c1 {:type :party/randomize-agent}))
+        session (-> (:session c2)
+                    (#(act dataset % :entrance quiet))
+                    (#(act dataset % :go-around
+                           (assoc quiet :evt [5 5]
+                                  :evt-follow-ups
+                                  [[4 5] [12 13]])))
+                    (#(step! dataset % {:type :builder/pin})))
+        party0 (second (engine/run-conflict
+                        session (:party c2) {:source :pinned}))
+        atk {:type :conflict/attack
+             :spec {:attacker-id :hero :target-id :foe-1
+                    :asset-id :asset-1
+                    :defense-dice [15 16]
+                    :test-spec {:char-id (:active-id party0)
+                                :skill :battle :drive :duty
+                                :dice [2 3]}}}]
+    [session
+     (reduce (fn [p _]
+               (second (conflict/step dataset p atk)))
+             party0 (range (mod seed 3)))]))
+
+(defn observation-law-checks [dataset]
+  (let [status-map (fn [cs]
+                     (into {} (map (fn [c]
+                                     [(:id c) (:status c)])
+                                   cs)))
+        track-map (fn [cs]
+                    (into {}
+                          (map (fn [c]
+                                 [(:id c)
+                                  [(:defeat-progress c)
+                                   (:defeat-requirement c)]])
+                               cs)))]
+    [;; Law 1: cross-pane agreement. Conflict pane, its zone
+     ;; cards, character pane's conflict, target tracks and
+     ;; the pinned strip all show the same status/track truth.
+     (check "law1 cross-pane status/track agreement (12 seeds)"
+            true
+            (every? (fn [seed]
+                      (let [[session party]
+                            (law-escalated dataset seed)
+                            view (projections/project-all
+                                  dataset session party
+                                  {:view :conflict
+                                   :campaign-active? true})
+                            conf (:conflict view)
+                            zone-cs (vec (mapcat :combatants
+                                                 (:zone-cards
+                                                  conf)))]
+                        (and (= (status-map (:combatants conf))
+                                (status-map zone-cs)
+                                (status-map
+                                 (get-in view
+                                         [:character :conflict
+                                          :combatants]))
+                                (status-map
+                                 (get-in view
+                                         [:pinned-scene
+                                          :combatants])))
+                             (= (track-map (:combatants conf))
+                                (track-map
+                                 (get-in view
+                                         [:pinned-scene
+                                          :combatants]))
+                                (into {}
+                                      (map (fn [t]
+                                             [(:id t)
+                                              [(:progress t)
+                                               (:requirement t)]])
+                                           (:target-defeat-tracks
+                                            conf)))))))
+                    (range 1 13)))
+     ;; Law 2: silence on completion. Complete/play-ready =>
+     ;; :creation nil and advancement enabled, no lingering
+     ;; cues. A valid-but-unfinalized draft is the lifecycle
+     ;; boundary: checklist empty + can-finalize, advancement
+     ;; still locked (finalize is a real step, not a banner).
+     (check "law2 silence on completion (40 generated PCs)"
+            true
+            (and (every? (fn [seed]
+                           (let [[result _]
+                                 (character/random-planned-character
+                                  dataset seed {})
+                                 fin (character/finalize-planned-character
+                                      dataset (second result))]
+                             (and (= :valid (first result))
+                                  (= :valid (first fin))
+                                  (= :play-ready
+                                     (:status (second fin))))))
+                         (range 1 41))
+                 (let [party (party-event
+                              dataset (planned-party dataset)
+                              {:type :char/finalize})
+                       sheet (projections/character-sheet
+                              dataset party)]
+                   (and (nil? (:creation sheet))
+                        (true? (get-in sheet
+                                       [:advancement
+                                        :enabled?]))))
+                 (let [sheet (projections/character-sheet
+                              dataset (planned-party dataset))]
+                   (and (= [] (get-in sheet
+                                      [:creation
+                                       :missing-items]))
+                        (true? (get-in sheet
+                                       [:creation
+                                        :can-finalize?]))
+                        (false? (get-in sheet
+                                        [:advancement
+                                         :enabled?]))))
+                 (let [party (party-event
+                              dataset (character/new-party)
+                              {:type :party/new :mode :planned})
+                       sheet (projections/character-sheet
+                              dataset party)]
+                   (and (some? (:creation sheet))
+                        (seq (get-in sheet
+                                     [:creation :missing-items]))
+                        (false? (get-in sheet
+                                        [:advancement
+                                         :enabled?]))
+                        (string? (get-in sheet
+                                         [:advancement
+                                          :lock-reason]))))))
+     ;; Law 3: no dead-end affordances on the launchpad.
+     (check "law3 launchpad has no live-play affordances"
+            true
+            (every? (fn [theme]
+                      (let [c (router/new-campaign dataset)
+                            view (projections/project-all
+                                  dataset (:session c)
+                                  (:party c)
+                                  {:view :setup
+                                   :theme theme
+                                   :campaign-active? false})]
+                        (and (= :launchpad
+                                (get-in view
+                                        [:setup :view-state]))
+                             (false? (get-in view
+                                             [:header
+                                              :tabs-visible?]))
+                             (= [:theme]
+                                (mapv :id
+                                      (get-in view
+                                              [:header :utilities
+                                               :items])))
+                             (false? (get-in view
+                                             [:utilities-bar
+                                              :visible?]))
+                             (nil? (get-in view
+                                           [:setup
+                                            :transit-lounge])))))
+                    [:parchment :ibad]))
+     (check "law3 hub restores tabs + live utilities"
+            true
+            (let [c (second (router/campaign-step
+                             dataset
+                             (router/new-campaign dataset)
+                             {:type :campaign/start
+                              :world :arrakis}))
+                  view (projections/project-all
+                        dataset (:session c) (:party c)
+                        {:view :setup :campaign-active? true})
+                  ids (set (map :id (get-in view
+                                            [:header :utilities
+                                             :items])))]
+              (and (= :hub (get-in view [:setup :view-state]))
+                   (true? (get-in view
+                                  [:header :tabs-visible?]))
+                   (contains? ids :end-scene)
+                   (contains? ids :new-session))))
+     ;; Law 5: form matches consequence (design-language.md).
+     ;; Tabs are modes only; utilities are actions, never tabs;
+     ;; every utility declares its consequence class, and no
+     ;; tab id is also a utility id.
+     (check "law5 tabs are modes, utilities are actions"
+            true
+            (every? (fn [active?]
+                      (let [c (router/new-campaign dataset)
+                            view (projections/project-all
+                                  dataset (:session c)
+                                  (:party c)
+                                  {:view :setup
+                                   :campaign-active? active?})
+                            tabs (get-in view [:header :tabs])
+                            utils (get-in view
+                                          [:header :utilities
+                                           :items])]
+                        (and (every? #(= :mode (:kind %)) tabs)
+                             (every? #(= :action (:kind %)) utils)
+                             (every? #(contains?
+                                       #{:benign :state-changing
+                                         :destructive}
+                                       (:consequence %))
+                                     utils)
+                             (empty? (filter (set (map :id tabs))
+                                             (map :id utils))))))
+                    [true false]))
+     ;; Facade: typed constructors + confirm machine.
+     (check "facade nav-tab is mode without cmd"
+            [:mode false nil]
+            (let [t (facade/nav-tab :delve "2 DELVE" true)]
+              [(:kind t) (contains? t :cmd)
+               (facade/check-descriptor t)]))
+     (check "facade check rejects action as mode, no throw"
+            :ui/forbidden-keys
+            (get-in (facade/check-descriptor
+                     (assoc (facade/nav-tab :x "X" false)
+                            :cmd {}))
+                    [:errors 0 :code]))
+     (check "facade prominence field, destructive not primary"
+            [:primary :ui/destructive-primary]
+            [(:prominence (facade/primary :go "Go"
+                                          :state-changing {}))
+             (get-in (facade/check-descriptor
+                      (assoc (facade/destructive :x "X" {})
+                             :prominence :primary))
+                     [:errors 0 :code])])
+     (check "facade structural primary slot"
+            [[] [:ui/primary-in-controls]]
+            [(facade/check-surface
+              (facade/surface
+               (facade/primary :go "Go" :state-changing {})
+               [(facade/benign :save "Save" {})]))
+             (mapv :code
+                   (facade/check-surface
+                    (facade/surface
+                     nil
+                     [(facade/primary :go "Go"
+                                      :state-changing {})])))])
+     (check "facade disclosure ui-key, text/bounded split"
+            [nil nil nil :ui/invalid-bounds]
+            [(facade/check-descriptor
+              (facade/disclosure :math "Math" false
+                                 :ui/roll-math-open?))
+             (facade/check-descriptor
+              (facade/text-input :name "Name" "" {}))
+             (facade/check-descriptor
+              (facade/bounded-numeric :skill "Skill" 6 4 8
+                                      {}))
+             (get-in (facade/check-descriptor
+                      (facade/bounded-numeric :skill "Skill"
+                                              9 4 8 {}))
+                     [:errors 0 :code])])
+     (check "facade confirm gravity constructors"
+            [:arm-relabel :modal]
+            [(:confirm (facade/destructive :x "X" {}))
+             (:confirm (facade/destructive-modal :y "Y" {}))])
+     (check "facade confirm arm then confirm (ms)"
+            [:armed :confirmed]
+            (let [[armed o1] (facade/confirm-click nil :k 0)
+                  [_ o2] (facade/confirm-click armed :k 1000)]
+              [o1 o2]))
+     (check "law6 primary in controls + duplicate ids rejected"
+            [[:ui/primary-in-controls]
+             [:ui/duplicate-control-id]]
+            [(mapv :code (facade/check-surface
+                          (facade/surface nil
+                           [(facade/primary :a "A" :benign {})])))
+             (mapv :code (facade/check-surface
+                          [(facade/benign :a "A" {})
+                           (facade/benign :a "A again" {})]))])
+     (check "law7 simulate-select: destructive confirms, current no-ops"
+            [{:confirm-required :arm-relabel :cmd {:x 1}}
+             nil nil {:cmd {} :value 8}]
+            [(facade/simulate-select
+              (facade/destructive :rm "Remove" {:x 1}) nil)
+             (facade/simulate-select
+              (facade/toggle :t "T" true {:x 2}) true)
+             (facade/simulate-select
+              (facade/nav-tab :delve "Delve" true) nil)
+             (facade/simulate-select
+              (facade/bounded-numeric :s "S" 6 4 8 {}) 99)])
+     (check "facade confirm expiry re-arms (ms)"
+            :armed
+            (let [[armed _] (facade/confirm-click nil :k 0)
+                  [_ o] (facade/confirm-click armed :k 99000)]
+              o))
+     ;; Law 4: distinguishability. States differing in
+     ;; actionable GM truth never project to identical
+     ;; visual-state tokens.
+     (check "law4 initiative locked vs unlocked distinguishable"
+            true
+            (let [[session party0] (law-escalated dataset 1)
+                  ;; fund Keep the Initiative via pool command
+                  party (party-event
+                         dataset party0
+                         {:type :pool/adjust :pool :momentum
+                          :delta 2})
+                  kept (second
+                        (conflict/step
+                         dataset party
+                         {:type :conflict/keep-initiative
+                          :spec {:side :pc
+                                 :mode :extra-action}}))
+                  open (:initiative
+                        (projections/conflict-pane party))
+                  locked (:initiative
+                          (projections/conflict-pane kept))]
+              (and (true? (:can-keep? open))
+                   (true? (:locked? locked))
+                   (not= (:label open) (:label locked))
+                   (not= open locked))))
+     (check "law4 pending-defeat vs active distinguishable"
+            true
+            (let [[_ party] (law-escalated dataset 2)
+                  foe (first (filter #(= :foe-1 (:id %))
+                                     (:combatants
+                                      (projections/conflict-pane
+                                       party))))]
+              ;; 2 landed attacks: 3+3 toward requirement 6
+              (and (= :pending-defeat (:status foe))
+                   (true? (:pending-defeat? foe))
+                   (true? (:can-resist-defeat? foe))
+                   (= :signal/threat (:tone foe)))))
+     (check "law4 current node + dimmed node distinguishable"
+            true
+            (let [c (second (router/campaign-step
+                             dataset
+                             (router/new-campaign dataset)
+                             {:type :campaign/start
+                              :world :arrakis}))
+                  s1 (act dataset (:session c) :entrance quiet)
+                  s2 (act dataset s1 :go-deeper quiet)
+                  m1 (projections/project-depthcrawl-map
+                      dataset s1)
+                  m2 (projections/project-depthcrawl-map
+                      dataset s2)
+                  ;; dimmed (wiped ever-shifting) node enters
+                  ;; only through the save/load boundary
+                  loaded (second
+                          (router/save->campaign
+                           dataset
+                           {:session
+                            {:world :arrakis
+                             :current-node-id :n-0
+                             :node-order [:n-0 :n-1]
+                             :nodes
+                             {:n-0 {:id :n-0 :depth 0
+                                    :label "Entrance"
+                                    :persistence
+                                    :rock-anchored}
+                              :n-1 {:id :n-1 :depth 1
+                                    :label "Open Sand"
+                                    :parent-id :n-0
+                                    :persistence
+                                    :ever-shifting
+                                    :dimmed? true}}}}))
+                  dm (projections/project-depthcrawl-map
+                      dataset (:session loaded))
+                  dimmed (first (filter #(= :n-1 (:id %))
+                                        (:nodes dm)))]
+              (and (not= (:current-node-id m1)
+                         (:current-node-id m2))
+                   (= 1 (count (filter #(= :current
+                                           (:state %))
+                                       (:nodes m2))))
+                   (= :dimmed (:state dimmed))
+                   (false? (:clickable? dimmed))
+                   (= :state/dimmed (:tone dimmed)))))]))
+
+
+(defn remaining-affordances-checks [dataset]
+  ;; RFC remaining-affordances observation laws: descriptor
+  ;; label price equals ledger movement; disabled rows carry
+  ;; reasons; carried asset zone equals carrier zone; group
+  ;; surplus gated by lead; banked complication exists; End
+  ;; Scene expires exactly the unpinned; advancement history
+  ;; sums to AP.
+  (let [ev (fn [p e] (second (character/step dataset p e)))
+        hero (let [[result _] (character/random-planned-character
+                               dataset 42 {:id :hero})
+                   fin (second (character/finalize-planned-character
+                                dataset (second result)))]
+               (assoc fin :name "Hero"
+                      :skills {:battle 7 :communicate 5
+                               :discipline 6 :move 5
+                               :understand 5}
+                      :talents (conj (vec (:talents fin))
+                                     {:id :pranabindu})
+                      :determination 1
+                      :advancement-points 4))
+        base (-> (character/new-party)
+                 (assoc :active-id :hero :order [:hero])
+                 (assoc-in [:characters :hero] hero)
+                 (assoc-in [:pools :momentum] 4)
+                 (assoc-in [:pools :threat] 4))
+        declared (ev base {:type :test/declare :actor-id :hero
+                           :skill :discipline :drive :duty
+                           :difficulty 2})
+        view (projections/project-all
+              dataset nil declared {:view :delve})
+        price-rows (get-in view [:pending-test :price-menu])
+        resolved (ev declared {:type :test/resolve
+                               :dice [20 12]})
+        rerolled (-> declared
+                     (ev {:type :test/roll :dice [20 12]})
+                     (ev {:type :test/reroll :talent-id :pranabindu :die-idx 0 :die 1})
+                     (ev {:type :test/commit}))
+        manifested (ev resolved
+                       {:type :banked/apply
+                        :descriptor :manifest-complication-1
+                        :item-id :item-1})
+        pinned (ev manifested {:type :banked/pin :item-id :item-1})
+        after-scene (ev pinned {:type :pool/end-scene})
+        granted (ev base {:type :advancement/grant
+                          :char-id :hero :points 10
+                          :label "Grant"})
+        spent (ev granted {:type :advancement/spend
+                           :char-id :hero :upgrade :talent
+                           :talent {:id :other-memory}
+                           :acknowledged? true})
+        conflict-party
+        (second (conflict/start-conflict
+                 base {:type :skirmish
+                       :zones (conflict/zone-graph
+                               :skirmish {:a #{:b} :b #{:a}})
+                       :combatants
+                       {:hero {:side :pc :tier :notable
+                               :skill 6 :zone :a}}
+                       :assets {:shield {:label "Shield"
+                                         :owner :hero
+                                         :quality 2
+                                         :defensive? true}}
+                       :asset-placements
+                       {:shield [:carrier :hero]}}))
+        moved (second (conflict/extra-move
+                       conflict-party
+                       {:actor-id :hero :asset-id :shield
+                        :to-zone :b}))]
+    [(check "rfc price rows label verb+price, disabled reasoned"
+            true
+            (and (seq price-rows)
+                 (every? (fn [r]
+                           (and (string? (:label r))
+                                (or (:enabled? r)
+                                    (string? (:disabled-reason r)))
+                                (not= :primary
+                                      (get-in r [:descriptor
+                                                 :consequence]))))
+                         price-rows)))
+     (check "rfc complication banked pending on resolve"
+            [1 :pending]
+            [(count (:banked-items resolved))
+             (first (first (:banked-items resolved)))])
+     (check "rfc reroll retains superseded history"
+            [true 1]
+            [(get-in rerolled [:pending-test 1 :result :passed?])
+             (count (get-in rerolled
+                            [:pending-test 1 :result :history]))])
+     (check "rfc manifest ledgers label price, pin survives scene"
+            [3 :active true]
+            [(get-in after-scene [:pools :threat])
+             (first (first (:banked-items after-scene)))
+             (:pinned? (second
+                        (first (:banked-items after-scene))))])
+     (check "rfc advancement ledger sole writer, history sums"
+            [2 true]
+            [(get-in spent [:characters :hero
+                            :advancement-points])
+             (character/advancement-ledger-invariants-hold?
+              spent)])
+     (check "rfc carrier derived zone follows extra move +2 Threat"
+            [:b :b 6]
+            [(conflict/effective-zone (:conflict moved) :shield)
+             (get-in moved [:conflict :combatants :hero :zone])
+             (get-in moved [:pools :threat])])]))
+
+
+(defn label-projection-checks [dataset]
+  (let [session (engine/initial-state dataset)
+        party (party-event dataset (character/new-party)
+                           {:type :party/randomize-agent})
+        view (projections/project-all dataset session party
+                                      {:view :delve})]
+    [(check "macro tabs chronological setup/delve/conflict"
+            [:setup :delve :conflict]
+            (mapv :id (:tabs (:header view))))
+     (check "utilities bar visible in delve, hidden setup"
+            [true false]
+            [(:visible? (:utilities-bar view))
+             (:visible? (:utilities-bar
+                         (projections/project-all
+                          dataset session party
+                          {:view :setup})))])
+     (check "pre-delve phase primary is entrance"
+            [:pre-delve :entrance]
+            [(:phase (:depthcrawl view))
+             (:primary-action (:depthcrawl view))])
+     (check "labels lookup maps"
+            ["Party roster" "Dueling (Body Zones)"
+             "No Determination remaining." "[Move]"]
+            [(labels/label :party-roster)
+             (get labels/domain-labels :dueling)
+             (get labels/error-labels :det/empty)
+             (labels/bracket true "Move")])
+     (check "projection header-line is display string"
+            true
+            (boolean (and (string? (:header-line (:header view)))
+                          (> (count (:header-line (:header view)))
+                             20))))
+     (check "no-dataset launchpad projects nil-safe labels"
+            [true "World" "No dataset loaded" true]
+            (let [v (projections/project-all
+                     nil nil (character/new-party)
+                     {:view :setup :campaign-active? false
+                      :dataset-file "dune.edn" :dataset-files []})]
+              [(boolean (get-in v [:setup :dataset-missing?]))
+               (get-in v [:depthcrawl :labels :world])
+               (get-in v [:header :title])
+               (boolean (get-in v [:setup :dataset-error]))]))
+     (check "projection resource/status lines"
+            [true true]
+            [(string? (:resource-line (:resource-bar view)))
+             (string? (get-in view [:character :active
+                                     :status-line]))])]))
+
+
+(deftest adr011-theme-test
+  (adr011-checks))
+
+(deftest observation-laws-test
+  (observation-law-checks (dune-dataset)))
+
+(deftest remaining-affordances-test
+  (remaining-affordances-checks (dune-dataset)))
+
+(deftest label-projection-test
+  (label-projection-checks (dune-dataset)))
+
+(defn -main [& _args]
+  (run-ns-main! 'depthcrawl.projections-test))

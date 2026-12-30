@@ -4,9 +4,11 @@
    and `kit.ui-tree/fold-tree` directly (zero custom walkers, zero Xvfb) to verify
    that EVERY interactive control emitted across `:launchpad`, `:hub`, `:delve`,
    `:character`, and `:conflict` states is a valid `kit.ui-facade` descriptor."
-  (:require [depthcrawl.core :as router]
+  (:require [clojure.test :refer [deftest is testing]]
+            [depthcrawl.core :as router]
             [depthcrawl.engine :as engine]
             [depthcrawl.loader :as loader]
+            [depthcrawl.test-support :refer [dune-dataset run-ns-main!]]
             [depthcrawl.character :as character]
             [depthcrawl.conflict :as conflict]
             [kit.ui-facade :as facade]
@@ -189,8 +191,8 @@
         (println "  legacy control tags found:" (pr-str legacy))))
     {:ok? ok? :descs descs :surfaces surfaces}))
 
-(defn -main [& _args]
-  (let [ds          (loader/load-dataset "datasets/dune.edn")
+(deftest studio-views-catamorphism-test
+  (let [ds          (dune-dataset)
         s0          (engine/initial-state ds)
         s-entered   (step! ds s0 {:type :action :action :entrance :dice dice})
         s-deeper    (step! ds s-entered {:type :action :action :go-deeper :dice dice})
@@ -298,11 +300,11 @@
         kinds     (set (map :kind all-descs))
         req-kinds #{:mode :action :toggle :selection :text-input :bounded-numeric}
         kinds-ok? (every? #(contains? kinds %) req-kinds)]
-    (println (if kinds-ok? "ok  " "FAIL")
-             "descriptor kinds coverage:" (pr-str kinds))
-    (println "Total collected & validated descriptors:" (count all-descs))
-    (if (and (every? :ok? checks) kinds-ok?)
-      (println "STUDIO VIEWS CATAMORPHISM TESTS: ALL PASS")
-      (throw (ex-info "studio_views_test failures"
-                      {:failed (count (remove :ok? checks))
-                       :kinds kinds})))))
+    (testing "every view emits valid ui-facade descriptors"
+      (doseq [c checks]
+        (is (:ok? c))))
+    (testing "descriptor kinds coverage"
+      (is kinds-ok? (str "missing required descriptor kinds: " (pr-str kinds))))))
+
+(defn -main [& _args]
+  (run-ns-main! 'depthcrawl.studio-views-test))

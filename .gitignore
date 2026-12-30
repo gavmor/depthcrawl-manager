@@ -1,3 +1,4 @@
 target/
+.kit
 party.edn
 party-check.edn
