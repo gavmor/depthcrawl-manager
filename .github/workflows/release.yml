@@ -30,8 +30,9 @@ jobs:
       test-command: |
         ln -sfn "$KIT_DIR" .kit
         eval "$(mise env -C "$GITHUB_WORKSPACE/kit" -s bash)"
+        export JANK_BIN="$KIT_DIR/.toolchain/host-jank/usr/local/bin/jank"
         export PATH="$(dirname "$JANK_BIN"):$PATH"
-        export CPLUS_INCLUDE_PATH="$KIT_DIR/cpp${CPLUS_INCLUDE_PATH:+:$CPLUS_INCLUDE_PATH}"
+        export CPLUS_INCLUDE_PATH="$KIT_DIR/cpp"
         lein test
         "$JANK_BIN" --no-debug -O 0 --module-path "src:test:$KIT_DIR/src" run-main depthcrawl.gui-acceptance-test
 
