@@ -984,5 +984,179 @@
 (deftest gaps-65-66-test
   (gaps-65-66-checks (dune-dataset)))
 
+;; ---------- Rules rulings (4), (5): Keep the Initiative & subtle/bold moves ----------
+
+(defn- r-char-ev [p ds cmd]
+  (let [r (character/step ds p cmd)]
+    (when (not= :valid (first r))
+      (throw (ex-info (str "Expected :valid for " (:type cmd) ", got " r)
+                      {:cmd cmd :result r})))
+    (second r)))
+
+(defn- r-conf-ev [p ds cmd]
+  (let [r (conflict/step ds p cmd)]
+    (when (not= :valid (first r))
+      (throw (ex-info (str "Expected :valid for " (:type cmd) ", got " r)
+                      {:cmd cmd :result r})))
+    (second r)))
+
+(defn- r-conf-code [ds p cmd]
+  (let [r (conflict/step ds p cmd)]
+    (if (= :valid (first r))
+      :valid
+      [:invalid (get-in r [1 :code])])))
+
+(defn- ruling-skirmish [ds pools]
+  (let [hero {:id :hero :status :complete :determination 3
+              :skills {:battle 8 :communicate 7 :discipline 7 :move 7 :understand 6}
+              :drives {:duty {:rating 8 :statement "I serve House Atreides" :status :active}}
+              :focuses [{:skill :move :label "Stealth"}]
+              :talents []}
+        ally {:id :ally-pc :status :complete :determination 2
+              :skills {:battle 6 :communicate 8 :discipline 7 :move 6 :understand 6}
+              :drives {:duty {:rating 7 :statement "Stand by my house" :status :active}}
+              :talents []}
+        foe {:id :foe :status :complete :determination 0 :npc? true :side :enemy
+             :skills {:battle 6 :communicate 5 :discipline 5 :move 6 :understand 5}
+             :drives {:power {:rating 6 :statement "" :status :active}}
+             :talents []}
+        party (-> (character/new-party)
+                  (assoc :active-id :hero
+                         :rng 42
+                         :characters {:hero hero :ally-pc ally :foe foe}
+                         :pools pools))
+        zones (conflict/zone-graph :skirmish
+                                   {:z0 #{:z1}
+                                    :z1 #{:z0 :z2}
+                                    :z2 #{:z1}})]
+    (r-conf-ev party ds
+               {:type :conflict/start
+                :spec {:type :skirmish
+                       :zones zones
+                       :asset-zones {:blade :z0 :enemy-guard :z1}
+                       :assets {:blade {:owner :hero :quality 1 :wielded? true :label "Blade"}
+                                :enemy-guard {:owner :foe :quality 1 :wielded? true :label "Guard"}}
+                       :combatants {:hero {:side :pc :tier :pc :skill 7 :zone :z0}
+                                    :ally-pc {:side :pc :tier :pc :skill 6 :zone :z0}
+                                    :foe {:side :enemy :tier :notable :skill 6 :zone :z1}}}})))
+
+(deftest ruling-4-keep-initiative-lock-and-determination-extra-action-test
+  (let [ds (dune-dataset)
+        s0 (ruling-skirmish ds {:momentum 6 :threat 4})
+        s1 (r-conf-ev s0 ds {:type :conflict/move-asset
+                             :spec {:asset-id :blade :path [:z1] :approach :boldly
+                                    :test-spec {:char-id :hero :skill :move
+                                                :drive :duty :dice [2 3]}}})
+        s-kept (r-conf-ev s1 ds {:type :conflict/keep-initiative
+                                 :spec {:side :pc :mode :extra-action}})
+        s-kept-act (r-conf-ev s-kept ds
+                              {:type :conflict/move-asset
+                               :spec {:asset-id :blade :path [:z2] :approach :subtly
+                                      :test-spec {:char-id :hero :skill :move
+                                                  :drive :duty :dice [1 2]}}})
+        keep-twice (r-conf-code ds s-kept-act {:type :conflict/keep-initiative
+                                               :spec {:side :pc :mode :extra-action}})
+        s-pc-end (r-conf-ev s-kept-act ds {:type :conflict/end-turn :spec {:side :pc}})
+        keep-after-pc-turn (r-conf-code ds s-pc-end {:type :conflict/keep-initiative
+                                                     :spec {:side :pc :mode :extra-action}})
+        s-det-extra (r-char-ev s-kept ds {:type :char/spend-determination
+                                          :char-id :hero :drive :duty :aligned? true
+                                          :effect :extra-action})
+        s-enemy-turn (r-conf-ev s-kept-act ds {:type :conflict/enemy-turn
+                                               :spec {:actor-id :foe}})
+        keep-after-enemy (r-conf-code ds s-enemy-turn {:type :conflict/keep-initiative
+                                                       :spec {:side :pc :actor-id :hero :mode :extra-action}})]
+    (check "R4: Keep cannot be taken twice until enemy acts; Determination extra action is still allowed"
+           [[:invalid :conflict/keep-initiative-locked]
+            [:invalid :conflict/keep-initiative-locked]
+            true
+            2
+            :valid]
+           [keep-twice
+            keep-after-pc-turn
+            (true? (get-in s-det-extra [:conflict :extra-action-granted?]))
+            (get-in s-det-extra [:characters :hero :determination])
+            keep-after-enemy])))
+
+(deftest ruling-5-passed-subtle-move-free-keep-test
+  (let [ds (dune-dataset)
+        s0 (ruling-skirmish ds {:momentum 0 :threat 0})
+        s-passed (r-conf-ev s0 ds {:type :conflict/move-asset
+                                   :spec {:asset-id :blade :path [:z1] :approach :subtly
+                                          :test-spec {:char-id :hero :skill :move
+                                                      :drive :duty :dice [2 3]}}})
+        s-kept (r-conf-ev s-passed ds {:type :conflict/keep-initiative
+                                       :spec {:side :pc :mode :extra-action}})]
+    (check "R5: passed subtle move sets Keep cost to 0 and keeps with 0 Momentum"
+           [:z1 0 0 0 :pc]
+           [(get-in s-passed [:conflict :asset-zones :blade])
+            (get-in s-passed [:conflict :keep-initiative-cost])
+            (get-in s-kept [:pools :momentum])
+            (get-in s-kept [:pools :threat])
+            (get-in s-kept [:conflict :last-kept-side])])))
+
+(deftest ruling-5-failed-subtle-and-bold-move-consequences-test
+  (let [ds (dune-dataset)
+        s0 (ruling-skirmish ds {:momentum 6 :threat 0})
+        check-failed-approach
+        (fn [approach]
+          (let [s-fail (r-conf-ev s0 ds {:type :conflict/move-asset
+                                         :spec {:asset-id :blade :path [:z1]
+                                                :approach approach
+                                                :test-spec {:char-id :hero :skill :move
+                                                            :drive :duty :dice [18 19]}}})
+                keep-res (r-conf-code ds s-fail {:type :conflict/keep-initiative
+                                                 :spec {:side :pc :mode :extra-action}})
+                extra-move-mom (r-conf-code ds s-fail {:type :conflict/extra-move
+                                                       :spec {:asset-id :blade :to-zone :z1
+                                                              :payment :extra-move-momentum}})
+                extra-move-thr (r-conf-code ds s-fail {:type :conflict/extra-move
+                                                       :spec {:asset-id :blade :to-zone :z1
+                                                              :payment :extra-move-threat}})
+                second-move-paid (r-conf-code ds s-fail
+                                              {:type :conflict/declare-move
+                                               :spec {:asset-id :blade :path [:z1]
+                                                      :approach :subtly
+                                                      :extra-move-payment :momentum
+                                                      :test-spec {:char-id :hero :skill :move
+                                                                  :drive :duty}}})
+                s-shifted (r-conf-ev s-fail ds {:type :conflict/shift-asset
+                                                :spec {:asset-id :enemy-guard :to-zone :z2
+                                                       :kind :enemy}})
+                shift-twice (r-conf-code ds s-shifted {:type :conflict/shift-asset
+                                                       :spec {:asset-id :enemy-guard :to-zone :z1
+                                                              :kind :enemy}})
+                s-next-turn (r-conf-ev s-shifted ds {:type :conflict/end-turn :spec {:side :enemy}})
+                extra-after-turn (r-conf-code ds s-next-turn
+                                              {:type :conflict/extra-move
+                                               :spec {:asset-id :blade :to-zone :z1
+                                                      :payment :extra-move-momentum}})]
+            (check (str "R5: failed " (name approach)
+                        " move leaves asset in place, forbids Keep & extra movement, allows 1 enemy 1-zone shift")
+                   [:z0
+                    false
+                    true
+                    [:invalid :conflict/cannot-keep-initiative]
+                    [:invalid :conflict/extra-move-forbidden]
+                    [:invalid :conflict/extra-move-forbidden]
+                    [:invalid :conflict/extra-move-forbidden]
+                    :z2
+                    false
+                    [:invalid :conflict/no-pending-shift]
+                    :valid]
+                   [(get-in s-fail [:conflict :asset-zones :blade])
+                    (get-in s-fail [:conflict :can-keep-initiative?])
+                    (get-in s-fail [:conflict :pending-enemy-shift?])
+                    keep-res
+                    extra-move-mom
+                    extra-move-thr
+                    second-move-paid
+                    (get-in s-shifted [:conflict :asset-zones :enemy-guard])
+                    (get-in s-shifted [:conflict :pending-enemy-shift?])
+                    shift-twice
+                    extra-after-turn])))]
+    (check-failed-approach :subtly)
+    (check-failed-approach :boldly)))
+
 (defn -main [& _args]
   (run-ns-main! 'depthcrawl.conflict-test))
