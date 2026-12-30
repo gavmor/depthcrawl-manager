@@ -668,7 +668,8 @@
    :house nil
    :pools {:momentum 0 :threat 0} :bonus-dice 0
    :skill-test-setup {:skill nil :drive nil :difficulty 1
-                      :auto-ones 0 :modifiers [] :impossible? false
+                      :auto-ones 0 :auto-one-credits [] :next-auto-one-id 1
+                      :modifiers [] :impossible? false
                       :must-change-drive? false
                       :contradicted-drive nil
                       :challenge-override-drive nil}
@@ -733,18 +734,23 @@
                :pools (or (:pools party) (:pools base))
                :bonus-dice (or (:bonus-dice party) 0)
                :rng (or (:rng party) (:rng base))
-               :skill-test-setup (merge (:skill-test-setup base)
-                                        (:skill-test-setup party))
+               :skill-test-setup (let [merged (merge (:skill-test-setup base)
+                                                     (:skill-test-setup party))
+                                       credits (vec (:auto-one-credits merged))]
+                                   (assoc merged
+                                          :auto-one-credits credits
+                                          :auto-ones (count credits)))
                :extended-tests (or (:extended-tests party) {})
                :scene-traits (vec (:scene-traits party))
                :traits (vec (:traits party))
                :next-trait-id (or (:next-trait-id party) 1)
                :pending-test (let [pt (:pending-test party)]
                                (if (and (vector? pt) (= 2 (count pt))
-                                        (contains? #{:declared :contradicted :resolved} (first pt))
+                                        (contains? #{:declared :contradicted :rolled :resolved} (first pt))
                                         (map? (second pt))
                                         (contains? (:characters party) (:actor-id (second pt)))
-                                        (= (= :resolved (first pt)) (contains? (second pt) :result)))
+                                        (= (contains? #{:rolled :resolved} (first pt))
+                                           (contains? (second pt) :result)))
                                  pt nil))
                :pool-ledger (vec (:pool-ledger party))
                :next-ledger-seq (or (:next-ledger-seq party) 1)

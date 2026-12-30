@@ -640,6 +640,10 @@
         seen (or (:seen-teach-keys ui) #{})]
     (if (nil? t)
       {:state :none :can-declare? (some? (:active-id party))
+       :scene-talents (mapv facade-row
+                            (descriptors/rows-for-phase
+                             (ptest/descriptor-registry dataset party)
+                             :scene dataset party nil seen))
        :traits (trait-strip dataset party ui)}
       {:state tg
        :test t
@@ -718,6 +722,15 @@
                            (descriptors/rows-for-phase
                             (ptest/descriptor-registry dataset party)
                             :declared dataset party t seen)))
+       :rolled-menu (when (= :rolled tg)
+                      (mapv facade-row
+                            (descriptors/rows-for-phase
+                             (ptest/descriptor-registry dataset party)
+                             :rolled dataset party t seen)))
+       :scene-talents (mapv facade-row
+                            (descriptors/rows-for-phase
+                             (ptest/descriptor-registry dataset party)
+                             :scene dataset party t seen))
        :spend-menu (when (= :resolved tg)
                      (mapv facade-row
                            (concat
@@ -748,6 +761,9 @@
        :banked-items (banked-strip dataset party ui)
        :traits (trait-strip dataset party ui)
        :result (:result t)
+       :commit-notes (vec (concat (when-let [s (:continuation-skipped t)]
+                                    [(:msg s)])
+                                  (keep :msg (:skipped-addons t))))
        :surplus-spends (:surplus-spends t)})))
 
 (defn conflict-pane

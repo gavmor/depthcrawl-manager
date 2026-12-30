@@ -775,8 +775,18 @@
       (view-descriptor-rows (:price-menu pt) :char)
       [:row
        (act :test-resolve "Roll declared test" (char-cmd {:type :test/resolve}))
+       (act :test-roll "Roll (post-roll choices)" (char-cmd {:type :test/roll}))
        (act :test-cancel "Cancel test (refund prices)"
             (char-cmd {:type :test/cancel}))]])
+
+   :rolled
+   (fn [pt _ctx]
+     [:seq
+      [:text (str "Rolled (pre-commit): dice " (pr-str (get-in pt [:result :dice]))
+                  " -> " (get-in pt [:result :successes]) " successes vs Difficulty "
+                  (get-in pt [:result :difficulty])
+                  (if (get-in pt [:result :passed?]) " [PASS]" " [fail]"))]
+      (view-descriptor-rows (:rolled-menu pt) :char)])
 
    :resolved
    (fn [pt _ctx]
@@ -786,6 +796,7 @@
                   " successes " (get-in pt [:result :successes])
                   " difficulty " (get-in pt [:result :difficulty])
                   " surplus " (get-in pt [:result :excess-successes]))]
+      (mapv (fn [note] [:amber note]) (:commit-notes pt))
       (keep (fn [participant]
               (when-let [r (:result participant)]
                 [:text (str "Participant " (name (:actor-id participant))
@@ -797,10 +808,11 @@
       (keep (fn [spend]
               (when (and (= :obtain-information (:on spend))
                          (not (:refunded? spend)))
-                (act (kw-id "refund-obtain-info-" (:seq spend))
+                (act (kw-id "refund-obtain-info-" (or (:spend-id spend) (:seq spend)))
                      "Refund obtain information (GM cannot answer)"
-                     (char-cmd {:type :test/refund-obtain-info
-                                :ledger-seq (:seq spend)}))))
+                     (char-cmd (cond-> {:type :test/refund-obtain-info}
+                                 (:spend-id spend) (assoc :spend-id (:spend-id spend))
+                                 (:seq spend) (assoc :ledger-seq (:seq spend)))))))
             (:surplus-spends pt))
       (act :test-clear "Clear resolved test" (char-cmd {:type :test/clear}))])})
 
@@ -811,6 +823,8 @@
     [:seq
      [:sep]
      [:text "Pending test"]
+     (when (seq (:scene-talents pt))
+       (view-descriptor-rows (:scene-talents pt) :char))
      (when state-view
        (state-view pt {:ui (:ui slice)}))
      (view-banked-strip (:banked-items pt))
@@ -899,17 +913,6 @@
      (when (and r (:valid? r) (not (:passed? r)))
        (act :succeed-at-cost "Succeed at a Cost (+1 Complication)"
             (char-cmd {:type :pool/succeed-at-cost})))
-     (when (and r (:valid? r))
-       [:row
-        (each-idx (:dice r)
-                  (fn [idx die]
-                    (act (kw-id "reroll-die-" idx)
-                         (str "Reroll die " (inc idx) " (" die
-                              ") - Determination")
-                         (spend-cmd ui :reroll {:reroll-indices [idx]}))))
-        (act :reroll-all "Reroll all dice - Determination"
-             (spend-cmd ui :reroll
-                        {:reroll-indices (vec (range (count (:dice r))))}))])
      (when r
        (if (:valid? r)
          [:seq
@@ -996,17 +999,24 @@
                                       (name (:side c)) "] " (name (:status c))
                                       "  Defeat " (get-in c [:defeat-track :label]))]
                           (when (:can-resist-defeat? c)
-                            [:row
-                             (act (kw-id "resist-defeat-mom-" (:id c))
-                                  (str ">> Resist Defeat " (:label c) " ("
-                                       (:resist-defeat-cost c) " Momentum) <<")
-                                  {:cmd :conflict :op :resist-defeat
-                                   :target-id (:id c) :payment-type :momentum})
-                             (act (kw-id "resist-defeat-thr-" (:id c))
-                                  (str "Resist Defeat " (:label c) " (+"
-                                       (:resist-defeat-cost c) " Threat)")
-                                  {:cmd :conflict :op :resist-defeat
-                                   :target-id (:id c) :payment-type :threat})])])
+                            (if (= :enemy (:side c))
+                              [:row
+                               (act (kw-id "resist-defeat-thr-" (:id c))
+                                    (str ">> Resist Defeat " (:label c) " (Spend "
+                                         (:resist-defeat-cost c) " Threat) <<")
+                                    {:cmd :conflict :op :resist-defeat
+                                     :target-id (:id c) :payment-type :threat})]
+                              [:row
+                               (act (kw-id "resist-defeat-mom-" (:id c))
+                                    (str ">> Resist Defeat " (:label c) " ("
+                                         (:resist-defeat-cost c) " Momentum) <<")
+                                    {:cmd :conflict :op :resist-defeat
+                                     :target-id (:id c) :payment-type :momentum})
+                               (act (kw-id "resist-defeat-thr-" (:id c))
+                                    (str "Resist Defeat " (:label c) " (+"
+                                         (:resist-defeat-cost c) " Threat)")
+                                    {:cmd :conflict :op :resist-defeat
+                                     :target-id (:id c) :payment-type :threat})]))])
                        (:combatants card))
                  (mapv (fn [a]
                          (if (:defensive? a)

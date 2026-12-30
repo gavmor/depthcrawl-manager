@@ -324,7 +324,15 @@
                     :route (or (:route spec) :declared)
                     :kind (or (:kind spec) :trait))
         block (validate-spec party spec)
-        price (route-price (:route spec))]
+        base-price (route-price (:route spec))
+        payer (if (= :gm-threat-spend (:route spec))
+                {:side :enemy :pool-access [:pool/party :threat] :pool :threat}
+                (pools/payer-for party (or (:actor-id spec) (:active-id party))))
+        pside (pools/pool-side payer)
+        price (when base-price
+                (if (= :gm-threat-spend (:route spec))
+                  base-price
+                  (assoc base-price :pool (:pool payer))))]
     (cond
       block [:invalid block]
       (and (= :talent (:route spec))
@@ -338,8 +346,11 @@
                     (get-in spec [:trigger :waived?]))))
       (invalid :trait/no-trigger
                "Hidden Motives creates its trait when an opponent fails (or the GM waives that roll); record the trigger.")
+      (and price (not (:price-override? spec)) (pools/pool-access-none? payer))
+      (invalid :pool/no-pool-access
+               "Allied NPC has no pool access without player agreement.")
       (and price (not (:price-override? spec))
-           (< (get-in party [:pools (:pool price)] 0)
+           (< (pools/available-for-spend party (:pool price) pside)
               (:amount price)))
       (invalid :pool/insufficient
                (str "Need " (:amount price) " "
@@ -393,9 +404,10 @@
                         party)]
             [:valid (assoc party :last-trait trait)])
           (v/result-bind
-           (pools/ledger-apply
+           (pools/spend-with-fresh
             party {:pool (:pool price)
-                   :delta (descriptors/price-delta price)
+                   :amount (:amount price)
+                   :side pside
                    :reason :create-trait
                    :label (str "Create trait: " (:label spec))
                    :source {:kind :named-trait
@@ -403,12 +415,12 @@
                             :scope (:scope spec)}
                    :actor-id (:actor-id spec)})
            (fn [p]
-             (let [seq-n (:seq (peek (:pool-ledger p)))
+             (let [ledger-added? (> (count (:pool-ledger p))
+                                    (count (:pool-ledger party)))
+                   seq-n (when ledger-added? (:seq (peek (:pool-ledger p))))
                    [p2 trait] (add-trait
-                               p (assoc-in spec
-                                           [:provenance
-                                            :ledger-seq]
-                                           seq-n))]
+                               p (cond-> spec
+                                   seq-n (assoc-in [:provenance :ledger-seq] seq-n)))]
                [:valid (assoc p2 :last-trait trait)]))))))))
 
 ;; ---------- descriptors: creation rows on existing surfaces ----------
@@ -435,10 +447,21 @@
 (defn- create-guard [route]
   (fn [_ party ctx]
     (let [spec (spec-of party ctx route)
-          price (route-price route)]
+          base-price (route-price route)
+          payer (if (= :gm-threat-spend route)
+                  {:side :enemy :pool-access [:pool/party :threat] :pool :threat}
+                  (pools/payer-for party (:actor-id spec)))
+          pside (pools/pool-side payer)
+          price (when base-price
+                  (if (= :gm-threat-spend route)
+                    base-price
+                    (assoc base-price :pool (:pool payer))))]
       (or (validate-spec party spec)
+          (when (and price (pools/pool-access-none? payer))
+            {:code :pool/no-pool-access
+             :msg "Allied NPC has no pool access without player agreement."})
           (when (and price
-                     (< (get-in party [:pools (:pool price)] 0)
+                     (< (pools/available-for-spend party (:pool price) pside)
                         (:amount price)))
             {:code :pool/insufficient
              :msg (str "Need " (:amount price) " "

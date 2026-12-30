@@ -14,7 +14,7 @@
     :extra-zone :extra-move :attack-bonus :talent-effect
     :determination-spend :determination-gain
     :scene-decay :session-lifecycle :adventure-start :gm-adjustment :reroll
-    :house-trait})
+    :house-trait :addon-skipped :continuation-skipped})
 
 (defn- pool-value [party pool actor-id]
   (case pool
@@ -104,7 +104,9 @@
                              :momentum/insufficient :pool/insufficient)
                      :pool pool :needed (- delta) :available before
                      :msg "Insufficient pool."}]
-          (let [after (v/clamp raw lo hi)
+          (let [after (if (= :surplus-overflow reason)
+                        before
+                        (v/clamp raw lo hi))
                 applied (- after before)
                 entry {:pool pool :delta delta :applied applied
                        :before before :after after :reason reason
@@ -138,6 +140,252 @@
                             :source (or source {:kind :skill-test})
                             :actor-id actor-id})
            [:valid p]))))))
+
+(defn fresh-for-side
+  "Pending unbanked fresh Momentum available to `side` (:pc or :enemy)."
+  [party side]
+  (let [fm (:fresh-momentum party)]
+    (if (and fm (= side (:side fm)) (pos? (or (:amount fm) 0)))
+      (:amount fm)
+      0)))
+
+(defn- fresh-eligible? [pool side]
+  (or (= pool :fresh-momentum)
+      (and (= pool :momentum) (= side :pc))
+      (and (= pool :threat) (= side :enemy))))
+
+(defn available-for-spend
+  "Total spendable balance for `pool` by `side`, including matching-side
+   unbanked `:fresh-momentum` (drawn first, never double-counted).
+   Returns 0 when `pool` or `side` is nil/`:none`."
+  [party pool side]
+  (if (or (nil? pool) (nil? side) (= :none side))
+    0
+    (let [fresh (if (fresh-eligible? pool side)
+                  (fresh-for-side party side)
+                  0)]
+      (if (= pool :fresh-momentum)
+        fresh
+        (+ fresh (pool-value party pool nil))))))
+
+(defn payer-for
+  "Resolve allegiance (`:side`) separately from typed spending access (`:pool-access`):
+   - PCs: `{:side :pc :pool-access [:pool/party :momentum] :pool :momentum}`
+   - Allied NPCs with player agreement (`:party-momentum-agreed?` or
+     `:use-party-momentum?`): `{:side :ally :pool-access [:pool/party :momentum] :pool :momentum}`
+   - Allied NPCs without player agreement: `{:side :ally :pool-access [:pool/none] :pool nil}`
+     (cannot spend PC Momentum or GM Threat; surplus is lost per provisional ruling)
+   - Opposing/enemy NPCs (including `:npc?` characters with no explicit `:side` and
+     no player agreement, matching `conflict/normalize-combatant`):
+     `{:side :enemy :pool-access [:pool/party :threat] :pool :threat}`"
+  ([party actor-id] (payer-for party actor-id nil))
+  ([party actor-id explicit-side]
+   (let [ch (get (:characters party) actor-id)
+         combatant (get-in party [:conflict :combatants actor-id])
+         c-side (:side combatant)
+         raw-side (or explicit-side c-side (:side ch))
+         agreed? (boolean (or (:party-momentum-agreed? ch)
+                              (:use-party-momentum? ch)
+                              (:party-momentum-agreed? combatant)
+                              (:use-party-momentum? combatant)))
+         npc? (boolean (or (:npc? ch) (:non-pc? ch)
+                           (:npc? combatant) (:non-pc? combatant)
+                           (= :ally raw-side)))]
+     (cond
+       (= :enemy raw-side)
+       {:side :enemy :pool-access [:pool/party :threat] :pool :threat}
+       (and npc? (nil? raw-side) (not agreed?))
+       {:side :enemy :pool-access [:pool/party :threat] :pool :threat}
+       npc?
+       (if agreed?
+         {:side :ally :pool-access [:pool/party :momentum] :pool :momentum}
+         {:side :ally :pool-access [:pool/none] :pool nil})
+       :else
+       {:side :pc :pool-access [:pool/party :momentum] :pool :momentum}))))
+
+(defn pool-access-none?
+  "True when payer has no pool spending access (`[:pool/none]`)."
+  [payer]
+  (= [:pool/none] (:pool-access payer)))
+
+(defn pool-side
+  "Map a payer map, typed `:pool-access` vector, or legacy pool-side keyword
+   (`:pc`/`:enemy`) to the fresh-momentum/spend pool side (`:pc` for
+   `[:pool/party :momentum]`, `:enemy` for `[:pool/party :threat]`, `nil` for
+   `[:pool/none]`, `:ally`, or `nil`). Never defaults `nil` to `:pc`."
+  [payer-or-access]
+  (let [access (if (map? payer-or-access)
+                 (:pool-access payer-or-access)
+                 payer-or-access)]
+    (cond
+      (= [:pool/party :momentum] access) :pc
+      (= [:pool/party :threat] access)   :enemy
+      (= :pc access)                     :pc
+      (= :enemy access)                  :enemy
+      :else                              nil)))
+
+;; ---------- paid automatic-1 credits (Round 5) ----------
+
+(defn auto-one-credits
+  "Paid Determination automatic-1 credits `{:id :owner-id :drive}`."
+  [party]
+  (vec (get-in party [:skill-test-setup :auto-one-credits])))
+
+(defn matching-auto-one-credits
+  "Paid automatic-1 credits owned by `owner-id` for `drive`."
+  [party owner-id drive]
+  (filterv #(and (= owner-id (:owner-id %))
+                 (= drive (:drive %)))
+           (auto-one-credits party)))
+
+(defn add-auto-one-credit
+  "Append one paid automatic-1 credit for `(owner-id, drive)` and keep the
+   derived `:auto-ones` readout synchronized to `(count credits)`."
+  [party owner-id drive]
+  (let [setup (or (:skill-test-setup party) {})
+        next-id (or (:next-auto-one-id setup) 1)
+        credits (conj (vec (:auto-one-credits setup))
+                      {:id (keyword (str "a1-" next-id))
+                       :owner-id owner-id
+                       :drive drive})]
+    (assoc party :skill-test-setup
+           (assoc setup
+                  :drive drive
+                  :auto-one-credits credits
+                  :next-auto-one-id (inc next-id)
+                  :auto-ones (count credits)))))
+
+(defn consume-auto-one-credits
+  "Remove only the paid automatic-1 credits in `credit-ids`, leaving credits
+   for other actors, other drives, or later Determination spends untouched."
+  [party credit-ids]
+  (let [id-set (set credit-ids)]
+    (if (empty? id-set)
+      party
+      (let [setup (or (:skill-test-setup party) {})
+            remaining (vec (remove #(contains? id-set (:id %))
+                                   (:auto-one-credits setup)))]
+        (assoc party :skill-test-setup
+               (assoc setup
+                      :auto-one-credits remaining
+                      :auto-ones (count remaining)))))))
+
+(defn fresh-window-open?
+  "True when the pending outcome window for `test-id` has not yet closed."
+  [party test-id]
+  (and (some? test-id) (= test-id (:fresh-window-test-id party))))
+
+(defn record-test-surplus
+  "Record freshly generated Momentum from a committed test for `payer-or-side`:
+   - `[:pool/party :momentum]` (PC or agreed allied NPC): banks up to the
+     6-Momentum pool cap immediately and holds any overflow above 6 in
+     `:fresh-momentum` until the outcome window closes.
+   - `[:pool/party :threat]` / `:enemy`: holds all surplus in `:fresh-momentum`
+     for immediate enemy spends, banking any remainder into Threat when the
+     window closes.
+   - `[:pool/none]` (unagreed allied NPC): surplus is lost (provisional
+     ruling — never banks into GM Threat or PC Momentum)."
+  [party surplus payer-or-side source actor-id label]
+  (let [party (ensure-ledger party)
+        test-id (:test-id source)
+        pside (pool-side payer-or-side)]
+    (cond
+      (or (nil? surplus) (not (pos? surplus)) (nil? pside))
+      [:valid (dissoc party :fresh-momentum :fresh-window-test-id)]
+      (= :enemy pside)
+      [:valid (assoc party
+                     :fresh-window-test-id test-id
+                     :fresh-momentum
+                     {:amount surplus :side :enemy
+                      :source (or source {:kind :skill-test})
+                      :actor-id actor-id
+                      :label (or label "Enemy surplus")})]
+      :else
+      (let [cur (pool-value party :momentum nil)
+            banked (min surplus (max 0 (- 6 cur)))
+            overflow (- surplus banked)]
+        (v/result-bind
+         (if (pos? banked)
+           (ledger-apply party {:pool :momentum :delta banked
+                                :reason :surplus-banked
+                                :label (or label "Surplus banked")
+                                :source (or source {:kind :skill-test})
+                                :actor-id actor-id})
+           [:valid party])
+         (fn [p]
+           [:valid (if (pos? overflow)
+                     (assoc p
+                            :fresh-window-test-id test-id
+                            :fresh-momentum
+                            {:amount overflow :side :pc
+                             :source (or source {:kind :skill-test})
+                             :actor-id actor-id
+                             :label (or label "Fresh Momentum overflow")})
+                     (-> p
+                         (dissoc :fresh-momentum)
+                         (assoc :fresh-window-test-id test-id)))]))))))
+
+(defn spend-with-fresh
+  "Spend `amount` for `side` (or typed `:pool-access`) on `pool`, drawing
+   matching-side `:fresh-momentum` first and the remainder from `ledger-apply`.
+   Validates pool access and total affordability before mutating either balance.
+   Never defaults `nil` / `[:pool/none]` to `:pc`."
+  [party {:keys [pool amount side pool-access reason label source actor-id]}]
+  (let [party (ensure-ledger party)
+        pside (pool-side (or pool-access side))
+        avail (available-for-spend party pool pside)]
+    (cond
+      (nil? pside)
+      [:invalid {:code :pool/no-pool-access
+                 :msg "Actor has no pool access."}]
+      (not (and (integer? amount) (pos? amount)))
+      [:invalid {:code :ledger/bad-delta :msg "Spend amount must be positive."}]
+      (< avail amount)
+      [:invalid {:code (if (= pool :momentum)
+                         :momentum/insufficient :pool/insufficient)
+                 :pool pool :needed amount :available avail
+                 :msg "Insufficient pool."}]
+      :else
+      (let [fresh (if (fresh-eligible? pool pside)
+                    (fresh-for-side party pside)
+                    0)
+            use-fresh (min amount fresh)
+            rem-pool (- amount use-fresh)
+            p1 (if (pos? use-fresh)
+                 (let [left (- fresh use-fresh)]
+                   (if (pos? left)
+                     (assoc-in party [:fresh-momentum :amount] left)
+                     (dissoc party :fresh-momentum)))
+                 party)]
+        (if (pos? rem-pool)
+          (ledger-apply p1 {:pool pool :delta (- rem-pool)
+                            :reason reason :label label
+                            :source (cond-> (or source {:kind :spend})
+                                      (pos? use-fresh)
+                                      (assoc :fresh-momentum-used use-fresh))
+                            :actor-id actor-id})
+          [:valid p1])))))
+
+(defn close-fresh-momentum
+  "Close any pending `:fresh-momentum` window:
+   - :enemy remainder banks into Threat via `ledger-apply`.
+   - :pc unspent overflow logs `:surplus-overflow` (applied 0) and expires."
+  [party]
+  (let [fm (:fresh-momentum party)
+        p0 (dissoc party :fresh-momentum :fresh-window-test-id)]
+    (if (or (nil? fm) (not (pos? (or (:amount fm) 0))))
+      [:valid p0]
+      (if (= :enemy (:side fm))
+        (ledger-apply p0 {:pool :threat :delta (:amount fm)
+                          :reason :surplus-banked
+                          :label "Enemy surplus banked to Threat"
+                          :source (or (:source fm) {:kind :skill-test})
+                          :actor-id (:actor-id fm)})
+        (ledger-apply p0 {:pool :momentum :delta (:amount fm)
+                          :reason :surplus-overflow
+                          :label "Surplus overflowed Momentum cap"
+                          :source (or (:source fm) {:kind :skill-test})
+                          :actor-id (:actor-id fm)})))))
 
 (defn ledger-invariants-hold? [party]
   (let [party (ensure-ledger party)

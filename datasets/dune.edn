@@ -1378,8 +1378,8 @@
     ;; rulebook prose in the public dataset.
     :talents [
       {:id :advisor :label "Advisor" :param-type :skill
-       :summary "An ally you advise in the bound skill may reroll, free, once per test."
-       :effects [{:kind :reroll :phase :resolved}]}
+       :summary "An ally you advise in the bound skill may reroll a single d20, free, once per test."
+       :effects [{:kind :reroll :phase :rolled :single-die? true}]}
       {:id :bold :label "Bold" :param-type :skill
        :summary "Bold approaches with the bound skill are easier."
        :effects [{:kind :difficulty-contribution :phase :declared
@@ -1423,10 +1423,11 @@
                   :skill-substitution :param
                   :price {:pool :momentum :direction :spend :amount 2}}]}
       {:id :pranabindu :label "Prana-Bindu" :param-type nil
-       :summary "Body control: reroll Discipline or Move tests."
-       :effects [{:kind :reroll :phase :resolved
-                  :skills [:discipline :move]
-                  :price {:pool :momentum :direction :spend :amount 1}}]}
+       :summary "Body control: free enabler for physical discipline feats, or free reroll of a single d20 on Discipline/Move."
+       :effects [{:kind :enabler :phase :declared}
+                 {:kind :reroll :phase :rolled
+                  :single-die? true
+                  :skills [:discipline :move]}]}
       {:id :other-memory :label "Other Memory" :param-type nil
        :requirement "undergo agony"
        :summary "Ancestral memory answers past-knowledge questions with automatic successes."
@@ -1463,6 +1464,25 @@
        :gm-granted? true
        :summary "Assume another form; form state lasts the scene unless pinned or replaced. GM-granted where no player talent exists."
        :effects [{:kind :form :phase :declared}]}
+      ;; Batch C (gap 83) talent rows: rulebook-sourced functional summaries,
+      ;; closed structured effect kinds, zero verbatim prose.
+      ;; Note: unsourced table talents (e.g. Crysknife Master) stay out of
+      ;; rulebook data pending layered datasets (#3).
+      {:id :driven :label "Driven" :param-type nil
+       :summary "After spending Determination, roll 1d20 at or under Discipline to regain 1 Determination."
+       :effects [{:kind :determination-regain :phase :resolved :skill :discipline}]}
+      {:id :passive-scrutiny :label "Passive Scrutiny" :param-type nil
+       :summary "Ask one free observation question upon entering a scene."
+       :effects [{:kind :scene-free-question :phase :scene :uses-per-scene 1}]}
+      {:id :subtle-step :label "Subtle Step" :param-type nil
+       :summary "First extra d20 is free on stealthy Move tests and subtle asset moves."
+       :effects [{:kind :enabler :phase :declared}
+                 {:kind :free-bonus-die :phase :declared
+                  :skill :move :approach :subtly :bonus-dice 1}]}
+      {:id :slow-blade :label "Slow Blade" :param-type nil
+       :summary "When buying dice with Momentum on a melee duel or skirmish attack, ignore one enemy asset in the same zone."
+       :effects [{:kind :ignore-enemy-asset :phase :declared
+                  :skill :battle :requires-momentum-die? true :count 1}]}
       {:id :talent-placeholder-01 :label "Talent (placeholder)" :placeholder? true
        :summary "Placeholder talent; the table adjudicates." :effects []}
       {:id :talent-placeholder-02 :label "Talent (placeholder)" :placeholder? true

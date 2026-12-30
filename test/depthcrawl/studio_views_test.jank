@@ -213,6 +213,11 @@
                                         :skill :battle :drive :duty
                                         :base-difficulty 2 :comp-level 1 :focus? true})
         pt-contra   (pe! pt-declared ds {:type :test/rule-statement :ruling :contradicts})
+        pt-rolled   (-> pt-declared
+                        (assoc :pool-policy {:determination-form :convert-die-auto-one})
+                        (update-in [:characters (:active-id pt-declared) :talents]
+                                   conj {:id :passive-scrutiny})
+                        (pe! ds {:type :test/roll :dice [4 20]}))
         pt-resolved (pe! pt-declared ds {:type :test/resolve})
         ;; Projections across all states
         v-launch    (projections/project-all ds s0 (character/new-party)
@@ -237,6 +242,8 @@
         v-char-decl (projections/project-all ds s-deeper pt-declared
                                              (base-ui {:view :character :campaign-active? true}))
         v-char-cont (projections/project-all ds s-deeper pt-contra
+                                             (base-ui {:view :character :campaign-active? true}))
+        v-char-roll (projections/project-all ds s-deeper pt-rolled
                                              (base-ui {:view :character :campaign-active? true}))
         v-char-res  (projections/project-all ds s-deeper pt-resolved
                                              (base-ui {:view :character :campaign-active? true}))
@@ -279,6 +286,8 @@
                          (panes/view-character (:character v-char-decl) 1264.0 784.0))
          (validate-view! "view-character (pending-test :contradicted)"
                          (panes/view-character (:character v-char-cont) 1264.0 784.0))
+         (validate-view! "view-character (pending-test :rolled + convert-die + scene)"
+                         (panes/view-character (:character v-char-roll) 1264.0 784.0))
          (validate-view! "view-character (pending-test :resolved)"
                          (panes/view-character (:character v-char-res) 1264.0 784.0))
          (validate-view! "view-conflict-tab (no active conflict)"

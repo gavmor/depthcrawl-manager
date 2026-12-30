@@ -274,24 +274,24 @@ Promoted 2026-12-28 per `promotion-shortlist.md` Batch C. Nineteen new provenanc
 
 | Moment (episode time) | Scenario | Representable? |
 |---|---|---|
-| E15 one asset move, free attach, zone traits (2:43-6:38) | `ap/ss-e15-one-asset-attach-zone-traits-gap` | Partial: carrier/zone trait yes; second move accepted (gap 78) |
+| E15 one asset move, free attach, zone traits (2:43-6:38) | `ap/ss-e15-one-asset-attach-zone-traits-gap` | Yes (Cluster A): 2nd move blocked (`:conflict/asset-move-limit`) unless paid via `:extra-move-payment` (2M / 1M remote / Threat); same-zone attach/detach free (gap 78 closed) |
 | E15 keep ladder free/2 Momentum/+2 Threat declined (5:38, 32:51) | `ap/ss-e15-keep-price-ladder-declined` | Yes; Threat audited 4 unspent |
 | E15 scout Difficulty 1, 4 successes, colossal search 2+1 (13:44-19:53) | `ap/ss-e15-scout-colossal-search-complication-worn` | Partial: search as obtain-information; hidden/searched state absent (gap 74), pool arithmetic unreconciled |
 | E15 commanded unit 5 v 5 standstill (43:56-48:41) | `ap/ss-e15-commanded-unit-standstill-divergence` | Divergence: plain failure, no HP/tie state (gap 79) |
-| E18 Saba subtle retreat 3 dice, free keep (4:27-5:19) | `ap/ss-e18-saba-subtle-retreat-third-die-gap` | Partial: third die unpriced/unlabelled (gap 80) |
-| E18 carryall, Determination refused, allied Momentum (7:20-9:30) | `ap/ss-e18-carryall-determination-refused-gap` | Partial: one pool, no cargo/interference state (gaps 73/81) |
+| E18 Saba subtle retreat 3 dice, free keep (4:27-5:19) | `ap/ss-e18-saba-subtle-retreat-third-die-gap` | Yes (Cluster A): explicit `:subtle-step` makes first purchased extra d20 free (consumes slot 0 of `[1 2 3]`, max 3 extra; gap 80/83 closed) |
+| E18 carryall, Determination refused, allied Momentum (7:20-9:30) | `ap/ss-e18-carryall-determination-refused-gap` | Partial: non-PC Determination refusal landed (gap 82); faction pools/cargo/interference pending Cluster B (gaps 73/81) |
 | E18 failed subtle, enemy shifts bomber (22:23-23:47) | `ap/ss-e18-failed-subtle-enemy-shifts-bomber` | Shift yes; carried-by-faction immunity absent (gap 81) |
-| E18 raised keep +2 paid spare success + Threat (19:28-22:23) | `ap/ss-e18-raised-keep-mixed-payment-divergence` | Divergence: app charges 2 Threat, invalid at Threat 1 (gap 80) |
-| E18 Determination +1, crysknife -1, total 6 (25:39-27:22) | `ap/ss-e18-determination-plus-one-divergence` | Divergence: app +2 gives 7 (gap 82) |
-| Kanly ep2 Determination converts 20, Driven regain (0:19:35-0:26:07) | `ap/kanly-ep2-determination-converts-twenty-driven-gap` | Partial: complication banked, no Driven/Passive Scrutiny (gap 83) |
-| Kanly ep2 Crysknife Master Momentum on success (0:27:37-0:32:50) | `ap/kanly-ep2-crysknife-master-momentum-on-success-gap` | Partial: surplus only, no talent Momentum (gap 83) |
+| E18 raised keep +2 paid spare success + Threat (19:28-22:23) | `ap/ss-e18-raised-keep-mixed-payment-divergence` | Yes (Cluster A, table divergence `:keep-mixed`): enemy `:fresh-momentum` 1 + Threat 1 reconciled 1→0 atomically via `apply-prices` while PC Momentum stays 0 (gap 80 closed) |
+| E18 Determination +1, crysknife -1, total 6 (25:39-27:22) | `ap/ss-e18-determination-plus-one-divergence` | Yes (Cluster A, table policy `:plus-one`): stated total 6 (gap 82 closed) |
+| Kanly ep2 Determination converts 20, Driven regain (0:19:35-0:26:07) | `ap/kanly-ep2-determination-converts-twenty-driven-gap` | Yes (Cluster A, table policy `:convert-die-auto-one`): `:rolled` convert-die clears 20 complication before commit, Driven regains 1, Passive Scrutiny scene-entry free question (gap 83 closed) |
+| Kanly ep2 Crysknife Master Momentum on success (0:27:37-0:32:50) | `ap/kanly-ep2-crysknife-master-momentum-on-success-gap` | Data-layer gap pending `#3`: engine `:momentum-on-success` (with `:weapon-label` guard) landed, `:crysknife-master` kept out of rulebook `datasets/dune.edn` until layered datasets land |
 | Kanly ep2 disarm Difficulty 4, bite, Poisoned (0:43:23-0:55:35) | `ap/kanly-ep2-disarm-diff-four-complication-bite-poisoned` | Partial: plain test + trait; no contest/defeat state (gap 84) |
-| Kanly ep2 Prana-Bindu enabler, Determination on 17 (1:05:37-1:08:32) | `ap/kanly-ep2-pranabindu-enabler-determination-seventeen-gap` | Partial: enabler vs priced reroll (gap 83) |
+| Kanly ep2 Prana-Bindu enabler, Determination on 17 (1:05:37-1:08:32) | `ap/kanly-ep2-pranabindu-enabler-determination-seventeen-gap` | Yes (Cluster A): `:pranabindu` carries `:enabler` alongside `:reroll` (with single-die `:die-idx` support in `:rolled`; gap 83 closed) |
 | Kanly ep2 Mind Palace Difficulty 0, Sappho die (1:21:57-1:29:27) | `ap/kanly-ep2-mind-palace-diff-zero-sappho-extra-die` | Partial: recall yes; surplus conversion/handoff absent (gap 84) |
 | Garblag b1-s4 mixed conflict espionage first (0:13:02) | `ap/garblag-b1s4-mixed-conflict-espionage-first-gap` | Gap: single type, no breakdown (gap 85); naive M1 overstates, stays red |
 | Garblag b1-s4 post-roll Threat die, complication retained (0:59:53-1:03:16) | `ap/garblag-b1s4-pranabindu-hearing-postroll-threat-die` | Gap: post-roll purchase invalid (gap 86) |
 | Garblag b1-s4 distributed successes 1+3 (1:25:19-1:26:44) | `ap/garblag-b1s4-dayla-distributed-successes-gap` | Gap: surplus banks, no allocation (gap 87) |
-| Garblag b1-s4 Determination +1 to four (2:32:44-2:33:59) | `ap/garblag-b1s4-determination-plus-one-divergence` | Divergence: app +2 gives 5 (gap 82) |
+| Garblag b1-s4 Determination +1 to four (2:32:44-2:33:59) | `ap/garblag-b1s4-determination-plus-one-divergence` | Yes (Cluster A, table policy `:plus-one`): stated total 4 (gap 82 closed) |
 | Garblag b1-s4 2 Threat leg mangled (2:43:57-3:00:41) | `ap/garblag-b1s4-two-threat-leg-mangled` | Partial: debit + wound trait; severity price absent (gap 88) |
 
 ## Coverage expectation

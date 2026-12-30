@@ -30,11 +30,11 @@
 (def phases
   "Closed phase vocabulary: each surface projects only its
    phase's descriptors, filtered by relevance."
-  #{:declared :resolved :conflict-initiative :conflict-asset
+  #{:declared :rolled :resolved :scene :conflict-initiative :conflict-asset
     :banked-item :advancement})
 
 (def directions #{:spend :gain})
-(def pools #{:momentum :threat :determination :advancement})
+(def pools #{:momentum :fresh-momentum :threat :determination :advancement})
 
 (defn valid-price? [price]
   (and (map? price)
@@ -52,6 +52,7 @@
 (defn pool-label [pool]
   (case pool
     :momentum "Momentum"
+    :fresh-momentum "Fresh Momentum"
     :threat "Threat"
     :determination "Determination"
     :advancement "Advancement Points"

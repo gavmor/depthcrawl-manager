@@ -948,11 +948,11 @@ Glass Cannon: first full conflict taught from scratch (ep2), sandworm zone escap
 
 **Evidence.** E15 teach: "You move one asset" per turn, characters attached to assets, attach/detach in the same zone costs no action (4:09-4:26). Naive E15 M1 guessed exactly this limit.
 
-**Current state.** Carrier placement and zone traits exist, attach direction is asset-to-carrier, and a second asset move in one turn is accepted, asserted by `ap/ss-e15-one-asset-attach-zone-traits-gap`.
+**Current state.** **Closed (Batch C Cluster A, 2026-12-29).** `:asset-moves-this-turn` and `:asset-move-limit` (default `1`) live on `:conflict`; a second move in the same turn rejects with `:conflict/asset-move-limit` unless priced `:extra-move-payment` (`:momentum` or `:threat`, **2 Momentum**, or **1** under `:remote-command? true`, surfaced by `:extra-move-momentum`) is paid through `apply-prices`, while same-zone attach/detach stays free and turn/round/initiative transitions reset the counter. Verified by `ap/ss-e15-one-asset-attach-zone-traits-gap`.
 
-**Proposed change.** Per-turn asset-move budget in conflict state with a labelled override price; attach/detach as free same-zone commands.
+**Proposed change.** Landed in Cluster A.
 
-**Priority: Medium-High.**
+**Priority: Medium-High (Closed).**
 
 ## 79. Commanded-unit defeat math
 
@@ -968,11 +968,11 @@ Glass Cannon: first full conflict taught from scratch (ep2), sandworm zone escap
 
 **Evidence.** E18 subtle move rolls 3 dice at Difficulty 2 (4:27-5:19; rule stated E17); enemy keep cost raised +2 by talent (E16), paid as 1 spare success + 1 Threat with Threat audited at 1, warning adds Difficulty paid the same way (19:28-22:23). E15 keep ladder: free after subtle, 2 Momentum standard, +2 Threat offered and declined twice.
 
-**Current state.** Subtle grants free keep only, third die unpriced and unlabelled; `:cost-modifier` charges the whole raised cost in one pool, so the E18 payment is invalid at Threat 1, asserted by `ap/ss-e18-raised-keep-mixed-payment-divergence`.
+**Current state.** **Closed (Batch C Cluster A, 2026-12-29).** RAW subtle moves zero Keep Initiative cost only; `:subtle-step` makes the **first purchased extra d20 free** via explicit `:test/apply-talent` on sneaking (`:move`) or `:subtly` moves, consuming slot `0` of `[1 2 3]` so the next extra die costs `2` (max 3 extra total; verified by `ap/ss-e18-saba-subtle-retreat-third-die-gap`). Raised Keep Initiative uses a real side-scoped `:fresh-momentum` balance (no phantom `:bonus-successes`, zero double-spend, PC Momentum untouched on enemy rolls, enemy remainder banks to Threat on window close) and a single multi-price `apply-prices` pipeline with auto-derived `:keep-mixed` (`:table-divergence? true`, verified by `ap/ss-e18-raised-keep-mixed-payment-divergence`, Threat 1 → 0 and PC Momentum 0).
 
-**Proposed change.** Subtle approach grants a labelled bonus die; initiative descriptors accept mixed payment (bonus successes plus pool) with each part ledgered.
+**Proposed change.** Landed in Cluster A.
 
-**Priority: High** — the shortlist's price-ladder purpose.
+**Priority: High (Closed).**
 
 ## 81. Allied-faction Momentum, interference, vehicle cargo
 
@@ -984,25 +984,25 @@ Glass Cannon: first full conflict taught from scratch (ep2), sandworm zone escap
 
 **Priority: Medium-High.**
 
-## 82. Determination +1 automatic success, unaligned
+## 82. Determination +1 automatic success (table policy)
 
-**Evidence.** E18 Determination spent for one automatic success with no statement check, after season-expiry pressure stated aloud (8:11, 25:56); Garblag b1-s4 "make it four by spending a determination" from 3 successes (2:32:44-2:33:59). Third table form beside Inherit +2 and Kanly automatic-1 die.
+**Evidence.** E18 Determination spent for one automatic success after season-expiry pressure stated aloud (8:11, 25:56); Garblag b1-s4 "make it four by spending a determination" from 3 successes (2:32:44-2:33:59). Third table form beside Inherit +2 and Kanly automatic-1 die.
 
-**Current state.** App Determination is +2 automatic successes, statement-gated. Both moments assert the app total one higher under divergence names; the naive Determination +1 entries stay red by design. Extends gaps 54/58.
+**Current state.** **Closed (Batch C Cluster A, 2026-12-30).** Party `:pool-policy {:determination-form ...}` dispatches via `determination-strategies` (`:plus-two-aligned` default, `:plus-one` opt-in marked `:table-divergence? true`, `:convert-die-auto-one` opt-in marked `:table-divergence? true`). Under the 2026-12-30 rulings, every Determination spend (all policies and Determination `:reroll`) requires an aligned Drive statement (`[:statement :ruling] = :applies`), multiple Determination spends on one test are allowed, and post-roll `:test/convert-die` rejects already-rerolled dice (`:test/die-already-rerolled`). Pre-roll conversion routes through dedicated `:pending-conversion` (no placeholder successes), post-roll conversion runs in `:rolled` (`evaluate-test`), and non-PC actors are rejected with `:determination/non-pc-actor` (RAW). Verified by `ap/ss-e18-determination-plus-one-divergence` (total 6) and `ap/garblag-b1s4-determination-plus-one-divergence` (total 4).
 
-**Proposed change.** Party pool policy for Determination value and statement gating, like the difficulty-raise pricing policy, defaulting to current behaviour.
+**Proposed change.** Landed in Cluster A.
 
-**Priority: Medium-High.**
+**Priority: Medium-High (Closed).**
 
 ## 83. Driven regain, Determination convert-a-die, talent effect kinds
 
-**Evidence.** Kanly ep2 Caelan spends Determination three times: preload automatic 1 converting a rolled 20 so no complication (0:21:54-0:24:02), strike critical with Driven regain (0:51:06-0:55:35), Prana-Bindu critical on a stated 17 with no regain stated (1:05:37-1:07:07). Driven regain is 1d20 at or under Discipline, twice stated. Passive Scrutiny free question, Subtle Step enabler, Crysknife Master Momentum-on-success, Slow Blade, Prana-Bindu as free enabler rather than priced reroll.
+**Evidence.** Kanly ep2 Caelan spends Determination three times: preload automatic 1 converting a rolled 20 so no complication (0:21:54-0:24:02 — transcript verification note: confirm whether declared pre-roll or converted post-roll), strike critical with Driven regain (0:51:06-0:55:35), Prana-Bindu critical on a stated 17 with no regain stated (1:05:37-1:07:07). Driven regain is 1d20 at or under Discipline, twice stated. Passive Scrutiny free question on entering a scene, Subtle Step first extra die free, Crysknife Master Momentum-on-success (table/custom talent), Slow Blade Momentum-only ignore enemy asset, Prana-Bindu as free enabler alongside priced reroll.
 
-**Current state.** App Determination adds +2 and leaves a rolled 20's complication banked; Driven, Passive Scrutiny, Subtle Step, Crysknife Master, and Slow Blade are absent from the catalog; no Momentum-on-success effect kind. Extends gaps 49/54/60/72.
+**Current state.** **Closed for rulebook talents & engine effects (Batch C Cluster A, 2026-12-30); Crysknife Master data entry deferred to `#3`.** Added pre-commit `:rolled` phase (`:test/roll` → `:test/convert-die` / `:test/reroll` → `:test/commit`) sharing pure `evaluate-test`, `:convert-die-auto-one` (dedicated `:pending-conversion` + `:rolled` conversion requiring aligned statement and un-rerolled die, clearing rolled-20 complications with `0 <= die-idx < n` bounds check), `:test/driven-regain` (1d20 <= Discipline, capped at 3, one roll per Determination point spent including prepaid `:automatic-1`), and flat `talent-effect-handlers` for `:scene-free-question` (`:passive-scrutiny`, `:scene/free-question`, 1/scene resetting on `:pool/end-scene`), `:free-bonus-die` (`:subtle-step`, first purchased extra die free), `:ignore-enemy-asset` (`:slow-blade`, Momentum-only melee attack), dual-effect `:pranabindu` (`:enabler` + `:reroll` with optional single-die `:die-idx`), and `:momentum-on-success` (with optional `:weapon-label` guard). `:crysknife-master` is kept out of rulebook `datasets/dune.edn` pending layered datasets (`#3`). Verified by `ap/kanly-ep2-determination-converts-twenty-driven-gap` and `ap/kanly-ep2-pranabindu-enabler-determination-seventeen-gap` (`ap/kanly-ep2-crysknife-master-momentum-on-success-gap` stays a data-layer gap pending `#3`).
 
-**Proposed change.** Convert-a-die Determination form with complication removal, Driven regain command, catalog rows with closed effect kinds including Momentum-on-success and enabler.
+**Proposed change.** Landed in Cluster A (Crysknife Master data entry tracked under `#3`).
 
-**Priority: High** — densest Determination episode in the corpus.
+**Priority: High (Closed; Crysknife Master data deferred to #3).**
 
 ## 84. Espionage contest as plain tests; architect asset handoff
 

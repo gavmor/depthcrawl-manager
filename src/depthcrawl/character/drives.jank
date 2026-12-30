@@ -166,13 +166,10 @@
             applied
             (case effect
               :automatic-1
-              (if (>= (or (:auto-ones setup) 0) 5)
+              (if (>= (count (pools/matching-auto-one-credits party char-id drive)) 5)
                 (invalid :determination/auto-ones-cap
                          "Automatic 1s already fill the pool.")
-                [:valid (assoc party :skill-test-setup
-                               (assoc setup :drive drive
-                                      :auto-ones
-                                      (inc (or (:auto-ones setup) 0))))])
+                [:valid (pools/add-auto-one-credit party char-id drive)])
               :reroll (reroll-effect dataset party ch spec)
               :declaration
               (let [r (apply-trait-declaration ch (:declaration spec))]

@@ -404,13 +404,16 @@
                               :effect :declaration
                               :declaration {:action :add
                                             :trait "Oath"}})
-            rolled (ev rich {:type :char/skill-test :skill skill
-                             :drive drive :difficulty 1
-                             :dice [19 18]})
-            rerolled (spend rolled {:drive drive :aligned? true
+            rolled (-> rich
+                       (ev {:type :test/declare :skill skill
+                            :drive drive :base-difficulty 1})
+                       (ev {:type :test/rule-statement :ruling :applies})
+                       (ev {:type :test/roll :dice [19 18]}))
+            rerolled (spend rolled {:drive drive
                                     :effect :reroll
                                     :reroll-indices [0 1]
                                     :dice [1 2]})
+            committed (ev (second rerolled) {:type :test/commit})
             conflicted (second (conflict/start-conflict
                                 rich {:type :skirmish :zones zones
                                       :asset-zones {:blade :guard}}))
@@ -424,10 +427,9 @@
                     [(det (second decl))
                      (:declared-traits (active (second decl)))])
         (assert-eq! "ADR-003 spend reroll 2->1 refold" [1 [1 2] 2]
-                    [(det (second rerolled))
-                     (get-in (second rerolled)
-                             [:last-skill-test :dice])
-                     (get-in (second rerolled) [:pools :momentum])])
+                    [(det committed)
+                     (get-in committed [:last-skill-test :dice])
+                     (get-in committed [:pools :momentum])])
         (assert-eq! "ADR-003 spend extra-action 2->1 flag" [1 true]
                     [(det (second extra))
                      (get-in (second extra)

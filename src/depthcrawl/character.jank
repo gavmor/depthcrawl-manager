@@ -116,34 +116,63 @@
 (def ensure-ledger pools/ensure-ledger)
 (def ledger-invariants-hold? pools/ledger-invariants-hold?)
 (def bank-surplus pools/bank-surplus)
+(def fresh-for-side pools/fresh-for-side)
+(def available-for-spend pools/available-for-spend)
+(def payer-for pools/payer-for)
+(def pool-access-none? pools/pool-access-none?)
+(def pool-side pools/pool-side)
+(def auto-one-credits pools/auto-one-credits)
+(def matching-auto-one-credits pools/matching-auto-one-credits)
+(def add-auto-one-credit pools/add-auto-one-credit)
+(def consume-auto-one-credits pools/consume-auto-one-credits)
+(def spend-with-fresh pools/spend-with-fresh)
+(def close-fresh-momentum pools/close-fresh-momentum)
 (def default-continuations
   {:skill-test (fn [_dataset party _resolved] [:valid party])})
 (defn configure-pending-test
   "Carry prepaid dice state into a declared pending test without
-   charging the ledger again: legacy bonus dice / auto-ones were
-   already paid for before declaration, allies are precomputed
-   resolution opts. No-op unless a test is [:declared ...].
-   opts {:bonus-bought n :auto-ones n :allies [...]
-         :allow-crossed-drive? bool} (nil values leave fields)."
-  [party {:keys [bonus-bought auto-ones allies
-                 allow-crossed-drive?]}]
+   charging the ledger again: legacy bonus dice were already paid for before
+   declaration (paid auto-one credits are consumed at :test/roll when :applies),
+   allies are precomputed resolution opts, and :extra-move-payment records a
+   paid second-move override inside :debits so cancel and refuse both refund it.
+   No-op unless [:declared ...]."
+  [party {:keys [bonus-bought allies
+                 allow-crossed-drive? extra-move-payment]}]
   (if (not= :declared (first (:pending-test party)))
     party
-    (cond-> party
-      (some? bonus-bought)
-      (assoc-in [:pending-test 1 :dice :bonus-bought] bonus-bought)
-      (some? auto-ones)
-      (assoc-in [:pending-test 1 :dice :auto-ones] auto-ones)
-      (some? allies)
-      (assoc-in [:pending-test 1 :dice :allies] (vec allies))
-      (some? allow-crossed-drive?)
-      (assoc-in [:pending-test 1 :allow-crossed-drive?]
-                (boolean allow-crossed-drive?)))))
+    (let [aid (get-in party [:pending-test 1 :actor-id])]
+      (cond-> party
+        (some? bonus-bought)
+        (assoc-in [:pending-test 1 :dice :bonus-bought] bonus-bought)
+        (some? allies)
+        (assoc-in [:pending-test 1 :dice :allies] (vec allies))
+        (some? allow-crossed-drive?)
+        (assoc-in [:pending-test 1 :allow-crossed-drive?]
+                  (boolean allow-crossed-drive?))
+        (some? extra-move-payment)
+        (-> (assoc-in [:pending-test 1 :extra-move-payment] extra-move-payment)
+            (update-in [:pending-test 1 :debits]
+                       (fn [ds]
+                         (conj (vec ds)
+                               (assoc extra-move-payment
+                                      :reason :extra-move
+                                      :refund-policy :on-cancel
+                                      :actor-id (or (:actor-id extra-move-payment) aid))))))))))
 (def succeed-at-cost pools/succeed-at-cost)
 (def momentum-cap pools/momentum-cap)
 (def bonus-die-costs pools/bonus-die-costs)
 (def apply-trait-declaration drives/apply-trait-declaration)
-(def spend-determination drives/spend-determination)
+(defn spend-determination
+  "Single entry point for Determination spends (direct API and :char/spend-determination):
+   `:effect :reroll` must happen in `:rolled` before commit via `test/handle-determination-reroll`;
+   other effects delegate to `drives/spend-determination`."
+  [dataset party event]
+  (if (= :reroll (:effect event))
+    (if (= :rolled (test/tag party))
+      (test/handle-determination-reroll dataset party (test/test-data party) event)
+      [:invalid {:code :reroll/already-committed
+                 :msg "Determination reroll must happen while the test is rolled, before commit."}])
+    (drives/spend-determination dataset party event)))
 (def resolve-drive-contradiction drives/resolve-drive-contradiction)
 (def recover-drive drives/recover-drive)
 
@@ -187,11 +216,12 @@
    :test/set-feasibility :test/buy-die :test/add-ally :test/remove-ally
    :test/add-automatic-successes :test/voice-compulsion
    :test/remove-automatic-successes :test/rule-statement
-   :test/resolve-contradiction :test/resolve :test/cancel
+   :test/resolve-contradiction :test/roll :test/commit :test/resolve :test/cancel
    :test/succeed-at-cost :test/spend-surplus :test/refund-obtain-info
    :test/clear :test/add-participant :test/remove-participant
    :test/apply-talent :test/apply-house-trait :test/apply-trait
-   :test/reroll :test/failure-consequence])
+   :test/reroll :test/convert-die :test/driven-regain
+   :test/failure-consequence :scene/free-question])
 
 (def ^:private trait-step-events
   [:trait/create :trait/pin :trait/unpin :trait/expire :trait/next-round])
@@ -418,16 +448,20 @@
 
     :pool/end-scene
     (fn [_ _ party _]
-      ;; End Scene: Momentum decays, every unpinned
-      ;; complication lapses, and every unpinned named trait
-      ;; expires (pinned persist visibly).
-      (let [r (pools/ledger-apply
-               party {:pool :momentum :delta -1
+      ;; End Scene: close pending fresh Momentum, reset scene talent
+      ;; budgets (e.g. Passive Scrutiny), decay Momentum, lapse unpinned
+      ;; complications, and expire unpinned scene traits.
+      (let [r (v/result-bind
+               (pools/close-fresh-momentum party)
+               (fn [p0]
+                 (pools/ledger-apply
+                  p0 {:pool :momentum :delta -1
                       :reason :scene-decay :label "End of scene"
-                      :source {:kind :scene} :clamp? true})]
+                      :source {:kind :scene} :clamp? true})))]
         (if (= :valid (first r))
           (assoc (traits/expire-scene-end
                   (banked/expire-unpinned (second r)))
+                 :scene-talent-uses {}
                  :last-result [:valid :end-scene])
           (assoc party :last-result r))))
 
@@ -438,30 +472,34 @@
           (assoc party :last-result
                  [:invalid {:code :pool/bad-player-count
                             :msg "New Adventure needs a positive :player-count."}])
-          (let [target (* 2 pc)
-                cur (get-in party [:pools :threat] 0)
-                r1 (pools/ledger-apply party {:pool :threat
-                                              :delta (- target cur)
-                                              :reason :adventure-start
-                                              :label "New adventure: Threat reset"
-                                              :source {:kind :adventure}
-                                              :clamp? true})]
-            (if (not= :valid (first r1))
-              (assoc party :last-result r1)
-              (let [r2 (reduce (fn [acc [id ch]]
-                                 (v/result-bind
-                                  acc
-                                  (fn [pp]
-                                    (pools/ledger-apply
-                                     pp {:pool :determination
-                                         :delta (- 1 (or (:determination ch) 0))
-                                         :actor-id id
-                                         :reason :adventure-start
-                                         :label "New adventure: Determination refresh"
-                                         :source {:kind :adventure}
-                                         :clamp? true}))))
-                               r1 (:characters party))]
-                (apply-party-result party r2 :new-adventure)))))))
+          (let [r0 (pools/close-fresh-momentum party)]
+            (if (not= :valid (first r0))
+              (assoc party :last-result r0)
+              (let [p0 (second r0)
+                    target (* 2 pc)
+                    cur (get-in p0 [:pools :threat] 0)
+                    r1 (pools/ledger-apply p0 {:pool :threat
+                                               :delta (- target cur)
+                                               :reason :adventure-start
+                                               :label "New adventure: Threat reset"
+                                               :source {:kind :adventure}
+                                               :clamp? true})]
+                (if (not= :valid (first r1))
+                  (assoc party :last-result r1)
+                  (let [r2 (reduce (fn [acc [id ch]]
+                                     (v/result-bind
+                                      acc
+                                      (fn [pp]
+                                        (pools/ledger-apply
+                                         pp {:pool :determination
+                                             :delta (- 1 (or (:determination ch) 0))
+                                             :actor-id id
+                                             :reason :adventure-start
+                                             :label "New adventure: Determination refresh"
+                                             :source {:kind :adventure}
+                                             :clamp? true}))))
+                                   r1 (:characters p0))]
+                    (apply-party-result party r2 :new-adventure)))))))))
 
     :pool/succeed-at-cost
     (fn [_ _ party _]
@@ -480,7 +518,7 @@
     :char/spend-determination
     (fn [_ dataset party event]
       (apply-party-result party
-                          (drives/spend-determination dataset party event)
+                          (spend-determination dataset party event)
                           :determination-spent))
 
     :char/drive-contradiction
@@ -505,10 +543,18 @@
 
     :test/setup
     (fn [_ _ party event]
-      (assoc party
-             :skill-test-setup (merge (:skill-test-setup party)
-                                      (:setup event))
-             :last-result [:valid :skill-test-setup]))
+      (let [setup (:setup event)]
+        (if (and (map? setup)
+                 (or (contains? setup :auto-ones)
+                     (contains? setup :auto-one-credits)
+                     (contains? setup :next-auto-one-id)))
+          (assoc party :last-result
+                 [:invalid {:code :test/unpaid-auto-ones
+                            :msg "Automatic 1s must be paid via Determination credits, not set in :test/setup."}])
+          (assoc party
+                 :skill-test-setup (merge (:skill-test-setup party)
+                                          setup)
+                 :last-result [:valid :skill-test-setup]))))
 
     :extended/start
     (fn [_ _ party event]
