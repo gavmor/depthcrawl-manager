@@ -649,7 +649,15 @@
        (v/result-bind
         (resolve-removal-price dataset party actor-id trait route spec)
         (fn [{:keys [price uses-per-scene]}]
-          (let [base-price price
+          (let [raw-price price
+                ;; Wormsign Quickstart NPC conversion: an opposing NPC's Threat add
+                ;; (e.g. Rapid Recovery +2 Threat) becomes an equal Threat spend (2 Threat).
+                base-price (if (and raw-price
+                                    (= :enemy (:side payer))
+                                    (= :threat (:pool raw-price))
+                                    (= :gain (:direction raw-price)))
+                             (assoc raw-price :direction :spend)
+                             raw-price)
                 price-pool (:pool base-price)
                 price-dir (or (:direction base-price) :spend)
                 price-amt (:amount base-price)
@@ -666,9 +674,10 @@
                        "Opposing NPCs spend Threat instead of party Momentum.")
               (and base-price (= :threat price-pool) (= :gain price-dir)
                    (not (:price-override? spec))
-                   (= :enemy (:side payer)))
-              (invalid :pool/wrong-side
-                       "Opposing NPCs cannot add Threat as a PC cost.")
+                   (= :ally (:side payer))
+                   (not (:gm-override? spec)))
+              (invalid :talent/allied-npc-ruling-required
+                       "Allied NPC Threat-gain talent pricing (e.g. Rapid Recovery) is ambiguous in the rulebooks; requires an explicit GM ruling (:gm-override? true).")
               (and base-price (= :spend price-dir) (not (:price-override? spec))
                    (pools/pool-access-none? payer))
               (invalid :pool/no-pool-access
@@ -682,6 +691,7 @@
               :else
               (let [prov (cond-> {:kind route :actor-id actor-id}
                            (:talent-id spec) (assoc :talent-id (:talent-id spec))
+                           (:gm-override? spec) (assoc :gm-override? true)
                            (:test-id spec) (assoc :test-id (:test-id spec))
                            (:ledger-seq spec) (assoc :ledger-seq (:ledger-seq spec)))]
                 (if (or (nil? base-price) (:price-override? spec))

@@ -916,6 +916,7 @@
                                            :target-zone]))]
             (or (= (:zone trait) actor-zone)
                 (= (:zone trait) intent-zone)))
+    :detached false
     false))
 
 (defn trait-applied? [t trait-id]
@@ -1452,7 +1453,11 @@
                                                :feasibility {:impossible? (boolean (:impossible? cmd))
                                                              :enablers (vec (:enablers cmd))}}
                                         gm-override? (assoc :gm-override? true)
-                                        recovery-met? (assoc :recovery-met? true))
+                                        (and gm-override? (= :remove-trait (:kind intent)))
+                                        (assoc :override-trait-id (:trait-id intent))
+                                        recovery-met? (assoc :recovery-met? true)
+                                        (and recovery-met? (= :remove-trait (:kind intent)))
+                                        (assoc :recovery-trait-id (:trait-id intent)))
                           :dice {:bonus-bought 0 :free-bonus-dice 0 :momentum-dice-bought 0
                                  :bonus-ledger-seqs []
                                  :auto-ones 0
@@ -1481,16 +1486,30 @@
   (let [drive (or (:drive cmd) (:drive t))
         ch (actor party t)
         skill (or (:skill cmd) (:skill t))
-        next-intent (if (contains? cmd :intent) (:intent cmd) (:intent t))
+        prev-intent (:intent t)
+        next-intent (if (contains? cmd :intent) (:intent cmd) prev-intent)
+        prev-tid (when (= :remove-trait (:kind prev-intent)) (:trait-id prev-intent))
+        next-tid (when (= :remove-trait (:kind next-intent)) (:trait-id next-intent))
+        target-changed? (not= prev-tid next-tid)
+        same-remove-target? (and (some? next-tid) (= prev-tid next-tid))
         next-base (if (contains? cmd :base-difficulty)
                     (max 0 (:base-difficulty cmd))
                     (get-in t [:difficulty :base]))
-        gm-override? (or (boolean (:gm-override? cmd))
-                         (boolean (:gm-override? next-intent))
-                         (boolean (get-in t [:difficulty :gm-override?])))
-        recovery-met? (or (boolean (:recovery-met? cmd))
-                          (boolean (:recovery-met? next-intent))
-                          (boolean (get-in t [:difficulty :recovery-met?])))
+        stored-ov-tid (get-in t [:difficulty :override-trait-id])
+        stored-rec-tid (get-in t [:difficulty :recovery-trait-id])
+        explicit-ov? (boolean (or (:gm-override? cmd) (:gm-override? next-intent)))
+        explicit-rec? (boolean (or (:recovery-met? cmd) (:recovery-met? next-intent)))
+        ;; Approvals for :remove-trait are bound to the approved :trait-id; changing
+        ;; the target trait (or switching from a generic test to :remove-trait) never
+        ;; carries over an earlier override/recovery approval onto a different trait.
+        gm-override? (or explicit-ov?
+                         (and same-remove-target?
+                              (boolean (get-in t [:difficulty :gm-override?]))
+                              (or (nil? stored-ov-tid) (= stored-ov-tid next-tid))))
+        recovery-met? (or explicit-rec?
+                          (and same-remove-target?
+                               (boolean (get-in t [:difficulty :recovery-met?]))
+                               (or (nil? stored-rec-tid) (= stored-rec-tid next-tid))))
         remove-block (validate-remove-trait-intent party next-intent next-base gm-override? recovery-met?)]
     (cond
       (not (and (integer? (get (:skills ch) skill))
@@ -1503,10 +1522,19 @@
                      true (assoc :skill skill :drive drive)
                      (contains? cmd :base-difficulty)
                      (assoc-in [:difficulty :base] next-base)
+                     target-changed?
+                     (update :difficulty dissoc :gm-override? :override-trait-id
+                             :recovery-met? :recovery-trait-id)
                      gm-override?
-                     (assoc-in [:difficulty :gm-override?] true)
+                     (update :difficulty
+                             (fn [d]
+                               (cond-> (assoc d :gm-override? true)
+                                 (some? next-tid) (assoc :override-trait-id next-tid))))
                      recovery-met?
-                     (assoc-in [:difficulty :recovery-met?] true)
+                     (update :difficulty
+                             (fn [d]
+                               (cond-> (assoc d :recovery-met? true)
+                                 (some? next-tid) (assoc :recovery-trait-id next-tid))))
                      (contains? cmd :focus?) (assoc :focus? (boolean (:focus? cmd)))
                      (contains? cmd :focus-label) (assoc :focus-label (:focus-label cmd))
                      (contains? cmd :comp-level) (assoc :comp-level (:comp-level cmd))

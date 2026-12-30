@@ -323,9 +323,19 @@
             cap (:uses-per-scene eff)
             used (get-in party [:scene-talent-uses-by-actor actor-id talent-id] 0)
             payer (pools/payer-for party actor-id)
-            resolved-prices (vec (or (:prices eff)
-                                     (when (:price eff) [(:price eff)])
-                                     []))
+            raw-prices (vec (or (:prices eff)
+                                (when (:price eff) [(:price eff)])
+                                []))
+            ;; Opposing NPCs spend Threat instead of Momentum (Core Stilgar statblock:
+            ;; Deliberate Motion spends 1 Threat per complication on Move tests).
+            resolved-prices (if (= :enemy (:side payer))
+                              (mapv (fn [p]
+                                      (if (and (= :momentum (:pool p))
+                                               (= :spend (:direction p)))
+                                        (assoc p :pool :threat)
+                                        p))
+                                    raw-prices)
+                              raw-prices)
             spends-momentum? (some #(and (= :momentum (:pool %)) (= :spend (:direction %)))
                                    resolved-prices)]
         (cond
@@ -346,9 +356,6 @@
           (and cap (>= used cap))
           (invalid :talent/scene-budget-exhausted
                    (str (:label tdef) " is limited to " cap " use(s) per scene per character."))
-          (and spends-momentum? (= :enemy (:side payer)))
-          (invalid :pool/enemy-cannot-spend-momentum
-                   "Opposing NPCs cannot spend party Momentum.")
           (and spends-momentum? (pools/pool-access-none? payer))
           (invalid :pool/no-pool-access
                    "Allied NPC has no pool access without player agreement.")
@@ -394,8 +401,8 @@
                    ;; mixed price never half-charges
                    short (first (filter (fn [p]
                                           (and (= :spend (:direction p))
-                                               (< (if (and (= :momentum (:pool p)) pside)
-                                                    (pools/available-for-spend party :momentum pside)
+                                               (< (if (and (contains? #{:momentum :threat} (:pool p)) pside)
+                                                    (pools/available-for-spend party (:pool p) pside)
                                                     (get-in party [:pools (:pool p)] 0))
                                                   (:amount p))))
                                         prices))]
@@ -409,10 +416,10 @@
                              acc
                              (fn [p]
                                (if (and (= :spend (:direction price))
-                                        (= :momentum (:pool price))
+                                        (contains? #{:momentum :threat} (:pool price))
                                         pside)
                                  (pools/spend-with-fresh
-                                  p {:pool :momentum :amount (:amount price) :side pside
+                                  p {:pool (:pool price) :amount (:amount price) :side pside
                                      :reason (:reason desc) :label label
                                      :source (cond-> {:kind :banked-item
                                                       :item-id (:item-id cmd)

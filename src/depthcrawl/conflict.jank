@@ -2677,13 +2677,14 @@
                                        (not (contains? merged-combatants (:target-id trait))))
                                   (if (:pinned? trait)
                                     ;; Pinned lasting consequence on a dropped combatant: detach
-                                    ;; from stale conflict-local ID so a later unrelated combatant
-                                    ;; reusing that ID never inherits it (Finding #7).
+                                    ;; to :scope :detached so it is preserved as a record without
+                                    ;; colliding with a reused combatant ID OR applying to every
+                                    ;; actor as a :scene trait.
                                     (assoc st :traits
                                            (mapv (fn [t]
                                                    (if (= (:id t) (:id trait))
                                                      (assoc t
-                                                            :scope :scene
+                                                            :scope :detached
                                                             :target-id nil
                                                             :detached-from {:combatant-id (:target-id trait)
                                                                             :conflict-gen (:generation old)})
