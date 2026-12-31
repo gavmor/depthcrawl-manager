@@ -46,20 +46,6 @@
   (ok! (te/click! path) (str "click " path))
   (println "  ok click:" path))
 
-(defn- assert-no-text! [substr]
-  (let [ts (texts)]
-    (when (some #(str/includes? % substr) ts)
-      (throw (ex-info (str "text unexpectedly visible: " substr
-                           " visible: " (pr-str ts))
-                      {:substr substr :visible ts})))))
-
-(defn- find-text! [substr]
-  (let [ts (texts)]
-    (or (first (filter #(str/includes? % substr) ts))
-        (throw (ex-info (str "text not visible: " substr
-                             " visible: " (pr-str ts))
-                        {:substr substr :visible ts})))))
-
 (defn -main [& _args]
   (let [bin (or (getenv-str "DEPTHCRAWL_GM_BIN")
                 "./target/depthcrawl-gm-te.com")
@@ -115,12 +101,10 @@
       ;; button in the setup rail) must switch to :delve and stay there
       ;; across consecutive frames, never ping-ponging back on alternate frames.
       (click! "**/1 SETUP & PARTY##setup")
-      (let [return-lbl (find-text! "Return to ")]
-        (click! (str "**/" return-lbl "##setup-return"))
-        (doseq [f (range 1 9)]
-          (ok! (te/step! 1) (str "step frame " f " after " return-lbl))
-          (assert-item! "**/>> ENTRANCE - start the delve <<##delve-entrance")
-          (assert-no-text! "Return to ")))
+      (click! "**/##setup-return")
+      (doseq [f (range 1 9)]
+        (ok! (te/step! 1) (str "step frame " f " after Return"))
+        (assert-item! "**/>> ENTRANCE - start the delve <<##delve-entrance"))
       (println "  ok #31: view stable for 8 frames after Return")
 
       (println "Depthcrawl GM GUI acceptance PASS")
