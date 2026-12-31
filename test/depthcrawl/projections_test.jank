@@ -9,7 +9,6 @@
             [depthcrawl.conflict :as conflict]
             [studio.labels :as labels]
             [studio.projections :as projections]
-            [kit.ui-facade :as facade]
             [ui.theme :as theme]
             [depthcrawl.test-support :refer [act active check dice dune-dataset
                                              party-event planned-party quiet
@@ -292,7 +291,7 @@
                    (contains? ids :end-scene)
                    (contains? ids :new-session))))
      ;; Law 5: form matches consequence (design-language.md).
-     ;; Tabs are modes only; utilities are actions, never tabs;
+     ;; Tabs are modes only (no :cmd); utilities are actions, never tabs;
      ;; every utility declares its consequence class, and no
      ;; tab id is also a utility id.
      (check "law5 tabs are modes, utilities are actions"
@@ -308,96 +307,21 @@
                             utils (get-in view
                                           [:header :utilities
                                            :items])]
-                        (and (every? #(= :mode (:kind %)) tabs)
-                             (every? #(= :action (:kind %)) utils)
-                             (every? #(contains?
-                                       #{:benign :state-changing
-                                         :destructive}
-                                       (:consequence %))
+                        (and (every? #(and (keyword? (:id %))
+                                           (string? (:label %))
+                                           (boolean? (:active? %))
+                                           (not (contains? % :cmd)))
+                                     tabs)
+                             (every? #(and (keyword? (:id %))
+                                           (string? (:label %))
+                                           (contains?
+                                            #{:benign :state-changing
+                                              :destructive}
+                                            (:consequence %)))
                                      utils)
                              (empty? (filter (set (map :id tabs))
                                              (map :id utils))))))
                     [true false]))
-     ;; Facade: typed constructors + confirm machine.
-     (check "facade nav-tab is mode without cmd"
-            [:mode false nil]
-            (let [t (facade/nav-tab :delve "2 DELVE" true)]
-              [(:kind t) (contains? t :cmd)
-               (facade/check-descriptor t)]))
-     (check "facade check rejects action as mode, no throw"
-            :ui/forbidden-keys
-            (get-in (facade/check-descriptor
-                     (assoc (facade/nav-tab :x "X" false)
-                            :cmd {}))
-                    [:errors 0 :code]))
-     (check "facade prominence field, destructive not primary"
-            [:primary :ui/destructive-primary]
-            [(:prominence (facade/primary :go "Go"
-                                          :state-changing {}))
-             (get-in (facade/check-descriptor
-                      (assoc (facade/destructive :x "X" {})
-                             :prominence :primary))
-                     [:errors 0 :code])])
-     (check "facade structural primary slot"
-            [[] [:ui/primary-in-controls]]
-            [(facade/check-surface
-              (facade/surface
-               (facade/primary :go "Go" :state-changing {})
-               [(facade/benign :save "Save" {})]))
-             (mapv :code
-                   (facade/check-surface
-                    (facade/surface
-                     nil
-                     [(facade/primary :go "Go"
-                                      :state-changing {})])))])
-     (check "facade disclosure ui-key, text/bounded split"
-            [nil nil nil :ui/invalid-bounds]
-            [(facade/check-descriptor
-              (facade/disclosure :math "Math" false
-                                 :ui/roll-math-open?))
-             (facade/check-descriptor
-              (facade/text-input :name "Name" "" {}))
-             (facade/check-descriptor
-              (facade/bounded-numeric :skill "Skill" 6 4 8
-                                      {}))
-             (get-in (facade/check-descriptor
-                      (facade/bounded-numeric :skill "Skill"
-                                              9 4 8 {}))
-                     [:errors 0 :code])])
-     (check "facade confirm gravity constructors"
-            [:arm-relabel :modal]
-            [(:confirm (facade/destructive :x "X" {}))
-             (:confirm (facade/destructive-modal :y "Y" {}))])
-     (check "facade confirm arm then confirm (ms)"
-            [:armed :confirmed]
-            (let [[armed o1] (facade/confirm-click nil :k 0)
-                  [_ o2] (facade/confirm-click armed :k 1000)]
-              [o1 o2]))
-     (check "law6 primary in controls + duplicate ids rejected"
-            [[:ui/primary-in-controls]
-             [:ui/duplicate-control-id]]
-            [(mapv :code (facade/check-surface
-                          (facade/surface nil
-                           [(facade/primary :a "A" :benign {})])))
-             (mapv :code (facade/check-surface
-                          [(facade/benign :a "A" {})
-                           (facade/benign :a "A again" {})]))])
-     (check "law7 simulate-select: destructive confirms, current no-ops"
-            [{:confirm-required :arm-relabel :cmd {:x 1}}
-             nil nil {:cmd {} :value 8}]
-            [(facade/simulate-select
-              (facade/destructive :rm "Remove" {:x 1}) nil)
-             (facade/simulate-select
-              (facade/toggle :t "T" true {:x 2}) true)
-             (facade/simulate-select
-              (facade/nav-tab :delve "Delve" true) nil)
-             (facade/simulate-select
-              (facade/bounded-numeric :s "S" 6 4 8 {}) 99)])
-     (check "facade confirm expiry re-arms (ms)"
-            :armed
-            (let [[armed _] (facade/confirm-click nil :k 0)
-                  [_ o] (facade/confirm-click armed :k 99000)]
-              o))
      ;; Law 4: distinguishability. States differing in
      ;; actionable GM truth never project to identical
      ;; visual-state tokens.

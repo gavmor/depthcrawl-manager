@@ -1,24 +1,16 @@
 (ns depthcrawl.studio-views-test
-  "Headless catamorphism tests (Kit 0.4.11) over all 7 pure `studio.panes/view-*`
-   functions. Uses `kit.ui-tree/collect-descriptors`, `kit.ui-tree/collect-surfaces`,
-   and `kit.ui-tree/fold-tree` directly (zero custom walkers, zero Xvfb) to verify
-   that EVERY interactive control emitted across `:launchpad`, `:hub`, `:delve`,
-   `:character`, and `:conflict` states is a valid `kit.ui-facade` descriptor."
+  "Headless pure projection coverage tests across all studio views and states
+   (`:launchpad`, `:hub`, `:delve`, `:character`, and `:conflict`). Verifies
+   every slice produced by `studio.projections/project-all` across every phase
+   of delve, character creation/advancement, pending test negotiation, house
+   creation, and active conflict without requiring a GUI window."
   (:require [clojure.test :refer [deftest is testing]]
             [depthcrawl.core :as router]
             [depthcrawl.engine :as engine]
-            [depthcrawl.loader :as loader]
             [depthcrawl.test-support :refer [dune-dataset run-ns-main!]]
             [depthcrawl.character :as character]
             [depthcrawl.conflict :as conflict]
-            [kit.ui-facade :as facade]
-            [kit.ui-tree :as ui-tree]
-            [studio.panes :as panes]
             [studio.projections :as projections]))
-
-(def ^:private legacy-control-tags
-  #{:btn :inp :fld :combo :slider :check :tog
-    :primary :escalation :toggle-btn :danger})
 
 (def ^:private dice
   {:loc [10 12] :det [5 5] :evt [10 12] :enc-check 2 :enc [10 12]
@@ -140,58 +132,17 @@
           :show-difficulty-breakdown? true}
          overrides))
 
-(defn- collect-legacy-tags [tree]
-  (ui-tree/fold-tree
-   {:empty      (fn [] [])
-    :leaf       (fn [_] [])
-    :descriptor (fn [_] [])
-    :surface    (fn [_] [])
-    :node       (fn [tag _ child-accs]
-                  (let [rest-tags (reduce into [] child-accs)]
-                    (if (contains? legacy-control-tags tag)
-                      (conj rest-tags tag)
-                      rest-tags)))
-    :seq        (fn [child-accs] (reduce into [] child-accs))}
-   tree))
+(defn- valid-action-row? [row]
+  (let [d (:descriptor row)]
+    (and (map? row)
+         (some? (:id row))
+         (string? (:label row))
+         (map? d)
+         (contains? #{:benign :state-changing :destructive} (:consequence d))
+         (or (not= :destructive (:consequence d))
+             (contains? #{:arm-relabel :modal} (:confirm d))))))
 
-(defn- validate-view!
-  "Runs `kit.ui-tree/collect-descriptors` and `kit.ui-tree/collect-surfaces`
-   over `tree`, asserting every descriptor passes `facade/validate-descriptor`,
-   every surface passes `facade/validate-surface`, and zero legacy tags exist."
-  [label tree & [{:keys [min-descriptors] :or {min-descriptors 1}}]]
-  (let [descs    (ui-tree/collect-descriptors tree)
-        surfaces (ui-tree/collect-surfaces tree)
-        bad-d    (vec (keep (fn [d]
-                              (let [res (facade/validate-descriptor d)]
-                                (when-not (= :valid (first res))
-                                  {:descriptor d :errors (second res)})))
-                            descs))
-        bad-s    (vec (keep (fn [s]
-                              (let [res (facade/validate-surface s)]
-                                (when-not (= :valid (first res))
-                                  {:surface s :errors (second res)})))
-                            surfaces))
-        legacy   (collect-legacy-tags tree)
-        ok?      (and (>= (count descs) min-descriptors)
-                      (empty? bad-d)
-                      (empty? bad-s)
-                      (empty? legacy))]
-    (println (if ok? "ok  " "FAIL")
-             label
-             (str "(" (count descs) " descriptors, "
-                  (count surfaces) " surfaces)"))
-    (when-not ok?
-      (when (< (count descs) min-descriptors)
-        (println "  expected at least" min-descriptors "descriptors, got" (count descs)))
-      (when (seq bad-d)
-        (println "  invalid descriptors:" (pr-str (take 3 bad-d))))
-      (when (seq bad-s)
-        (println "  invalid surfaces:" (pr-str (take 3 bad-s))))
-      (when (seq legacy)
-        (println "  legacy control tags found:" (pr-str legacy))))
-    {:ok? ok? :descs descs :surfaces surfaces}))
-
-(deftest studio-views-catamorphism-test
+(deftest studio-projections-coverage-test
   (let [ds          (dune-dataset)
         s0          (engine/initial-state ds)
         s-entered   (step! ds s0 {:type :action :action :entrance :dice dice})
@@ -203,9 +154,10 @@
                                [{:id :pin-1 :title "Desert Ambush"
                                  :slots [{:title "Sardaukar" :squad-size "1 Squad"
                                           :traits "Veteran" :notes "Attack at dusk"}]}])))
-        s-abstract  (let [w (first (filter #(= :abstract (:mode %)) (vals (:worlds ds))))]
-                      (if w
-                        (let [s1 (step! ds s0 {:type :select-world :world (:id w)})
+        s-abstract  (let [[wid _] (first (filter (fn [[_ w]] (= :abstract (:mode w)))
+                                                 (:worlds ds)))]
+                      (if wid
+                        (let [s1 (step! ds s0 {:type :select-world :world wid})
                               s2 (step! ds s1 {:type :action :action :entrance :dice dice})]
                           s2)
                         (assoc s-deeper :mode :abstract)))
@@ -252,59 +204,68 @@
         v-conf-idle (projections/project-all ds s-deeper rich-party
                                              (base-ui {:view :conflict :campaign-active? true}))
         v-conf-act  (projections/project-all ds s-deeper conf-party
-                                             (base-ui {:view :conflict :campaign-active? true}))
-        checks
-        [(validate-view! "view-header (launchpad)"
-                         (panes/view-header (:header v-launch) 1264.0)
-                         {:min-descriptors 0})
-         (validate-view! "view-header (active hub/delve)"
-                         (panes/view-header (:header v-hub) 1264.0))
-         (validate-view! "view-pinned-strip (expanded)"
-                         (panes/view-pinned-strip (:pinned-scene v-delve) 1264.0))
-         (validate-view! "view-pinned-strip (collapsed)"
-                         (panes/view-pinned-strip
-                          (assoc (:pinned-scene v-delve) :expanded? false) 1264.0))
-         (validate-view! "view-utilities-bar (delve)"
-                         (panes/view-utilities-bar (:utilities-bar v-delve) 1264.0))
-         (validate-view! "view-utilities-bar (conflict)"
-                         (panes/view-utilities-bar (:utilities-bar v-conf-act) 1264.0))
-         (validate-view! "view-setup (launchpad)"
-                         (panes/view-setup (:setup v-launch) 1264.0 784.0))
-         (validate-view! "view-setup (bare missing dataset)"
-                         (panes/view-setup (:setup v-bare) 1264.0 784.0))
-         (validate-view! "view-setup (hub + house + retrain + lounge)"
-                         (panes/view-setup (:setup v-hub) 1264.0 784.0))
-         (validate-view! "view-depthcrawl (pre-delve)"
-                         (panes/view-depthcrawl (:depthcrawl v-pre-delve) 1264.0 784.0))
-         (validate-view! "view-depthcrawl (active + cards + dag)"
-                         (panes/view-depthcrawl (:depthcrawl v-delve) 1264.0 784.0))
-         (validate-view! "view-depthcrawl (expanded map)"
-                         (panes/view-depthcrawl (:depthcrawl v-delve-exp) 1264.0 784.0))
-         (validate-view! "view-depthcrawl (abstract mode)"
-                         (panes/view-depthcrawl (:depthcrawl v-abstract) 1264.0 784.0))
-         (validate-view! "view-character (pending-test :none + sheet + retrain)"
-                         (panes/view-character (:character v-char-none) 1264.0 784.0))
-         (validate-view! "view-character (pending-test :declared)"
-                         (panes/view-character (:character v-char-decl) 1264.0 784.0))
-         (validate-view! "view-character (pending-test :contradicted)"
-                         (panes/view-character (:character v-char-cont) 1264.0 784.0))
-         (validate-view! "view-character (pending-test :rolled + convert-die + scene)"
-                         (panes/view-character (:character v-char-roll) 1264.0 784.0))
-         (validate-view! "view-character (pending-test :resolved)"
-                         (panes/view-character (:character v-char-res) 1264.0 784.0))
-         (validate-view! "view-conflict-tab (no active conflict)"
-                         (panes/view-conflict-tab (:character v-conf-idle) 1264.0 784.0))
-         (validate-view! "view-conflict-tab (active conflict + traits)"
-                         (panes/view-conflict-tab (:character v-conf-act) 1264.0 784.0))]
-        all-descs (reduce into [] (map :descs checks))
-        kinds     (set (map :kind all-descs))
-        req-kinds #{:mode :action :toggle :selection :text-input :bounded-numeric}
-        kinds-ok? (every? #(contains? kinds %) req-kinds)]
-    (testing "every view emits valid ui-facade descriptors"
-      (doseq [c checks]
-        (is (:ok? c))))
-    (testing "descriptor kinds coverage"
-      (is kinds-ok? (str "missing required descriptor kinds: " (pr-str kinds))))))
+                                             (base-ui {:view :conflict :campaign-active? true}))]
+    (testing "launchpad and bare missing-dataset setup projections"
+      (is (= :launchpad (get-in v-launch [:setup :view-state])))
+      (is (false? (get-in v-launch [:header :tabs-visible?])))
+      (is (= [:theme] (mapv :id (get-in v-launch [:header :utilities :items]))))
+      (is (nil? (get-in v-launch [:setup :transit-lounge])))
+      (is (true? (get-in v-bare [:setup :dataset-missing?])))
+      (is (string? (get-in v-bare [:setup :dataset-error]))))
+
+    (testing "hub setup projection (house, roster, transit lounge, lifecycle)"
+      (is (= :hub (get-in v-hub [:setup :view-state])))
+      (is (true? (get-in v-hub [:header :tabs-visible?])))
+      (is (= [:setup :delve :conflict] (mapv :id (get-in v-hub [:header :tabs]))))
+      (is (= [:save :end-scene :new-session :new-adventure :theme]
+             (mapv :id (get-in v-hub [:header :utilities :items]))))
+      (is (some? (get-in v-hub [:setup :transit-lounge])))
+      (is (true? (get-in v-hub [:setup :house :exists?])))
+      (is (seq (get-in v-hub [:setup :house :actions])))
+      (is (every? #(contains? #{:benign :state-changing :destructive} (:consequence %))
+                  (get-in v-hub [:setup :house :actions])))
+      (is (= 2 (count (get-in v-hub [:setup :character :roster])))))
+
+    (testing "delve projections (pre-delve, active, expanded map, pinned scene, abstract)"
+      (is (= :pre-delve (get-in v-pre-delve [:depthcrawl :phase])))
+      (is (= :entrance (get-in v-pre-delve [:depthcrawl :primary-action])))
+      (is (contains? #{:mid-delve :escalation} (get-in v-delve [:depthcrawl :phase])))
+      (is (true? (get-in v-delve [:utilities-bar :visible?])))
+      (is (some? (:pinned-scene v-delve)))
+      (is (= 7 (count (get-in v-delve [:depthcrawl :dag-tiers]))))
+      (is (true? (get-in v-delve-exp [:depthcrawl :map-expanded?])))
+      (is (seq (get-in v-delve-exp [:depthcrawl :depthcrawl-map :nodes])))
+      (is (= :abstract (get-in v-abstract [:depthcrawl :mode]))))
+
+    (testing "character & pending-test projections across all 5 states"
+      (is (= :none (get-in v-char-none [:pending-test :state])))
+      (is (seq (get-in v-char-none [:character :active :advancement :catalog-rows])))
+      (is (every? valid-action-row?
+                  (get-in v-char-none [:character :active :advancement :catalog-rows])))
+      (is (= :declared (get-in v-char-decl [:pending-test :state])))
+      (is (seq (get-in v-char-decl [:pending-test :price-menu])))
+      (is (every? valid-action-row? (get-in v-char-decl [:pending-test :price-menu])))
+      (is (= :contradicted (get-in v-char-cont [:pending-test :state])))
+      (is (false? (get-in v-char-cont [:pending-test :roll-enabled?])))
+      (is (= :rolled (get-in v-char-roll [:pending-test :state])))
+      (is (every? valid-action-row? (get-in v-char-roll [:pending-test :rolled-menu])))
+      (is (= :resolved (get-in v-char-res [:pending-test :state])))
+      (is (every? valid-action-row? (get-in v-char-res [:pending-test :spend-menu]))))
+
+    (testing "conflict projections (idle and active + traits + initiative rows)"
+      (is (nil? (:conflict v-conf-idle)))
+      (is (seq (get-in v-conf-idle [:character :conflict-domains])))
+      (is (true? (get-in v-conf-act [:conflict :active?])))
+      (is (true? (get-in v-conf-act [:utilities-bar :visible?])))
+      (is (seq (get-in v-conf-act [:conflict :zone-cards])))
+      (is (seq (get-in v-conf-act [:conflict :combatants])))
+      (is (every? valid-action-row?
+                  (get-in v-conf-act [:conflict :initiative :pc-rows])))
+      (is (every? valid-action-row?
+                  (get-in v-conf-act [:conflict :initiative :enemy-rows])))
+      (is (seq (get-in v-conf-act [:character :traits :creation-rows])))
+      (is (every? valid-action-row?
+                  (get-in v-conf-act [:character :traits :creation-rows]))))))
 
 (defn -main [& _args]
   (run-ns-main! 'depthcrawl.studio-views-test))
