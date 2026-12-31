@@ -111,8 +111,7 @@
         (click! (str "**/" (first (str/split (str (:label it)) #"##")) "##setup-return")))
       (doseq [f (range 1 9)]
         (ok! (te/step! 1) (str "step frame " f " after Return"))
-        (println "  frame" f (pr-str (texts)))
-        (assert-item! "**/Pin trait##trait-pin"))
+        (assert-text! "Conflict (zones & asset movement)"))
       (println "  ok #31: view stable for 8 frames after Return")
 
       (println "Depthcrawl GM GUI acceptance PASS")
