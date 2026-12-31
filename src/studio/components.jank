@@ -215,23 +215,20 @@
 
 ;; ---------- navigation tabs & pure 2-step destructive confirmation ----------
 
-(defonce ^:private synced-tab-id (atom nil))
+(defonce ^:private tab-sync-memory (atom {}))
 
 (defn tab-bar!
   "Real ImGui tab bar for MODES ONLY via `kit.imgui/nav-tabs!`:
-   tabs navigate, never act. Passes `:sync-id` whenever `active-id`
-   changed programmatically (or on first frame) so Dear ImGui's
-   initial tab-0 default cannot override the active view."
+   tabs navigate, never act. The kit syncs the selected tab whenever
+   `active-id` changes (or on first frame), using caller-owned memory
+   (`tab-sync-memory`, a `{bar-id id}` map), so Dear ImGui's initial
+   tab-0 default cannot override the active view."
   [tabs emit!]
-  (let [active-id (:id (first (filter :active? tabs)))
-        sync?     (and (some? active-id) (not= active-id @synced-tab-id))]
-    (if sync?
-      (do
-        (reset! synced-tab-id active-id)
-        (ui/nav-tabs! "mode-tabs" tabs active-id {:sync-id active-id}))
-      (when-let [next-id (ui/nav-tabs! "mode-tabs" tabs active-id)]
-        (reset! synced-tab-id next-id)
-        (emit! {:cmd :view :view next-id})))))
+  (let [active-id (:id (first (filter :active? tabs)))]
+    (when-let [next-id (ui/nav-tabs! "mode-tabs" tabs active-id
+                                     {:state-atom tab-sync-memory
+                                      :state-key  nil})]
+      (emit! {:cmd :view :view next-id}))))
 
 (def confirm-ttl-ms
   "Confirmation arming timeout in milliseconds (4 seconds)."
