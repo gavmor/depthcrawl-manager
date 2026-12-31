@@ -10,7 +10,8 @@
             [studio.components :as components]
             [studio.panes :as panes]
             [studio.projections :as projections]
-            [kit.diag :as diag])
+            [kit.diag :as diag]
+            [kit.prof :as prof])
   (:include "plot_bridge.hpp")
   (:include "fs_bridge.hpp")
   (:include "cstdlib")
@@ -526,59 +527,74 @@
   ;; Apply folio palette every frame (toggle takes effect
   ;; immediately; style reset is cheap). Kit set_palette owns
   ;; Header-neutral + TabSelected/TabDimmed/TextLink slots.
-  (components/set-theme! (:theme @app-state))
-  (let [style (:imgui-style (components/resolve-palette))
-        bg (:bg style) sf (:surface style)
-        ac (:accent style) tx (:text style)]
-    (set-palette! (boolean (:dark? style))
-                  (nth bg 0) (nth bg 1) (nth bg 2)
-                  (nth sf 0) (nth sf 1) (nth sf 2)
-                  (nth ac 0) (nth ac 1) (nth ac 2)
-                  (nth tx 0) (nth tx 1) (nth tx 2)))
+  (prof/with-scope "depthcrawl/set-palette"
+    (components/set-theme! (:theme @app-state))
+    (let [style (:imgui-style (components/resolve-palette))
+          bg (:bg style) sf (:surface style)
+          ac (:accent style) tx (:text style)]
+      (set-palette! (boolean (:dark? style))
+                    (nth bg 0) (nth bg 1) (nth bg 2)
+                    (nth sf 0) (nth sf 1) (nth sf 2)
+                    (nth ac 0) (nth ac 1) (nth ac 2)
+                    (nth tx 0) (nth tx 1) (nth tx 2))))
   (when (= 0 (:frames @app-state))
-    (debug! "first-frame dataset load")
-    (when (nil? (:dataset @app-state))
-      (when-let [found (initial-dataset)]
-        (swap! app-state assoc :dataset (:dataset found)
-               :dataset-file (:file found)
-               :session (engine/initial-state (:dataset found)))))
-    (swap! app-state
-           (fn [app]
-             (refresh-projections
-              (assoc app :dataset-files (scan-datasets)))))
-    (when (getenv "DEPTHCRAWL_DEMO")
-      (emit! {:cmd :action :action :entrance})
-      (emit! {:cmd :action :action :go-deeper})
-      (when (= :conflict (:view @app-state))
-        (when (empty? (:order (:party @app-state)))
-          (emit! {:cmd :char
-                  :event {:type :party/randomize-agent}}))
-        (emit! {:cmd :conflict :op :start :domain :skirmish})))
-    (when (and (getenv "DEPTHCRAWL_VIEW")
-               (empty? (:order (:party @app-state))))
-      (emit! {:cmd :char :event {:type :party/randomize-agent}})))
+    (prof/with-scope "depthcrawl/first-frame-init"
+      (debug! "first-frame dataset load")
+      (when (nil? (:dataset @app-state))
+        (when-let [found (initial-dataset)]
+          (swap! app-state assoc :dataset (:dataset found)
+                 :dataset-file (:file found)
+                 :session (engine/initial-state (:dataset found)))))
+      (swap! app-state
+             (fn [app]
+               (prof/with-scope "depthcrawl/refresh-projections"
+                 (refresh-projections
+                  (assoc app :dataset-files (scan-datasets))))))
+      (when (getenv "DEPTHCRAWL_DEMO")
+        (prof/with-scope "depthcrawl/demo-actions"
+          (emit! {:cmd :action :action :entrance})
+          (emit! {:cmd :action :action :go-deeper})
+          (when (= :conflict (:view @app-state))
+            (when (empty? (:order (:party @app-state)))
+              (emit! {:cmd :char
+                      :event {:type :party/randomize-agent}}))
+            (emit! {:cmd :conflict :op :start :domain :skirmish}))))
+      (when (and (getenv "DEPTHCRAWL_VIEW")
+                 (empty? (:order (:party @app-state))))
+        (emit! {:cmd :char :event {:type :party/randomize-agent}}))))
   (debug2! "frame" (inc (:frames @app-state)) "view" (:view @app-state) "dataset" (boolean (:dataset @app-state)))
   (swap! app-state update :frames inc)
   (when (nil? (:projections @app-state))
-    (swap! app-state refresh-projections))
-  (let [view (:projections @app-state)
+    (swap! app-state (fn [app]
+                       (prof/with-scope "depthcrawl/refresh-projections"
+                         (refresh-projections app)))))
+  (let [st @app-state
+        view (:projections st)
         vw (viewport-w) vh (viewport-h)
         inner-w (- vw 16.0) inner-h (- vh 16.0)]
+    (prof/data! "depthcrawl_depth##count" (or (get-in st [:session :depth]) 0))
+    (prof/data! "depthcrawl_nodes##count" (count (get-in st [:session :nodes])))
     (when (begin-root "Depthcrawl Manager")
-      (when (= 1 (:frames @app-state)) (debug! "draw header"))
-      (panes/draw-header! (:header view) emit! inner-w)
-      (panes/draw-pinned-strip! (:pinned-scene view) emit!
-                                inner-w)
-      (panes/draw-utilities-bar! (:utilities-bar view) emit!
-                                 inner-w)
-      (when (= 1 (:frames @app-state)) (debug! "draw pane" (:view @app-state)))
-      (case (:view @app-state)
-        :setup (panes/draw-setup! (:setup view) emit!
-                                  inner-w inner-h)
-        :conflict (panes/draw-conflict-tab! (:character view)
-                                            emit! inner-w inner-h)
-        (panes/draw-depthcrawl! (:depthcrawl view) emit!
-                                inner-w inner-h))
+      (when (= 1 (:frames st)) (debug! "draw header"))
+      (prof/with-scope "depthcrawl/draw-header!"
+        (panes/draw-header! (:header view) emit! inner-w))
+      (prof/with-scope "depthcrawl/draw-pinned-strip!"
+        (panes/draw-pinned-strip! (:pinned-scene view) emit!
+                                  inner-w))
+      (prof/with-scope "depthcrawl/draw-utilities-bar!"
+        (panes/draw-utilities-bar! (:utilities-bar view) emit!
+                                   inner-w))
+      (when (= 1 (:frames st)) (debug! "draw pane" (:view st)))
+      (case (:view st)
+        :setup (prof/with-scope "depthcrawl/draw-setup!"
+                 (panes/draw-setup! (:setup view) emit!
+                                    inner-w inner-h))
+        :conflict (prof/with-scope "depthcrawl/draw-conflict-tab!"
+                    (panes/draw-conflict-tab! (:character view)
+                                              emit! inner-w inner-h))
+        (prof/with-scope "depthcrawl/draw-depthcrawl!"
+          (panes/draw-depthcrawl! (:depthcrawl view) emit!
+                                  inner-w inner-h)))
       (end-root))))
 
 (defn -main [& args]
