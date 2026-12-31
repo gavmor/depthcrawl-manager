@@ -102,13 +102,12 @@
       ;; across consecutive frames, never ping-ponging back on alternate frames.
       (click! "**/1 SETUP & PARTY##setup")
       (let [items (ok! (te/gather-items) "gather-items setup")
-            it    (first (filter #(str/includes? (pr-str %) "##setup-return") items))
-            path  (when it (str "**/" (or (:label it) (:name it) (:path it))))]
-        (when-not (and it (or (:label it) (:name it) (:path it)))
-          (throw (ex-info (str "no usable setup-return item; sample: "
-                               (pr-str (take 3 items)) " found: " (pr-str it))
-                          {:item it})))
-        (click! path))
+            it    (first (filter #(str/starts-with? (str (:label %)) "Return to ") items))]
+        (when-not it
+          (throw (ex-info (str "no Return-to item among: "
+                               (pr-str (remove #(str/blank? (str (:label %))) items)))
+                          {})))
+        (click! (str "**/" (:label it) "##setup-return")))
       (doseq [f (range 1 9)]
         (ok! (te/step! 1) (str "step frame " f " after Return"))
         (assert-item! "**/>> ENTRANCE - start the delve <<##delve-entrance"))
