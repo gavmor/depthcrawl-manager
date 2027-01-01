@@ -97,6 +97,23 @@
       (click! "**/Unpin trait##trait-unpin")
       (assert-item! "**/Pin trait##trait-pin")
 
+      ;; 4. Issue #31 regression: an external view change (the Return-to
+      ;; button in the setup rail; the suite starts in conflict, so it
+      ;; returns there) must switch view and stay put
+      ;; across consecutive frames, never ping-ponging back on alternate frames.
+      (click! "**/1 SETUP & PARTY##setup")
+      (let [items (ok! (te/gather-items) "gather-items setup")
+            it    (first (filter #(str/starts-with? (str (:label %)) "Return to ") items))]
+        (when-not it
+          (throw (ex-info (str "no Return-to item among: "
+                               (pr-str (remove #(str/blank? (str (:label %))) items)))
+                          {})))
+        (click! (str "**/" (first (str/split (str (:label it)) #"##")) "##setup-return")))
+      (doseq [f (range 1 9)]
+        (ok! (te/step! 1) (str "step frame " f " after Return"))
+        (assert-text! "Conflict (zones & asset movement)"))
+      (println "  ok #31: view stable for 8 frames after Return")
+
       (println "Depthcrawl GM GUI acceptance PASS")
       (finally
         (te/disconnect-process!)))))

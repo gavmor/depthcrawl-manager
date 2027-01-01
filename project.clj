@@ -10,7 +10,7 @@
   :jank {:debug? false
          :optimization-level 0}
   :cosmo {:app/name "depthcrawl-manager"
-          :kit/version "0.5.12"
+          :kit/version "0.5.13"
           :binaries [{:name "depthcrawl-gm"
                       :kind :gui
                       :entry studio.core
