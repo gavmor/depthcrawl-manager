@@ -10,7 +10,7 @@
   :resource-paths ["resources"]
   :main cli.core
   :cosmo {:app/name "depthcrawl-manager"
-          :kit/version "0.6.0"
+          :kit/version "0.6.1"
           :binaries [{:name "depthcrawl-gm"
                       :kind :gui
                       :entry studio.core

@@ -36,6 +36,9 @@ HOST="${OS}-${ARCH}"
 # Never trust a checksum fetched from the same mutable GitHub release as the tarball.
 pinned_sha256_for() {
   case "$1:$2" in
+    0.6.1:linux-x86_64)
+      echo "a64eddf4229a9276946e356d6bc1b187f870f9176b7826271eaf0b0df051bd8e"
+      ;;
     0.6.0:linux-x86_64)
       echo "2c9a667428f8e55b67669df3eda56a9497afede0618d5b67ba65c95a304da172"
       ;;
