@@ -2,9 +2,9 @@
 # Quickstart:
 #   mise install
 #   mise run bootstrap   # fetches pinned cljn-cosmo kit + host jank into ~/.cache/cljn-cosmo
-#   lein test            # runs all clojure.test suites in one --no-debug jank process
-#   lein test depthcrawl.engine-test
-#   lein repl            # persistent host jank REPL (~1-2s warm test loops)
+#   mise run test        # runs all clojure.test suites in one --no-debug host jank process
+#   mise run repl        # persistent host jank REPL (~1-2s warm test loops)
+# No Java/Leiningen: kit 0.6 builds and tests via host jank (bin/cosmo).
 
 [settings]
 experimental = true
@@ -12,8 +12,6 @@ experimental = true
 [tools]
 cmake = "3.31.6"
 ninja = "1.12.1"
-java = "temurin-21"
-leiningen = "2.13.1"
 
 [env]
 _.path = ["{{config_root}}/.kit/.toolchain/host-jank/usr/local/bin"]
@@ -26,16 +24,16 @@ description = "Fetch and cache the pinned cljn-cosmo kit + host jank and link ./
 run = "./scripts/bootstrap-kit.sh"
 
 [tasks.test]
-description = "Run unit tests via lein test (single --no-debug jank process)"
+description = "Run unit tests via host jank test-runner (single --no-debug process)"
 depends = ["bootstrap"]
-run = "lein test"
+run = "\"$JANK_BIN\" --no-debug -O 0 -I \"$KIT_DIR/cpp\" --module-path \"src:test:$KIT_DIR/src\" run-main depthcrawl.test-runner"
 
 [tasks.repl]
-description = "Start a persistent host jank REPL via lein repl"
+description = "Start a persistent host jank REPL"
 depends = ["bootstrap"]
-run = "lein repl"
+run = "\"$JANK_BIN\" --no-debug -O 0 -I \"$KIT_DIR/cpp\" --module-path \"src:test:$KIT_DIR/src\" repl"
 
 [tasks.gui-acceptance]
 description = "Run headless GUI acceptance test against ./target/depthcrawl-gm.com"
 depends = ["bootstrap"]
-run = "\"$JANK_BIN\" --no-debug -O 0 --module-path \"src:test:$KIT_DIR/src\" run-main depthcrawl.gui-acceptance-test"
+run = "\"$JANK_BIN\" --no-debug -O 0 -I \"$KIT_DIR/cpp\" --module-path \"src:test:$KIT_DIR/src\" run-main depthcrawl.gui-acceptance-test"

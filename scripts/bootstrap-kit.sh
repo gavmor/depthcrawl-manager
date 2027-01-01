@@ -1,14 +1,8 @@
 #!/usr/bin/env bash
 # Bootstrap the pinned cljn-cosmo prebuilt kit (host jank, kit src, C++ headers)
-# into the shared cache (~/.cache/cljn-cosmo) and symlink ./.kit so `lein test`
-# and `lein repl` work out of the box.
-#
-# Why this script exists in depthcrawl-manager (concrete cljn-cosmo v0.4.12 gap):
-#   - `org.cljn-cosmo/lein-cosmo` is not yet published to Clojars, and
-#   - `lein cosmo` has no kit-only fetch/bootstrap subcommand (only `lein cosmo
-#     build`, which also runs a full APE cross-compile).
-# Once cljn-cosmo exposes its locked installer as a kit-only bootstrap command,
-# this bridge script should be removed in favor of the kit-owned bootstrap.
+# into the shared cache (~/.cache/cljn-cosmo) and symlink ./.kit so
+# `mise run test` and `mise run repl` (host jank, no Java) work out of
+# the box without a cljn-cosmo checkout.
 #
 # Pure bash (no Python), verified against committed per-host SHA-256 pins.
 # Uses flock on $CACHE_DIR/locks/<sha>.lock to serialize concurrent runs of
@@ -42,8 +36,8 @@ HOST="${OS}-${ARCH}"
 # Never trust a checksum fetched from the same mutable GitHub release as the tarball.
 pinned_sha256_for() {
   case "$1:$2" in
-    0.4.12:linux-x86_64)
-      echo "cb6321d65c91aa3f54c3d43849e421e48b744e36bda5e8874dbd86c73b64f546"
+    0.6.0:linux-x86_64)
+      echo "2c9a667428f8e55b67669df3eda56a9497afede0618d5b67ba65c95a304da172"
       ;;
     *)
       echo ""

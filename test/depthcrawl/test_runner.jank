@@ -1,12 +1,12 @@
 (ns depthcrawl.test-runner
   "Auto-discovering single-process clojure.test runner for REPL TDD loops and
    direct host-jank fallback. Scans `test/` recursively for `*_test.jank` files
-   (matching `lein test` discovery and `cljn-cosmo`'s `kit.test-runner`),
+   (matching `cljn-cosmo`'s `kit.test-runner` discovery),
    excluding only non-unit / aggregate entrypoints (`depthcrawl.core-test` and
-   `depthcrawl.gui-acceptance-test`) so newly added `*_test.jank` suites cannot
-   drift between local `lein test` and runner invocations.
+   `depthcrawl.gui-acceptance-test`) so newly added `*_test.jank` suites are
+   picked up everywhere this runner runs (local `mise run test` and CI).
 
-   For local CLI runs, prefer `lein test` (see project.clj).
+   For local CLI runs, prefer `mise run test` (see mise.toml).
 
    REPL usage (~1-2s warm loop):
      (require 'depthcrawl.test-runner)
@@ -63,7 +63,7 @@ static inline std::string dc_discover_test_files(char const *root_dir) {
 
 (defn discover-unit-suites
   "Discover all unit *_test.jank namespaces under test-dir (default \"test\"),
-   matching `lein test` discovery while excluding aggregate/acceptance files."
+   discovery while excluding aggregate/acceptance files."
   ([] (discover-unit-suites "test"))
   ([test-dir]
    (let [raw (cpp/dc_discover_test_files test-dir)]

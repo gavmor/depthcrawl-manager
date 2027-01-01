@@ -427,27 +427,32 @@ sacrifice picker). Aggregate invariants assert AP >= 0, skills
 
 ## Local Development & Testing
 
+No Java or Leiningen: kit 0.6 builds and tests through host jank
+(the kit's `bin/cosmo` CLI bootstraps it).
+
 ```bash
-# Install pinned host tools (cmake, ninja, java, leiningen)
+# Install pinned host tools (cmake, ninja)
 mise install
 
 # Fetch and SHA-256-verify the pinned cljn-cosmo kit + host jank (~/.cache/cljn-cosmo) and link ./.kit
 mise run bootstrap
 
-# Run all 7 clojure.test unit suites in a single --no-debug host jank process
-lein test
-# or via mise:
+# Run all clojure.test unit suites in a single --no-debug host jank process
 mise run test
 
-# Run a single focused test namespace or individual deftest
-lein test depthcrawl.engine-test
-lein test depthcrawl.scenarios-test
-lein test :only depthcrawl.scenarios-test/scenarios-catalog-test
+# Run a single focused test namespace (test-runner takes namespace args after --)
+"$JANK_BIN" --no-debug -O 0 -I "$KIT_DIR/cpp" \
+  --module-path "src:test:$KIT_DIR/src" \
+  run-main depthcrawl.test-runner -- depthcrawl.engine-test
 
 # Persistent host jank REPL for ~1-2s warm TDD loops:
-lein repl
+mise run repl
 # => (require 'depthcrawl.test-runner)
 # => (depthcrawl.test-runner/run-all)
 ```
 
-> **Note:** `scripts/bootstrap-kit.sh` is a minimal pure-bash bridge with committed per-host SHA-256 pins because `cljn-cosmo` v0.4.12 does not yet publish `lein-cosmo` to Clojars or offer a kit-only bootstrap command separate from `lein cosmo build`. Once `cljn-cosmo` provides a kit-only bootstrap, `scripts/bootstrap-kit.sh` can be removed.
+> **Note:** `scripts/bootstrap-kit.sh` fetches the pinned kit release
+> tarball with committed per-host SHA-256 pins and links `./.kit`, so
+> `mise run test`/`mise run repl` work without a cljn-cosmo checkout.
+> Add the verified SHA-256 to `pinned_sha256_for` when bumping
+> `:kit/version` in `app.edn`.

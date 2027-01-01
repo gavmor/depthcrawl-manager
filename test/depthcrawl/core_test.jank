@@ -1,6 +1,6 @@
 (ns depthcrawl.core-test
   "Backwards-compatible aggregator for all core unit test namespaces.
-   Prefer `lein test` locally or `depthcrawl.test-runner` in CI."
+   Prefer `mise run test` locally; CI runs `depthcrawl.test-runner` directly."
   (:require [depthcrawl.engine-test]
             [depthcrawl.characters-test]
             [depthcrawl.conflict-test]
