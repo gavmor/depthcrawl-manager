@@ -516,6 +516,8 @@
     :party/load (load-party!)
     nil))
 
+(defonce ^:private last-palette-theme (atom nil))
+
 (defn draw-frame! []
   (diag/ensure-init! "DEPTHCRAWL_DEBUG" app-state
                      (fn [app] {:view (:view app)
@@ -524,19 +526,20 @@
   (when (= 0 (:frames @app-state)) (debug! "draw-frame! first frame, view" (:view @app-state) "dataset" (boolean (:dataset @app-state))))
   ;; ADR-011 thin frame renderer: resolved semantic tokens
   ;; only -- no color math, no raw Push/Pop in this namespace.
-  ;; Apply folio palette every frame (toggle takes effect
-  ;; immediately; style reset is cheap). Kit set_palette owns
-  ;; Header-neutral + TabSelected/TabDimmed/TextLink slots.
-  (prof/with-scope "depthcrawl/set-palette"
-    (components/set-theme! (:theme @app-state))
-    (let [style (:imgui-style (components/resolve-palette))
-          bg (:bg style) sf (:surface style)
-          ac (:accent style) tx (:text style)]
-      (set-palette! (boolean (:dark? style))
-                    (nth bg 0) (nth bg 1) (nth bg 2)
-                    (nth sf 0) (nth sf 1) (nth sf 2)
-                    (nth ac 0) (nth ac 1) (nth ac 2)
-                    (nth tx 0) (nth tx 1) (nth tx 2))))
+  ;; Apply folio palette on first frame and whenever :theme changes.
+  (let [cur-theme (:theme @app-state)]
+    (when (not= cur-theme @last-palette-theme)
+      (prof/with-scope "depthcrawl/set-palette"
+        (components/set-theme! cur-theme)
+        (let [style (:imgui-style (components/resolve-palette))
+              bg (:bg style) sf (:surface style)
+              ac (:accent style) tx (:text style)]
+          (set-palette! (boolean (:dark? style))
+                        (nth bg 0) (nth bg 1) (nth bg 2)
+                        (nth sf 0) (nth sf 1) (nth sf 2)
+                        (nth ac 0) (nth ac 1) (nth ac 2)
+                        (nth tx 0) (nth tx 1) (nth tx 2)))
+        (reset! last-palette-theme cur-theme))))
   (when (= 0 (:frames @app-state))
     (prof/with-scope "depthcrawl/first-frame-init"
       (debug! "first-frame dataset load")

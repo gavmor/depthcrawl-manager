@@ -1936,31 +1936,28 @@
       (fn []
         (when (:tabs-visible? slice)
           (components/tab-bar! (:tabs slice) emit!)
-          (components/utility-cluster!
-           [{:id :save
-             :label "Save"
-             :consequence :benign
-             :cmd {:cmd :campaign/save}}
-            {:id :end-scene
-             :label "End Scene (-1 Momentum, min 0)"
-             :consequence :state-changing
-             :cmd (char-cmd {:type :pool/end-scene})}
-            {:id :new-session
-             :label "New Session (advancement only; pools carry)"
-             :consequence :state-changing
-             :cmd (char-cmd {:type :advancement/new-session})}
-            {:id :new-adventure
-             :label "New Adventure (Threat reset, Determination refresh)"
-             :consequence :destructive
-             :confirm :modal
-             :cmd (char-cmd {:type :pool/new-adventure
-                             :player-count (max 1 (:player-count slice 1))})}
-            {:id :theme
-             :label (if (= :ibad (:theme slice)) "Parchment" "Ibad Night")
-             :consequence :benign
-             :cmd (ui-set :theme (if (= :ibad (:theme slice)) :parchment :ibad))}]
-           emit!
-           (:confirm-armed slice)))))))
+          (let [ibad? (= :ibad (:theme slice))]
+            (when (ui/button! "Save" {:id :save})
+              (emit! {:cmd :campaign/save}))
+            (ui/same-line!)
+            (when (ui/button! "End Scene (-1 Momentum, min 0)" {:id :end-scene})
+              (emit! (char-cmd {:type :pool/end-scene})))
+            (ui/same-line!)
+            (when (ui/button! "New Session (advancement only; pools carry)" {:id :new-session})
+              (emit! (char-cmd {:type :advancement/new-session})))
+            (ui/same-line!)
+            (components/danger-btn!
+             "New Adventure (Threat reset, Determination refresh)"
+             emit!
+             (char-cmd {:type :pool/new-adventure
+                        :player-count (max 1 (:player-count slice 1))})
+             (:confirm-armed slice)
+             :modal
+             :header
+             :new-adventure)
+            (ui/same-line!)
+            (when (ui/button! (if ibad? "Parchment" "Ibad Night") {:id :theme})
+              (emit! (ui-set :theme (if ibad? :parchment :ibad))))))))))
 
 (defn draw-pinned-strip!
   "Below header, never inside it."

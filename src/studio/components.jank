@@ -47,11 +47,15 @@
 ;; ---------- theme state (resolution cached per theme) ----------
 (defonce theme-key (atom :parchment))
 (defonce resolved-cache (atom nil))
+(defonce ^:private header-bg-cache (atom {}))
+(defonce ^:private pane-token-cache (atom {}))
 (defn set-theme! [t]
   (let [k (theme/normalize-theme t)]
     (when (not= k @theme-key)
       (reset! theme-key k)
-      (reset! resolved-cache nil))))
+      (reset! resolved-cache nil)
+      (reset! header-bg-cache {})
+      (reset! pane-token-cache {}))))
 (defn resolved
   "Resolved ADR-011 theme map for the active theme."
   []
@@ -68,7 +72,12 @@
 (defn surface [] (c :surface))
 (defn white [] (c :surface))
 (defn header-bg [house-tone]
-  (theme/header-bg @theme-key house-tone))
+  (let [tk @theme-key
+        k  [tk house-tone]]
+    (or (get @header-bg-cache k)
+        (let [col (theme/header-bg tk house-tone)]
+          (swap! header-bg-cache assoc k col)
+          col))))
 (defn mix
   "Animation-only interpolation between resolved token colors
    (shield shimmer, escalation pulse); palette math is
@@ -153,9 +162,12 @@
    with-tokens' finally. EndChild is unconditional (theme/with-inset)."
   [id x y w h scroll? bg body-fn]
   (when x (set-cursor x y))
-  (let [r (assoc-in (resolved)
-                    [:scoped-tokens :surface/pane :colors]
-                    [[(:child-bg theme/imgui-col) bg 1.0]])]
+  (let [r (or (get @pane-token-cache bg)
+              (let [m (assoc-in (resolved)
+                                [:scoped-tokens :surface/pane :colors]
+                                [[(:child-bg theme/imgui-col) bg 1.0]])]
+                (swap! pane-token-cache assoc bg m)
+                m))]
     (theme/with-tokens r :surface/pane
       (theme/with-inset id w h scroll?
         (body-fn)))))
@@ -279,8 +291,11 @@
    (let [col        (c :threat)
          ;; confirm scope: [surface-id action-id], so arming
          ;; on one pane cannot confirm a same-labelled action
-         ;; on another; shell also clears on view change
-         id         [surface-id (str label "|" (pr-str cmd))]
+         ;; on another; shell also clears on view change.
+         ;; Prefer widget-id over (pr-str cmd) to avoid per-frame string churn.
+         id         [surface-id (if (some? widget-id)
+                                  widget-id
+                                  (str label "|" (pr-str cmd)))]
          now        (now-ms)
          armed?     (confirm-armed? confirm-armed id now)
          set-armed! (fn [v]
